@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 PROTO = b"Vpn4hound_IK_25519_ChaChaPoly_SHA256"
-MSG_INIT, MSG_RESP, MSG_DATA = 1, 2, 3
+MSG_INIT, MSG_RESP, MSG_DATA, MSG_CTRL = 1, 2, 3, 4
 INIT_LEN, RESP_LEN, DATA_HDR = 1 + 4 + 32 + 48 + 24, 1 + 4 + 4 + 32 + 16, 13
 WINDOW = 2048
 MAX_COUNTER = 2**60
@@ -91,15 +91,17 @@ class Session:
         self._max, self._bits = -1, 0
         self.created = time.monotonic()
 
-    def encrypt(self, plaintext: bytes) -> bytes:
+    def encrypt(self, plaintext: bytes, kind: int = MSG_DATA) -> bytes:
+        if kind not in (MSG_DATA, MSG_CTRL):
+            raise HandshakeError("tipo de frame inválido")
         if self._counter >= MAX_COUNTER:
             raise HandshakeError("sesión agotada, requiere rekey")
         c, self._counter = self._counter, self._counter + 1
-        hdr = bytes([MSG_DATA]) + self.remote_idx + struct.pack(">Q", c)
+        hdr = bytes([kind]) + self.remote_idx + struct.pack(">Q", c)
         return hdr + self._send.encrypt(_nonce(c), plaintext, hdr)
 
-    def decrypt(self, msg: bytes) -> bytes:
-        if len(msg) < DATA_HDR + 16 or msg[0] != MSG_DATA:
+    def decrypt_frame(self, msg: bytes) -> tuple[int, bytes]:
+        if len(msg) < DATA_HDR + 16 or msg[0] not in (MSG_DATA, MSG_CTRL):
             raise HandshakeError("paquete malformado")
         c = struct.unpack(">Q", msg[5:13])[0]
         if not self._fresh(c):
@@ -109,7 +111,13 @@ class Session:
         except Exception as exc:
             raise HandshakeError("autenticación fallida") from exc
         self._mark(c)  # solo tras autenticar, para que basura no avance la ventana
-        return pt
+        return msg[0], pt
+
+    def decrypt(self, msg: bytes) -> bytes:
+        kind, plaintext = self.decrypt_frame(msg)
+        if kind != MSG_DATA:
+            raise HandshakeError("se esperaba un frame de datos")
+        return plaintext
 
     def _fresh(self, c: int) -> bool:
         if c + WINDOW <= self._max:

@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import config, crypto, tun
+from . import config, contracts, crypto, tun
 from .network import ServerNetwork
 from ..diagnostics import emit
 from .. import evidence, policy
@@ -52,6 +52,9 @@ class Peer:
         self.last_ts = 0
         self.last_handshake = 0.0
         self.rx = self.tx = 0
+        self.protocol = 1
+        self.control_seq = 0
+        self.control_inbox = contracts.Inbox()
 
 
 class Server:
@@ -107,10 +110,13 @@ class Server:
             return
         if data[0] == crypto.MSG_INIT:
             self._handshake(data, addr, transport_route)
-        elif data[0] == crypto.MSG_DATA and len(data) >= 5:
+        elif data[0] in (crypto.MSG_DATA, crypto.MSG_CTRL) and len(data) >= 5:
             entry = self.by_idx.get(data[1:5])
             if entry:
-                self._data(entry, data, addr, transport_route)
+                if data[0] == crypto.MSG_CTRL:
+                    self._control(entry, data, addr, transport_route)
+                else:
+                    self._data(entry, data, addr, transport_route)
             else:
                 self.traffic["unknownSession"] += 1
 
@@ -186,6 +192,7 @@ class Server:
         peer.prev, peer.session = peer.session, sess
         peer.last_ts, peer.endpoint, peer.last_handshake = ts, addr, time.time()
         peer.transport_route = transport_route
+        peer.protocol, peer.control_seq, peer.control_inbox = 1, 0, contracts.Inbox()
         self._refresh_known()
         self._save_hwm()
         self.by_idx[sess.local_idx] = (peer, sess)
@@ -193,6 +200,45 @@ class Server:
         self.traffic["handshakesAccepted"] += 1
         emit("vpn", "peer.handshake", peer=peer.name)
         log.info("handshake con %s (%s) desde %s", peer.name, peer.ip, addr[0])
+
+    def _send_control(self, peer, kind, body):
+        if not peer.session or peer.protocol < 2:
+            return
+        payload = contracts.encode(kind, body, peer.control_seq)
+        peer.control_seq += 1
+        self._send_peer(peer.session.encrypt(payload, crypto.MSG_CTRL), peer)
+
+    def _control(self, entry, data, addr, transport_route=None):
+        peer, session = entry
+        try:
+            kind, payload = session.decrypt_frame(data)
+            if kind != crypto.MSG_CTRL:
+                raise crypto.HandshakeError("se esperaba un frame de control")
+            message = contracts.decode(payload)
+            if not peer.control_inbox.accept(message):
+                return
+        except (crypto.HandshakeError, contracts.ContractError):
+            self.traffic["decryptRejected"] += 1
+            return
+        peer.endpoint, peer.transport_route = addr, transport_route
+        if message["type"] != "ClientHello":
+            return
+        body = message["body"]
+        versions = body.get("versions", [1])
+        capabilities = body.get("capabilities", [])
+        if not isinstance(versions, list) or not isinstance(capabilities, list):
+            return
+        try:
+            version, common = contracts.negotiate([1, 2], versions, ["control.v1", "health"], capabilities)
+        except contracts.ContractError:
+            self._send_control(peer, "Error", {"code": "no_compatible_protocol"})
+            return
+        peer.protocol = version
+        self._send_control(peer, "ServerHello", {
+            "version": version,
+            "capabilities": common,
+            "ref": "vpn4hound-server",
+        })
 
     def _data(self, entry, data, addr, transport_route=None) -> None:
         peer, sess = entry
@@ -306,7 +352,7 @@ class Server:
         return {"updated": now, "started": self.started, "pid": os.getpid(), "role": "server", "network_namespace": self.network_namespace, "network": dict(self.network_info),
                 "traffic": dict(self.traffic), "policy": self.policy.status(), "capture": {"pid": self.capture.pid if self.capture else None,
                 "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
-            {"name": p.name, "ip": p.ip, "endpoint": p.endpoint[0] if p.endpoint else None,
+            {"name": p.name, "ip": p.ip, "endpoint": p.endpoint[0] if p.endpoint else None, "protocol": p.protocol,
              "last_handshake": p.last_handshake, "rx": p.rx, "tx": p.tx,
              "online": bool(p.last_handshake and now - p.last_handshake < ONLINE_SECS)}
             for p in self.peers.values()]}
