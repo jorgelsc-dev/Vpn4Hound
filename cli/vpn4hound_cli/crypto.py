@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 PROTO = b"Vpn4hound_IK_25519_ChaChaPoly_SHA256"
 MSG_INIT, MSG_RESP, MSG_DATA = 1, 2, 3
 INIT_LEN, RESP_LEN, DATA_HDR = 1 + 4 + 32 + 48 + 24, 1 + 4 + 4 + 32 + 16, 13
+DATA_OVERHEAD = DATA_HDR + 16 + 8 + 20  # header + AEAD tag + UDP + IPv4: path MTU needed = tunnel MTU + this
 WINDOW = 2048
 MAX_COUNTER = 2**60
 

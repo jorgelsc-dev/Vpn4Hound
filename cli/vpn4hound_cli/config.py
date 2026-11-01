@@ -81,7 +81,8 @@ def validate(client):
                 or interface.ip.is_unspecified or interface.ip.is_loopback or interface.ip.is_multicast
                 or interface.ip.is_link_local or interface.ip.is_reserved):
             raise ValueError
-        if type(client["mtu"]) is not int or not 576 <= client["mtu"] <= 65535:
+        # 9000 is the server's own limit; each packet gains crypto.OVERHEAD bytes, far below the UDP maximum.
+        if type(client["mtu"]) is not int or not 576 <= client["mtu"] <= 9000:
             raise ValueError
         if "full_tunnel" in client and type(client["full_tunnel"]) is not bool:
             raise ValueError

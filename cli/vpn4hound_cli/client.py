@@ -1,4 +1,5 @@
 """Standalone full-tunnel VPN client; wire protocol compatible with the server."""
+import errno
 import logging
 import json
 import os
@@ -14,6 +15,7 @@ from . import crypto, tun
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
 PROBE_TIMEOUT = 3
+IP_MTU = 14  # linux/in.h; python's socket module does not export it
 
 
 class Client:
@@ -22,6 +24,7 @@ class Client:
         self.init = crypto.Initiator(crypto.unb64(cfg["private_key"]), crypto.unb64(cfg["server_public_key"]))
         self.session = self.pending = None
         self.last_rx = self.last_tx = self.last_hs = 0.0
+        self.last_mtu_warning = float("-inf")
         self.on_state = on_state or (lambda _status: None)
 
     def start_handshake(self) -> None:
@@ -54,8 +57,24 @@ class Client:
 
     def on_tun(self, pkt: bytes) -> None:
         if self.session:
-            self.sock.send(self.session.encrypt(pkt))
+            try:
+                self.sock.send(self.session.encrypt(pkt))
+            except OSError as exc:
+                if exc.errno != errno.EMSGSIZE:
+                    raise
+                self._warn_too_big(len(pkt))
+                return
             self.last_tx = time.monotonic()
+
+    def _warn_too_big(self, size: int) -> None:
+        if time.monotonic() - self.last_mtu_warning < 60:  # one packet per segment would flood the log
+            return
+        self.last_mtu_warning = time.monotonic()
+        try:
+            hint = f" (the path to the server allows a tunnel MTU of about {self.sock.getsockopt(socket.IPPROTO_IP, IP_MTU) - crypto.DATA_OVERHEAD})"
+        except OSError:
+            hint = ""
+        log.warning('Dropped a %d-byte packet: it does not fit the network path to the server%s. Lower "mtu" in the peer profile.', size, hint)
 
     def tick(self) -> None:
         now = time.monotonic()

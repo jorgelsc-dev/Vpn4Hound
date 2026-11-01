@@ -32,7 +32,7 @@ The command requests sudo for TUN and temporary routes. A bare server IP does no
 
 Local profile files must be regular files owned by you (or root) with mode `0600`; anything readable or writable by group/others is refused with a `chmod 600` hint, and the key is never printed. To avoid file permissions entirely, serve the profile over an HTTPS URL instead.
 
-Profile validation mirrors the server: `address` must be an assignable IPv4 host (not network/broadcast, unspecified, loopback, multicast, link-local or reserved) in a `/8`–`/30` prefix; `dns` takes at most 4 IPv4 resolvers, none loopback, unspecified, multicast or reserved.
+Profile validation mirrors the server: `mtu` is 576–9000 (every packet gains 57 bytes of crypto/UDP/IPv4 overhead, so the network path to the server must carry the tunnel MTU plus 57; the default 1380 fits ordinary 1500-byte paths). A packet that is too big for the path is dropped with a warning that suggests a lower `mtu`.  `address` must be an assignable IPv4 host (not network/broadcast, unspecified, loopback, multicast, link-local or reserved) in a `/8`–`/30` prefix; `dns` takes at most 4 IPv4 resolvers, none loopback, unspecified, multicast or reserved.
 
 If the server hostname has several A records, they are tried in DNS order: each must answer a probe handshake (3 s), so a dead record is skipped; if none answers, the first routable one is used and the client keeps retrying. This applies to both full-tunnel and `--socks` modes. A single address is not probed.
 

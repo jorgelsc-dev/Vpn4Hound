@@ -33,7 +33,7 @@ def test_profile_is_always_full_without_rewriting_keys(profile):
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("field,value", [("iface", "../escape"), ("mtu", "1380"), ("private_key", "fake"), ("full_tunnel", {}), ("server", "0.0.0.0:51821")])
+@pytest.mark.parametrize("field,value", [("iface", "../escape"), ("mtu", "1380"), ("mtu", 9001), ("mtu", 65535), ("mtu", 575), ("private_key", "fake"), ("full_tunnel", {}), ("server", "0.0.0.0:51821")])
 def test_invalid_imports_are_rejected_before_connect(profile, field, value):
     with pytest.raises(ValueError, match="Invalid peer"):
         config.validate({**profile[1], field: value})
@@ -424,6 +424,49 @@ def test_partial_dns_failure_is_reported_as_dns_and_still_reverted(profile, dns_
     calls = [call for call in dns_calls["calls"] if call[0] == "resolvectl"]
     assert calls[-1] == ("resolvectl", "revert", "vpn4h1")
     assert ("ip", "-4", "rule", "del", "pref", "2", "iif", "lo", "lookup", "51820") in dns_calls["calls"]
+
+
+@pytest.mark.parametrize("mtu", [576, 1380, 9000])
+def test_supported_mtu_range_is_accepted(profile, mtu):
+    assert config.validate({**profile[1], "mtu": mtu})["mtu"] == mtu
+
+
+def test_emsgsize_drops_the_packet_and_warns_once_with_a_hint(profile, caplog):
+    sent = []
+
+    class Socket:
+        def send(self, message):
+            if len(message) > 1000:
+                raise OSError(errno.EMSGSIZE, "Message too long")
+            sent.append(message)
+
+        def getsockopt(self, level, option):
+            assert option == client.IP_MTU
+            return 1500
+
+    peer = client.Client(config.validate(profile[1]), 123, Socket())
+    peer.start_handshake()
+    response, session, *_ = crypto.respond(crypto.unb64(profile[2]), sent[-1], {crypto.unb64(profile[3]): 0})
+    peer.on_udp(response)
+    last_tx = peer.last_tx
+    for _ in range(3):
+        peer.on_tun(bytes(1400))  # must not raise or take the loop down
+    assert caplog.text.count("Dropped a 1400-byte packet") == 1
+    assert f"MTU of about {1500 - crypto.DATA_OVERHEAD}" in caplog.text and peer.last_tx == last_tx
+    peer.on_tun(bytes(20))
+    assert peer.last_tx > last_tx and peer.session is not None
+
+
+def test_other_send_errors_still_surface(profile):
+    class Socket:
+        def send(self, _message):
+            raise OSError(errno.ENETUNREACH, "Network is unreachable")
+
+    peer = client.Client(config.validate(profile[1]), 123, Socket())
+    peer.session = crypto.Initiator(peer.init.priv, peer.init.server_pub)  # any object with encrypt()
+    peer.session.encrypt = lambda packet: packet
+    with pytest.raises(OSError, match="unreachable"):
+        peer.on_tun(b"x")
 
 
 def test_isolated_dns_excludes_host_stubs():
