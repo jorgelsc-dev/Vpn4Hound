@@ -1,6 +1,9 @@
+import http.server
 import json
 import os
+import threading
 import time
+import urllib.request
 
 import pytest
 
@@ -83,6 +86,49 @@ def test_remote_cleartext_and_credential_urls_rejected(url):
 def test_insecure_redirect_is_blocked_before_following():
     with pytest.raises(ValueError, match="HTTPS"):
         config._Redirects().redirect_request(None, None, 302, "", {}, "http://192.0.2.44/profile")
+
+
+def test_https_redirects_cannot_downgrade_to_local_http_but_may_stay_https():
+    redirects = config._Redirects(https_only=True)
+    request = urllib.request.Request("https://peers.example/p")
+    followed = redirects.redirect_request(request, None, 302, "", {}, "https://cdn.example/p")
+    assert followed.full_url == "https://cdn.example/p"
+    for target in ("http://localhost/p", "http://127.0.0.1/p", "http://192.0.2.44/p"):
+        with pytest.raises(ValueError, match="HTTPS"):
+            redirects.redirect_request(request, None, 302, "", {}, target)
+
+
+@pytest.fixture
+def local_http(profile):
+    body = profile[0].read_bytes()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/final":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(302)
+                self.send_header("Location", "/final" if self.path == "/start" else self.path)
+                self.end_headers()
+
+        log_message = lambda *_args: None
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_local_http_origin_may_redirect_to_local_http(local_http, profile):
+    assert config.load(local_http + "/start")["private_key"] == profile[1]["private_key"]
+
+
+def test_redirect_loops_are_capped(local_http):
+    with pytest.raises(OSError):
+        config.load(local_http + "/loop")
 
 
 def test_cli_only_asks_for_profile_and_dispatches_full(profile, monkeypatch, capsys):

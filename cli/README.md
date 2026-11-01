@@ -28,7 +28,7 @@ Or supply it directly:
 .venv/bin/Vpn4HoundCli /secure/path/phone.json
 ```
 
-The command requests sudo for TUN and temporary routes. A bare server IP does not provide authentication keys: use the downloaded JSON. An explicitly supplied HTTPS profile URL also works, with normal TLS validation; HTTP is allowed only on localhost for local tooling. No public remote peer-download server is created automatically.
+The command requests sudo for TUN and temporary routes. A bare server IP does not provide authentication keys: use the downloaded JSON. An explicitly supplied HTTPS profile URL also works, with normal TLS validation; HTTP is allowed only on localhost for local tooling. A redirect chain that starts on HTTPS must stay on HTTPS (no downgrade to local HTTP), and at most 3 redirects are followed. No public remote peer-download server is created automatically.
 
 Local profile files must be regular files owned by you (or root) with mode `0600`; anything readable or writable by group/others is refused with a `chmod 600` hint, and the key is never printed. To avoid file permissions entirely, serve the profile over an HTTPS URL instead.
 

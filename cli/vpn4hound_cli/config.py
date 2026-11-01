@@ -14,8 +14,10 @@ from . import crypto
 FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns"}
 
 
-def _url(value):
+def _url(value, https_only=False):
     parsed = urlsplit(value)
+    if https_only and parsed.scheme != "https":
+        raise ValueError("An HTTPS peer URL must stay on HTTPS across redirects.")
     if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password:
         raise ValueError("Use an HTTPS peer URL without embedded credentials.")
     if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost"}:
@@ -24,8 +26,13 @@ def _url(value):
 
 
 class _Redirects(HTTPRedirectHandler):
+    max_redirections = 3
+
+    def __init__(self, https_only=False):
+        self.https_only = https_only
+
     def redirect_request(self, request, response, code, message, headers, newurl):
-        _url(newurl)
+        _url(newurl, self.https_only)
         return super().redirect_request(request, response, code, message, headers, newurl)
 
 
@@ -86,8 +93,9 @@ def validate(client):
 
 def load(source):
     if source.startswith(("https://", "http://")):
-        with build_opener(_Redirects()).open(_url(source), timeout=15) as response:
-            _url(response.url)
+        https_only = source.startswith("https://")  # local HTTP is allowed only as the initial origin
+        with build_opener(_Redirects(https_only)).open(_url(source), timeout=15) as response:
+            _url(response.url, https_only)
             content = response.read(65537)
     else:
         content = _read_private_file(source)
