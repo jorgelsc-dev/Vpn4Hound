@@ -12,7 +12,9 @@ from . import crypto
 
 _PEER_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
 _CONFIG_NAME = re.compile(r"[a-zA-Z0-9_-]+\.json\Z")
-_CLIENT_FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns"}
+_CLIENT_FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns",
+                  "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
+_OPTIONAL_IDENTITY_FIELDS = {"device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
 
 
 def validate_peer_name(name: str) -> str:
@@ -62,7 +64,7 @@ def validate_client(client: dict) -> dict:
     """Validate imported client JSON without echoing any of its credentials."""
     required = _CLIENT_FIELDS - {"dns", "full_tunnel"}
     try:
-        if not isinstance(client, dict) or not required <= client.keys() or client.keys() - _CLIENT_FIELDS:
+        if not isinstance(client, dict) or not required - _OPTIONAL_IDENTITY_FIELDS <= client.keys() or client.keys() - _CLIENT_FIELDS:
             raise ValueError
         validate_endpoint(client["server"])
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,14}", client["iface"]):
@@ -80,6 +82,17 @@ def validate_client(client: dict) -> dict:
             raise ValueError
         crypto.unb64(client["private_key"])
         crypto.unb64(client["server_public_key"])
+        expected = crypto.device_id_from_public(crypto.public_from_private(client["private_key"]))
+        if client.get("device_id", expected) != expected:
+            raise ValueError
+        if type(client.get("credential_version", 1)) is not int or client.get("credential_version", 1) < 1:
+            raise ValueError
+        if type(client.get("issued_at", 0)) is not int or type(client.get("expires_at", 0)) is not int:
+            raise ValueError
+        if client.get("expires_at", 0) and client["expires_at"] <= int(time.time()):
+            raise ValueError
+        if client.get("revoked", False) or not isinstance(client.get("revocation_reason", ""), str):
+            raise ValueError
     except (ValueError, TypeError, AttributeError, KeyError):
         raise ValueError("Invalid client configuration: expected peer JSON, never server.json.") from None
     return client
@@ -185,13 +198,16 @@ def add_peer(name: str, endpoint: str, full_tunnel: bool = True) -> dict:
     used = {p["ip"] for p in cfg["peers"]} | {cfg["server_ip"]}
     ip = next(str(h) for h in net.hosts() if str(h) not in used)
     priv, pub = crypto.generate_keypair()
+    issued = int(time.time())
     client = {"server": endpoint, "server_public_key": cfg["public_key"], "private_key": priv,
               "address": f"{ip}/{net.prefixlen}", "mtu": cfg["mtu"], "full_tunnel": True,
-              "iface": "vpn4h1"}
+              "iface": "vpn4h1", "device_id": crypto.device_id_from_public(pub),
+              "credential_version": 1, "issued_at": issued, "expires_at": 0}
     if cfg.get("client_dns"):
         client["dns"] = cfg["client_dns"]
     validate_client(client)
-    cfg["peers"].append({"name": name, "public_key": pub, "ip": ip})
+    cfg["peers"].append({"name": name, "public_key": pub, "ip": ip, "device_id": crypto.device_id_from_public(pub),
+                          "credential_version": 1, "issued_at": issued, "expires_at": 0, "revoked": False})
     # Profile first: a crash in between leaves an unregistered (harmless) orphan that the next
     # add_peer overwrites; a registered peer without profile would be unexportable.
     try:
@@ -215,3 +231,20 @@ def remove_peer(name: str) -> None:
     except BaseException:
         _write(home() / "server.json", original)
         raise
+
+
+def revoke_peer(name: str, reason: str = "operator") -> None:
+    """Disable a credential while retaining an auditable peer record and profile."""
+    if not isinstance(reason, str) or not 1 <= len(reason) <= 200:
+        raise ValueError("Revocation reason must contain 1–200 characters.")
+    original = load()
+    found = False
+    peers = []
+    for peer in original["peers"]:
+        if peer["name"] == name:
+            found = True
+            peer = {**peer, "revoked": True, "revocation_reason": reason}
+        peers.append(peer)
+    if not found:
+        raise ValueError(f"Peer {name!r} is not registered.")
+    _write(home() / "server.json", {**original, "peers": peers})

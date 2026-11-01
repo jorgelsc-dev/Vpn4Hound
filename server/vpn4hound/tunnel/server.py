@@ -43,7 +43,8 @@ def ipv4_addrs(pkt: bytes):
 
 
 class Peer:
-    def __init__(self, name: str, pub: bytes, ip: str):
+    def __init__(self, name: str, pub: bytes, ip: str, metadata=None):
+        metadata = metadata or {}
         self.name, self.pub, self.ip = name, pub, ip
         self.ip_raw = ipaddress.ip_address(ip).packed
         self.session = self.prev = None
@@ -56,6 +57,12 @@ class Peer:
         self.control_seq = 0
         self.control_inbox = contracts.Inbox()
         self.flow_stats = collections.OrderedDict()
+        self.device_id = metadata.get("device_id") or crypto.device_id_from_public(crypto.b64(pub))
+        self.credential_version = metadata.get("credential_version", 1)
+        self.issued_at = metadata.get("issued_at", 0)
+        self.expires_at = metadata.get("expires_at", 0)
+        self.revoked = metadata.get("revoked", False)
+        self.revocation_reason = metadata.get("revocation_reason", "")
 
 
 class Server:
@@ -73,7 +80,7 @@ class Server:
         self.peers = {}
         for p in cfg["peers"]:
             pub = crypto.unb64(p["public_key"])
-            self.peers[pub] = Peer(p["name"], pub, p["ip"])
+            self.peers[pub] = Peer(p["name"], pub, p["ip"], p)
             self.peers[pub].last_ts = self.hwm.get(p["public_key"], 0)
         self.by_ip = {p.ip_raw: p for p in self.peers.values()}
         self.by_idx = {}
@@ -94,9 +101,15 @@ class Server:
             existing = self.peers.get(key)
             if existing and existing.ip == entry["ip"]:
                 existing.name = entry["name"]
+                existing.device_id = entry.get("device_id") or crypto.device_id_from_public(crypto.b64(key))
+                existing.credential_version = entry.get("credential_version", 1)
+                existing.issued_at = entry.get("issued_at", 0)
+                existing.expires_at = entry.get("expires_at", 0)
+                existing.revoked = entry.get("revoked", False)
+                existing.revocation_reason = entry.get("revocation_reason", "")
                 updated[key] = existing
             else:
-                updated[key] = Peer(entry["name"], key, entry["ip"])
+                updated[key] = Peer(entry["name"], key, entry["ip"], entry)
                 updated[key].last_ts = self.hwm.get(entry["public_key"], 0)
         self.peers = updated
         self.by_ip = {peer.ip_raw: peer for peer in updated.values()}
@@ -188,6 +201,12 @@ class Server:
             log.debug("handshake rechazado desde %s: %s", addr, exc)
             return
         peer = self.peers[pub]
+        now = int(time.time())
+        if peer.revoked or (peer.expires_at and peer.expires_at <= now):
+            self.traffic["handshakesRejected"] += 1
+            emit("vpn", "peer.handshake_rejected", "WARNING", peer=peer.name,
+                 reason=peer.revocation_reason or "credential_expired" if peer.expires_at and peer.expires_at <= now else "credential_revoked")
+            return
         if peer.prev:
             self.by_idx.pop(peer.prev.local_idx, None)
         peer.prev, peer.session = peer.session, sess
@@ -236,6 +255,8 @@ class Server:
         if message["type"] != "ClientHello":
             return
         body = message["body"]
+        if body.get("device_id") != peer.device_id or body.get("credential_version", 1) != peer.credential_version:
+            return
         versions = body.get("versions", [1])
         capabilities = body.get("capabilities", [])
         if not isinstance(versions, list) or not isinstance(capabilities, list):

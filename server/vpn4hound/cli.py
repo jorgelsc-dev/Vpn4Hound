@@ -60,6 +60,10 @@ def _cmd_remove_peer(a):
     config.remove_peer(a.name)
 
 
+def _cmd_revoke_peer(a):
+    config.revoke_peer(a.name, a.reason)
+
+
 def _cmd_snapshots(a):
     from . import snapshots
     if a.action == "list":
@@ -317,6 +321,10 @@ def _build_parser():
     p = sub.add_parser("remove-peer")
     p.add_argument("name", metavar="NAME", help="existing peer name; see list-peers")
     p.set_defaults(fn=_cmd_remove_peer)
+    p = sub.add_parser("revoke-peer", help="revoke a device credential without deleting its record")
+    p.add_argument("name", metavar="NAME", help="existing peer name; see list-peers")
+    p.add_argument("--reason", default="operator", help="short audit reason")
+    p.set_defaults(fn=_cmd_revoke_peer)
     sub.add_parser("show-ca", help="export public CA as PEM").set_defaults(fn=_cmd_show_ca)
     p = sub.add_parser("show-peer", aliases=["export-peer"], help="export client JSON; private-key warning on stderr")
     p.add_argument("name", metavar="NAME", help="existing peer name; see list-peers")

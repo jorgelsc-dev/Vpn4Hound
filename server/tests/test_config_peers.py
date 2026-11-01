@@ -87,3 +87,11 @@ def test_remove_peer_cleans_orphan_profile_and_is_idempotent(server):
     config.remove_peer("phone")
     config.remove_peer("phone")
     assert not profile().exists()
+
+
+def test_revoke_peer_keeps_record_but_marks_credential(server):
+    config.add_peer("phone", "vpn.example.com:51821")
+    config.revoke_peer("phone", "lost device")
+    peer = config.load()["peers"][0]
+    assert peer["revoked"] is True and peer["revocation_reason"] == "lost device"
+    assert config.list_peers() == [{"name": "phone", "ip": peer["ip"]}]

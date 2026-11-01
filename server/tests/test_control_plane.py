@@ -23,7 +23,7 @@ def test_server_negotiates_control_plane_and_deduplicates(tmp_path, monkeypatch)
         initiator = crypto.Initiator(crypto.unb64(peer["private_key"]), crypto.unb64(peer["server_public_key"]))
         server.on_udp(initiator.create(), ("1.2.3.4", 5555))
         session = initiator.consume(sock.out[-1][0])
-        hello = contracts.encode("ClientHello", {"device_id": "device", "versions": [1, 2],
+        hello = contracts.encode("ClientHello", {"device_id": peer["device_id"], "credential_version": peer["credential_version"], "versions": [1, 2],
                                                    "capabilities": ["control.v1", "health"]}, 0)
         frame = session.encrypt(hello, crypto.MSG_CTRL)
         server.on_udp(frame, ("1.2.3.4", 5555))
