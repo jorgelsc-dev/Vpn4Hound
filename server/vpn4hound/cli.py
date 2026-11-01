@@ -64,6 +64,12 @@ def _cmd_revoke_peer(a):
     config.revoke_peer(a.name, a.reason)
 
 
+def _cmd_rotate_peer(a):
+    config.rotate_peer(a.name, a.grace)
+    print(f"Peer '{a.name}' rotated: {config.home() / 'peers' / (a.name + '.json')}")
+    _warn_peer()
+
+
 def _cmd_snapshots(a):
     from . import snapshots
     if a.action == "list":
@@ -325,6 +331,10 @@ def _build_parser():
     p.add_argument("name", metavar="NAME", help="existing peer name; see list-peers")
     p.add_argument("--reason", default="operator", help="short audit reason")
     p.set_defaults(fn=_cmd_revoke_peer)
+    p = sub.add_parser("rotate-peer", help="rotate a device credential with a temporary dual-key window")
+    p.add_argument("name", metavar="NAME", help="existing peer name; see list-peers")
+    p.add_argument("--grace", type=int, default=300, help="seconds to retain the previous key (60–86400)")
+    p.set_defaults(fn=_cmd_rotate_peer)
     sub.add_parser("show-ca", help="export public CA as PEM").set_defaults(fn=_cmd_show_ca)
     p = sub.add_parser("show-peer", aliases=["export-peer"], help="export client JSON; private-key warning on stderr")
     p.add_argument("name", metavar="NAME", help="existing peer name; see list-peers")

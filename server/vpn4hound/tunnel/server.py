@@ -63,6 +63,9 @@ class Peer:
         self.expires_at = metadata.get("expires_at", 0)
         self.revoked = metadata.get("revoked", False)
         self.revocation_reason = metadata.get("revocation_reason", "")
+        self.previous_public_keys = tuple(metadata.get("previous_public_keys", ()))
+        self.previous_expires_at = metadata.get("previous_expires_at", 0)
+        self.sessions = collections.OrderedDict()
 
 
 class Server:
@@ -82,6 +85,8 @@ class Server:
             pub = crypto.unb64(p["public_key"])
             self.peers[pub] = Peer(p["name"], pub, p["ip"], p)
             self.peers[pub].last_ts = self.hwm.get(p["public_key"], 0)
+        self.auth_peers = dict(self.peers)
+        self._rebuild_auth_peers(cfg)
         self.by_ip = {p.ip_raw: p for p in self.peers.values()}
         self.by_idx = {}
         self.traffic = dict.fromkeys(("udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession", "decryptRejected",
@@ -99,23 +104,48 @@ class Server:
         for entry in cfg["peers"]:
             key = crypto.unb64(entry["public_key"])
             existing = self.peers.get(key)
+            if existing is None:
+                existing = next((candidate for candidate in self.peers.values()
+                                 if candidate.name == entry["name"] and candidate.ip == entry["ip"]
+                                 and crypto.b64(candidate.pub) in entry.get("previous_public_keys", [])), None)
             if existing and existing.ip == entry["ip"]:
                 existing.name = entry["name"]
+                existing.pub = key
                 existing.device_id = entry.get("device_id") or crypto.device_id_from_public(crypto.b64(key))
                 existing.credential_version = entry.get("credential_version", 1)
                 existing.issued_at = entry.get("issued_at", 0)
                 existing.expires_at = entry.get("expires_at", 0)
                 existing.revoked = entry.get("revoked", False)
                 existing.revocation_reason = entry.get("revocation_reason", "")
+                existing.previous_public_keys = tuple(entry.get("previous_public_keys", ()))
+                existing.previous_expires_at = entry.get("previous_expires_at", 0)
                 updated[key] = existing
             else:
                 updated[key] = Peer(entry["name"], key, entry["ip"], entry)
                 updated[key].last_ts = self.hwm.get(entry["public_key"], 0)
         self.peers = updated
+        self._rebuild_auth_peers(cfg)
         self.by_ip = {peer.ip_raw: peer for peer in updated.values()}
         self.by_idx = {idx: (peer, session) for idx, (peer, session) in self.by_idx.items()
                        if updated.get(peer.pub) is peer}
         self._refresh_known()
+
+    def _rebuild_auth_peers(self, cfg):
+        now = int(time.time())
+        auth = {}
+        for entry in cfg["peers"]:
+            current = crypto.unb64(entry["public_key"])
+            peer = self.peers.get(current)
+            if peer is None or peer.revoked:
+                continue
+            auth[current] = peer
+            if entry.get("previous_expires_at", 0) > now:
+                for encoded in entry.get("previous_public_keys", ()):
+                    try:
+                        auth[crypto.unb64(encoded)] = peer
+                    except (ValueError, TypeError):
+                        continue
+        self.auth_peers = auth
 
     # --- UDP -> servidor
     def on_udp(self, data: bytes, addr, transport_route=None) -> None:
@@ -162,7 +192,7 @@ class Server:
             return {}
 
     def _save_hwm(self) -> None:
-        self.hwm = {crypto.b64(k): p.last_ts for k, p in self.peers.items() if p.last_ts}
+        self.hwm = {crypto.b64(k): p.last_ts for k, p in self.auth_peers.items() if p.last_ts}
         try:
             config._write(config.home() / "handshake-state.json", self.hwm)
         except OSError as exc:  # the ±120 s window still bounds replays
@@ -195,21 +225,24 @@ class Server:
             self.traffic["handshakesRejected"] += 1
             return
         try:
-            reply, sess, pub, ts = crypto.respond(self.priv, data, {k: p.last_ts for k, p in self.peers.items()})
+            reply, sess, pub, ts = crypto.respond(self.priv, data, {k: self.hwm.get(crypto.b64(k), p.last_ts)
+                                                                     for k, p in self.auth_peers.items()})
         except crypto.HandshakeError as exc:
             self.traffic["handshakesRejected"] += 1
             log.debug("handshake rechazado desde %s: %s", addr, exc)
             return
-        peer = self.peers[pub]
+        peer = self.auth_peers[pub]
         now = int(time.time())
         if peer.revoked or (peer.expires_at and peer.expires_at <= now):
             self.traffic["handshakesRejected"] += 1
             emit("vpn", "peer.handshake_rejected", "WARNING", peer=peer.name,
                  reason=peer.revocation_reason or "credential_expired" if peer.expires_at and peer.expires_at <= now else "credential_revoked")
             return
-        if peer.prev:
-            self.by_idx.pop(peer.prev.local_idx, None)
         peer.prev, peer.session = peer.session, sess
+        peer.sessions[sess.local_idx] = sess
+        while len(peer.sessions) > 2:
+            old_idx, _old_session = peer.sessions.popitem(last=False)
+            self.by_idx.pop(old_idx, None)
         peer.last_ts, peer.endpoint, peer.last_handshake = ts, addr, time.time()
         peer.transport_route = transport_route
         peer.protocol, peer.control_seq, peer.control_inbox = 1, 0, contracts.Inbox()

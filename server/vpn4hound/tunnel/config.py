@@ -248,3 +248,42 @@ def revoke_peer(name: str, reason: str = "operator") -> None:
     if not found:
         raise ValueError(f"Peer {name!r} is not registered.")
     _write(home() / "server.json", {**original, "peers": peers})
+
+
+def rotate_peer(name: str, grace: int = 300) -> dict:
+    """Issue a new device key while retaining the previous public key briefly."""
+    if type(grace) is not int or not 60 <= grace <= 86400:
+        raise ValueError("Rotation grace must be between 60 and 86400 seconds.")
+    path = peer_path(name)
+    original = load()
+    peer = next((item for item in original["peers"] if item["name"] == name), None)
+    if peer is None:
+        raise ValueError(f"Peer {name!r} is not registered.")
+    old_client = load_client(path)
+    now = int(time.time())
+    priv, pub = crypto.generate_keypair()
+    version = int(peer.get("credential_version", 1)) + 1
+    previous = list(peer.get("previous_public_keys", []))
+    if peer["public_key"] not in previous:
+        previous.append(peer["public_key"])
+    previous = previous[-2:]
+    new_client = {**old_client, "private_key": priv, "device_id": crypto.device_id_from_public(pub),
+                  "credential_version": version, "issued_at": now, "revoked": False,
+                  "revocation_reason": ""}
+    config_peers = []
+    for item in original["peers"]:
+        if item["name"] != name:
+            config_peers.append(item)
+            continue
+        config_peers.append({**item, "public_key": pub, "device_id": new_client["device_id"],
+                             "credential_version": version, "issued_at": now, "revoked": False,
+                             "revocation_reason": "", "previous_public_keys": previous,
+                             "previous_expires_at": now + grace})
+    updated = {**original, "peers": config_peers}
+    try:
+        _write(path, new_client)
+        _write(home() / "server.json", updated)
+    except BaseException:
+        _write(path, old_client)
+        raise
+    return new_client

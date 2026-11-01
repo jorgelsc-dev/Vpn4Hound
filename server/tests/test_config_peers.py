@@ -95,3 +95,14 @@ def test_revoke_peer_keeps_record_but_marks_credential(server):
     peer = config.load()["peers"][0]
     assert peer["revoked"] is True and peer["revocation_reason"] == "lost device"
     assert config.list_peers() == [{"name": "phone", "ip": peer["ip"]}]
+
+
+def test_rotate_peer_changes_key_and_retains_previous_during_grace(server):
+    original = config.add_peer("phone", "vpn.example.com:51821")
+    old_public = config.load()["peers"][0]["public_key"]
+    rotated = config.rotate_peer("phone", grace=60)
+    current = config.load()["peers"][0]
+    assert rotated["private_key"] != original["private_key"]
+    assert current["public_key"] != old_public
+    assert current["credential_version"] == 2
+    assert old_public in current["previous_public_keys"]

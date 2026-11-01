@@ -114,6 +114,21 @@ def test_peer_reload_preserves_sessions_and_revokes_removed_peer(tmp_path, monke
     assert not srv.by_idx
 
 
+def test_peer_rotation_keeps_old_session_during_dual_key_window(tmp_path, monkeypatch):
+    srv, old_cli, srv_sock, old_sock, _r = setup(tmp_path, monkeypatch)
+    old_idx = next(iter(srv.peers.values())).session.local_idx
+    rotated = config.rotate_peer("phone", grace=60)
+    srv.reload_peers(config.load())
+    assert old_idx in srv.by_idx
+    new_sock = FakeSock()
+    new_cli = WirePeer(rotated, new_sock)
+    new_cli.start_handshake()
+    srv.on_udp(new_sock.out[-1][0], ("1.2.3.4", 5556))
+    new_cli.on_udp(srv_sock.out[-1][0])
+    assert new_cli.session and next(iter(srv.peers.values())).session.local_idx in srv.by_idx
+    assert old_idx in srv.by_idx
+
+
 def test_unauthorized_peer_ignored(tmp_path, monkeypatch):
     srv, *_ = setup(tmp_path, monkeypatch)
     priv, pub = crypto.generate_keypair()
