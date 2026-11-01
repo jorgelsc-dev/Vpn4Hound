@@ -34,8 +34,9 @@ def test_matches_and_rules():
 def test_ca_files_private(tmp_path):
     ca = CA(tmp_path / "ca")
     ca.server_context("localhost")
-    for f in (tmp_path / "ca" / "ca.key", *(tmp_path / "ca" / "hosts").glob("*.key")):
-        assert f.stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "ca" / "ca.key").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "ca" / "hosts").stat().st_mode & 0o777 == 0o700
+    assert list((tmp_path / "ca" / "hosts").iterdir()) == []  # leaf keys are not left on disk
 
 
 def test_intercept_end_to_end(tmp_path):
@@ -126,3 +127,27 @@ def test_client_hello_fingerprint_reports_ja3_and_alpn_without_raising():
     assert found == client_hello_fingerprint(hello)  # deterministic
     assert client_hello_fingerprint(hello[:30]) == {} and client_hello_fingerprint(b"GET / HTTP/1.1\r\n\r\n") == {}
     client_hello_fingerprint(hello[:60] + b"\xff" * 40)  # garbled input must never raise
+
+
+def test_certificate_cache_and_disk_are_bounded(tmp_path, monkeypatch):
+    from vpn4hound.mitm import ca as ca_module
+    monkeypatch.setattr(ca_module, "MAX_CONTEXTS", 8)
+    (tmp_path / "ca" / "hosts").mkdir(parents=True, mode=0o700)
+    legacy = tmp_path / "ca" / "hosts" / "old.example.key"
+    legacy.write_text("legacy private key")
+    ca = CA(tmp_path / "ca")
+    assert not legacy.exists()  # per-host files from earlier versions are never read back
+    contexts = [ca.server_context(f"h{i}.example.com") for i in range(50)]
+    assert len(ca._ctx) == 8 and list((tmp_path / "ca" / "hosts").iterdir()) == []
+    assert ca.server_context("h49.example.com") is contexts[49]       # hot entry served from cache
+    assert ca.server_context("h0.example.com") is not contexts[0]     # evicted: re-issued, still valid
+    assert len(ca._ctx) == 8
+
+
+def test_cached_certificate_is_reissued_after_ttl(tmp_path, monkeypatch):
+    from vpn4hound.mitm import ca as ca_module
+    ca = CA(tmp_path / "ca")
+    first = ca.server_context("ttl.example.com")
+    clock = ca_module.time.monotonic() + ca_module.CONTEXT_TTL + 1
+    monkeypatch.setattr(ca_module.time, "monotonic", lambda: clock)
+    assert ca.server_context("ttl.example.com") is not first

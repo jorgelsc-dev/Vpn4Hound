@@ -1,9 +1,12 @@
 """CA local y certificados por host. Claves en un directorio 0700 con ficheros 0600 (sin temporales en /tmp)."""
 import ipaddress
 import os
-import re
+import shutil
 import ssl
+import tempfile
 import threading
+import time
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -12,7 +15,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-_SAFE = re.compile(r"[^a-zA-Z0-9.-]")
+MAX_CONTEXTS = 512        # LRU bound; an evicted host is re-issued on demand (one signature, no new RSA key)
+CONTEXT_TTL = 24 * 3600   # re-issue daily so a long-running proxy never serves an expired forged certificate
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -46,11 +50,25 @@ class CA:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         (self.dir / "hosts").mkdir(exist_ok=True, mode=0o700)
         self._lock = threading.Lock()
-        self._ctx: dict[tuple, ssl.SSLContext] = {}
+        self._ctx: OrderedDict[tuple, tuple[float, ssl.SSLContext]] = OrderedDict()
+        self._leaf_key = None
+        self._sweep()
         if not (self.dir / "ca.pem").exists():
             self._create()
         self.cert = x509.load_pem_x509_certificate((self.dir / "ca.pem").read_bytes())
         self._key = serialization.load_pem_private_key((self.dir / "ca.key").read_bytes(), None)
+
+    def _sweep(self) -> None:
+        """Per-host files are only a transient hand-off to ssl; drop legacy ones and stale crash leftovers."""
+        for path in (self.dir / "hosts").iterdir():
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    if path.stat().st_mtime < time.time() - 3600:  # another process may be mid-issue
+                        shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink()
+            except OSError:
+                pass
 
     def _create(self) -> None:
         key = rsa.generate_private_key(65537, 3072)
@@ -71,19 +89,25 @@ class CA:
         return (self.dir / "ca.pem").read_bytes()
 
     def server_context(self, host: str, alpn=("http/1.1",)) -> ssl.SSLContext:
-        """Contexto TLS servidor con un certificado forjado para `host` (en caché)."""
+        """Contexto TLS servidor con un certificado forjado para `host` (caché LRU con TTL)."""
         with self._lock:
-            key = (host, tuple(alpn))
-            if key not in self._ctx:
-                self._ctx[key] = self._issue(host, alpn)
-            return self._ctx[key]
+            key, now = (host, tuple(alpn)), time.monotonic()
+            hit = self._ctx.get(key)
+            if not hit or now - hit[0] >= CONTEXT_TTL:
+                hit = self._ctx[key] = (now, self._issue(host, alpn))
+            self._ctx.move_to_end(key)
+            while len(self._ctx) > MAX_CONTEXTS:
+                self._ctx.popitem(last=False)
+            return hit[1]
 
     def _issue(self, host: str, alpn) -> ssl.SSLContext:
         try:
             san = x509.IPAddress(ipaddress.ip_address(host))
         except ValueError:
             san = x509.DNSName(host)
-        key = rsa.generate_private_key(65537, 2048)
+        if self._leaf_key is None:  # one leaf key per CA: unique SNIs cost a signature, not an RSA keygen
+            self._leaf_key = rsa.generate_private_key(65537, 2048)
+        key = self._leaf_key
         now = datetime.now(timezone.utc)
         cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host[:64])]))
                 .issuer_name(self.cert.subject).public_key(key.public_key())
@@ -95,12 +119,13 @@ class CA:
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
                 .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self._key.public_key()), critical=False)
                 .sign(self._key, hashes.SHA256()))
-        base = self.dir / "hosts" / _SAFE.sub("_", host)
-        key_path, cert_path = str(base) + ".key", str(base) + ".pem"
-        _write(Path(key_path), _pem_key(key))
-        _write(Path(cert_path), cert.public_bytes(serialization.Encoding.PEM))
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.set_alpn_protocols(list(alpn))
-        ctx.load_cert_chain(cert_path, key_path)
+        # ssl only loads from files: use a private (0700) temp dir that is gone as soon as the context holds the key.
+        with tempfile.TemporaryDirectory(dir=self.dir / "hosts", prefix="issue-") as tmp:
+            key_path, cert_path = Path(tmp, "leaf.key"), Path(tmp, "leaf.pem")
+            _write(key_path, _pem_key(key))
+            _write(cert_path, cert.public_bytes(serialization.Encoding.PEM))
+            ctx.load_cert_chain(cert_path, key_path)
         return ctx
