@@ -10,3 +10,4 @@
 - `crypto.py` shares the server wire protocol. Keep both implementations compatible; tests include independent client/server interoperability when the sibling checkout exists.
 - Opt-in integration suite: `scripts/run_integration.sh` (`tests/test_integration.py`) runs real client subprocesses in an ephemeral `unshare -Urn` namespace against an in-test server; skipped in the normal `pytest` run and guarded to refuse the host netns. `resolvectl` is stubbed there.
 - Tests mock route/TUN/DNS changes and use temporary secrets. Do not run real VPNs, change routes/trust/services, print real credentials or commit during development. Use apply_patch for edits.
+- WSBuilder audit: `docs/wsbuilder_matrix.md` (1.3.0, no dependency added; only Cache/App/TaskManager are candidates for #14–#16). `tests/test_wsbuilder_audit.py` forces re-audit on version change.
