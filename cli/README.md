@@ -1,0 +1,67 @@
+# Vpn4HoundCli
+
+Independent Linux client for [Vpn4HoundServer](../Vpn4houndServer/README.md). No Electron, server package or server management code is required.
+
+## Install
+
+Requires Linux, Python 3.12+, `/dev/net/tun`, `iproute2`, sudo and Python `cryptography`. On a fresh client machine:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+The isolated environment prepared in this checkout reuses already installed local dependencies without downloading them. Installation alone does not change routes, DNS, certificates or services.
+
+## Connect
+
+Start the VPN in the server's web panel. Create a peer with the server's reachable IP/domain and UDP port, then download its JSON and transfer it securely to the client machine.
+
+```sh
+.venv/bin/Vpn4HoundCli
+[peer file or URL] > /secure/path/phone.json
+```
+
+Or supply it directly:
+
+```sh
+.venv/bin/Vpn4HoundCli /secure/path/phone.json
+```
+
+The command requests sudo for TUN and temporary routes. A bare server IP does not provide authentication keys: use the downloaded JSON. An explicitly supplied HTTPS profile URL also works, with normal TLS validation; HTTP is allowed only on localhost for local tooling. No public remote peer-download server is created automatically.
+
+The client validates the profile, performs a real authenticated handshake and prints `VPN connected` only after receiving the server response. It reconnects after link loss and keeps routing into the tunnel while disconnected rather than falling back to ordinary Internet access. Ctrl+C disconnects and removes its temporary configuration. Keep the process running while you use the VPN.
+
+Full IPv4 is always enabled, even for an old profile containing `full_tunnel: false`. Policy routing covers applications on this host, including LAN destinations; local destination addresses and the VPN server transport address are exempt. IPv6 from host applications is blocked while connected because this protocol carries IPv4 only. Forwarded traffic keeps its existing routing. Routing priorities 1–2 and table 51820 must be unused; conflicts abort before any route changes. Existing rules/routes are never replaced or flushed. During setup failure and normal signal shutdown, only entries added by this client are removed. SIGKILL/power loss cannot run cleanup.
+
+The same command works when this PC also runs the server. Start the server listener first and use its local IP/domain in the peer. The CLI tunnels this host's applications, while the server's private gateway forwards their traffic through its normal Internet connection without looping into the CLI. The server itself never activates a client tunnel. On the same PC, Internet traffic still exits through that PC's connection; use another machine as the server to change the exit location. These policies use Linux's documented [`iif lo` selector](https://man7.org/linux/man-pages/man8/ip-rule.8.html) to distinguish local and forwarded packets.
+
+When `resolvectl` is available, profile DNS (or defaults `1.1.1.1`, `9.9.9.9`) is assigned only to the temporary TUN with routing domain `~.` and reverted at exit. Otherwise the current resolver is reached through the VPN: a LAN-only DNS resolver may be unreachable, so configure a DNS server reachable from the server side. The client never rewrites resolv.conf or persistent connection profiles. Upstream reference: [systemd per-link DNS configuration](https://www.freedesktop.org/software/systemd/man/latest/resolvectl.html).
+
+The public MITM CA is separate from VPN authentication. Trust it explicitly in a test browser only if you intend to inspect compatible HTTPS through the server. VPN transport does not require installing a CA, and full routing does not decrypt every protocol.
+
+## Optional manual SOCKS mode
+
+To route only selected browser applications, on the same PC or a separate client:
+
+```sh
+.venv/bin/Vpn4HoundCli /secure/path/phone.json --socks
+```
+
+This preserves the former `browser-connect` tooling in the independent client. It creates an isolated network namespace/TUN and local SOCKS5 listener without changing host VPN routes. It never launches, detects/restarts or stops a server. Keep its terminal/lifetime pipe open. After a real handshake, stdout includes:
+
+```text
+VPN4HOUND_CLIENT_STATE {"status":"connected",...,"proxyHost":"127.0.0.1","proxyPort":49152,...}
+```
+
+The port is allocated dynamically; read the actual `proxyPort`. Configure the server web inspector's **Settings → External SOCKS** with that listener address when it runs on the same machine. A SOCKS availability check alone does not prove a VPN connection. This optional application mode is not a system-wide full tunnel.
+
+## Tests
+
+```sh
+.venv/bin/python -m pytest -q
+```
+
+Tests use temporary profiles and mocked TUN/routes/DNS/process calls. The optional interoperability test loads the sibling server's crypto module when available; the installed client has no server dependency. No real VPN, system CA or production routes are touched by these tests.
+
+Treat peer JSON as a credential: it contains the client's private key. It is ignored by Git alongside PEM/key files. The repository is initialized without commits.

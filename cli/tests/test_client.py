@@ -1,0 +1,177 @@
+import json
+import os
+import time
+
+import pytest
+
+from vpn4hound_cli import cli, config, crypto, client, browser_client
+
+
+@pytest.fixture
+def profile(tmp_path):
+    server_private, server_public = crypto.generate_keypair()
+    private, public = crypto.generate_keypair()
+    value = {"server": "192.0.2.44:51821", "server_public_key": server_public, "private_key": private,
+             "address": "10.77.0.2/24", "mtu": 1380, "full_tunnel": False, "iface": "vpn4h1"}
+    path = tmp_path / "peer.json"
+    path.write_text(json.dumps(value))
+    return path, value, server_private, public
+
+
+def test_profile_is_always_full_without_rewriting_keys(profile):
+    path, value, *_ = profile
+    before = path.read_bytes()
+    loaded = config.load(str(path))
+    assert loaded["full_tunnel"] is True
+    assert loaded["private_key"] == value["private_key"]
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("field,value", [("iface", "../escape"), ("mtu", "1380"), ("private_key", "fake"), ("full_tunnel", {}), ("server", "0.0.0.0:51821")])
+def test_invalid_imports_are_rejected_before_connect(profile, field, value):
+    with pytest.raises(ValueError, match="Invalid peer"):
+        config.validate({**profile[1], field: value})
+    with pytest.raises(ValueError):
+        config.validate({"private_key": profile[1]["private_key"], "peers": []})
+
+
+def test_large_profile_is_rejected(tmp_path):
+    path = tmp_path / "large.json"
+    path.write_bytes(b"x" * 65537)
+    with pytest.raises(ValueError, match="64 KiB"):
+        config.load(str(path))
+
+
+@pytest.mark.parametrize("url", ["http://192.0.2.44/profile", "https://user:password@example.com/profile", "file:///etc/passwd"])
+def test_remote_cleartext_and_credential_urls_rejected(url):
+    with pytest.raises(ValueError):
+        config._url(url)
+
+
+def test_insecure_redirect_is_blocked_before_following():
+    with pytest.raises(ValueError, match="HTTPS"):
+        config._Redirects().redirect_request(None, None, 302, "", {}, "http://192.0.2.44/profile")
+
+
+def test_cli_only_asks_for_profile_and_dispatches_full(profile, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda prompt: str(profile[0]) if prompt == "[peer file or URL] > " else pytest.fail(prompt))
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
+    received = []
+    monkeypatch.setattr(client, "connect", received.append)
+    cli.main([])
+    assert received[0]["full_tunnel"] is True
+    output = capsys.readouterr().out
+    assert profile[1]["private_key"] not in output
+
+
+def test_sudo_uses_client_only_and_never_passes_keys(profile, monkeypatch):
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
+    calls = []
+    monkeypatch.setattr(cli.os, "execvp", lambda program, args: calls.append((program, args)))
+    cli.main([str(profile[0])])
+    assert calls[0][0] == "sudo"
+    assert "vpn4hound_cli.cli" in calls[0][1]
+    assert not any(profile[1]["private_key"] in arg for arg in calls[0][1])
+
+
+def test_socks_mode_never_restarts_server(profile, monkeypatch):
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
+    received = []
+    monkeypatch.setattr(browser_client, "connect_browser", received.append)
+    cli.main([str(profile[0]), "--socks"])
+    assert received[0]["full_tunnel"] is True
+
+
+def test_client_reports_real_handshake_and_link_loss(profile):
+    messages, states = [], []
+
+    class Socket:
+        def send(self, message):
+            messages.append(message)
+
+    peer = client.Client(config.validate(profile[1]), 123, Socket(), states.append)
+    peer.start_handshake()
+    response, _session, *_ = crypto.respond(crypto.unb64(profile[2]), messages[-1], {crypto.unb64(profile[3]): 0})
+    peer.on_udp(response)
+    assert states == ["connected"] and peer.session is not None
+    peer.last_rx = time.monotonic() - client.DEAD - 1
+    peer.tick()
+    assert peer.session is None and states == ["connected", "reconnecting"]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("resolved", [False, True])
+def test_full_routes_ipv6_block_and_cleanup_are_scoped(profile, monkeypatch, fail, resolved):
+    commands, closed = [], []
+    monkeypatch.setattr(client.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
+    monkeypatch.setattr(client.signal, "signal", lambda *_args: None)
+
+    class Socket:
+        def connect(self, address):
+            assert address == ("192.0.2.44", 51821)
+
+        def setblocking(self, _value):
+            pass
+
+        def close(self):
+            closed.append("socket")
+
+    monkeypatch.setattr(client.socket, "socket", lambda *_args: Socket())
+    monkeypatch.setattr(client.tun, "open_tun", lambda *_args: 123)
+    monkeypatch.setattr(client.os, "close", lambda fd: closed.append(fd))
+    monkeypatch.setattr(client.Client, "loop", lambda *_args: None)
+    monkeypatch.setattr(client.shutil, "which", lambda *_args: "/bin/resolvectl" if resolved else None)
+
+    def sh(*args, check=True):
+        commands.append(args)
+        if fail and args == ("ip", "-4", "rule", "add", "pref", "2", "iif", "lo", "lookup", "51820"):
+            raise RuntimeError("simulated route failure")
+        return "[]" if "-j" in args else ""
+
+    monkeypatch.setattr(client.tun, "sh", sh)
+    if fail:
+        with pytest.raises(RuntimeError, match="simulated"):
+            client.connect(profile[1])
+    else:
+        client.connect(profile[1])
+    assert ("ip", "-6", "rule", "add", "pref", "1", "iif", "lo", "prohibit") in commands
+    assert ("ip", "-6", "rule", "del", "pref", "1", "iif", "lo", "prohibit") in commands
+    assert ("ip", "-4", "route", "add", "table", "51820", "default", "dev", "vpn4h1") in commands
+    assert ("ip", "-4", "route", "del", "table", "51820", "default", "dev", "vpn4h1") in commands
+    assert ("ip", "-4", "rule", "add", "pref", "1", "iif", "lo", "to", "192.0.2.44/32", "lookup", "main") in commands
+    if not fail:
+        assert ("ip", "-4", "rule", "add", "pref", "2", "iif", "lo", "lookup", "51820") in commands
+    added = [args for args in commands if "add" in args and not (fail and args[-2:] == ("lookup", "51820"))]
+    removed = [args for args in commands if "del" in args]
+    assert removed == [tuple("del" if item == "add" else item for item in args) for args in reversed(added)]
+    if resolved and not fail:
+        assert ("resolvectl", "dns", "vpn4h1", "1.1.1.1", "9.9.9.9") in commands
+        assert ("resolvectl", "domain", "vpn4h1", "~.") in commands
+        assert ("resolvectl", "revert", "vpn4h1") in commands
+    assert closed == [123, "socket"]
+
+
+def test_full_tunnel_refuses_existing_policy_without_changing_routes(profile, monkeypatch):
+    calls = []
+    monkeypatch.setattr(client.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
+    def sh(*args, **_kwargs):
+        calls.append(args)
+        return '[{"priority": 1, "table": 100}]' if "rule" in args else "192.0.2.44 via 192.168.1.1 dev eth0"
+    monkeypatch.setattr(client.tun, "sh", sh)
+    with pytest.raises(ValueError, match="priorities"):
+        client.connect(profile[1])
+    assert all("add" not in command and "del" not in command for command in calls)
+
+
+def test_isolated_dns_excludes_host_stubs():
+    assert browser_client.dns_servers({"dns": ["127.0.0.53", "198.18.0.1", "::1"]}) == ["198.18.0.1"]
+    assert browser_client.dns_servers({"dns": ["127.0.0.53"]}) == ["1.1.1.1", "9.9.9.9"]
+
+
+def test_package_has_no_server_dependency():
+    import tomllib
+    from pathlib import Path
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    assert project["project"]["dependencies"] == ["cryptography>=43"]
