@@ -31,7 +31,7 @@ current safe behaviour given).
 | IPv4 traffic, full-MTU packet | covered | `test_full_tunnel_handshake_traffic_and_cleanup` (1380-byte packet) |
 | MTU too big / EMSGSIZE | covered | `test_emsgsize_drops_the_packet_and_warns_once_with_a_hint`; MTU range tests |
 | PMTUD / fragmentation on a real path | unsupported | no ICMP "frag needed" is synthesized toward the TUN; oversize packets are dropped and a lower `mtu` is suggested |
-| IPv6 / dual-stack | unsupported | protocol carries IPv4 only (#12, needs server support). IPv6 from host apps is **blocked**, proven by `EACCES` while connected (`test_full_tunnel_handshake_traffic_and_cleanup`) |
+| IPv6 / dual-stack | partial | client accepts `address6`, AAAA endpoints, IPv6 DNS and dual-family policy routing; end-to-end server egress remains unsupported until the server's IPv6 gateway/NAT is enabled. IPv4-only profiles continue to block IPv6 with `EACCES` while connected (`test_full_tunnel_handshake_traffic_and_cleanup`) |
 | DNS leaks | partial | per-link resolved config + `~.` routing domain asserted via stub; resolver behaviour of a real systemd-resolved is not exercised (its D-Bus would reach the host) |
 | SOCKS: remote DNS, limit, link-down refusal, parent exit | covered | `test_socks_remote_dns_limit_link_loss_and_parent_exit` |
 | Replay, tamper, out-of-order, malformed datagrams | covered | `test_crypto.py`, `test_malformed_and_replayed_datagrams_are_dropped_without_crashing` |
