@@ -1,0 +1,319 @@
+"""Loopback-only web inspector and explicit browsing proxy lifecycle."""
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
+import json
+import os
+from pathlib import Path
+import signal
+import secrets
+import ssl
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+from cryptography.hazmat.primitives import serialization
+
+from ..mitm.ca import CA
+from ..mitm.proxy import DEFAULT_BYPASS, record_limit
+from ..tunnel import config
+from ..paths import packet_db as default_packet_db
+from ..diagnostics import diagnose, events, emit, session_coverage
+from . import keylog
+from .capture import Captures, Packets, MitmRequests, MitmFlows
+from .proxy import Connector, ProxyServer, target
+
+ASSETS = Path(__file__).parent / "assets"
+CONTENT_TYPES = {"/": ("index.html", "text/html; charset=utf-8"),
+                 "/viewer/viewer.js": ("viewer/viewer.js", "text/javascript; charset=utf-8"),
+                 "/viewer/viewer.css": ("viewer/viewer.css", "text/css; charset=utf-8")}
+
+
+def loopback(value):
+    address = ipaddress.IPv4Address(value)
+    if not address.is_loopback:
+        raise ValueError("Web inspector and proxy must bind to IPv4 loopback (127.0.0.1).")
+    return str(address)
+
+
+def socks_address(value):
+    try:
+        host, raw_port = value.rsplit(":", 1)
+        host, port = loopback(host), int(raw_port)
+        if not 1 <= port <= 65535:
+            raise ValueError
+        return host, port
+    except (ValueError, TypeError):
+        raise ValueError("Use a loopback SOCKS address, e.g. 127.0.0.1:49152.") from None
+
+
+class InspectorServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+
+
+class InspectorHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 10
+
+    def log_message(self, *_args):
+        pass
+
+    def _allowed(self):
+        expected = f"{self.server.server_address[0]}:{self.server.server_port}"
+        if self.headers.get("Host", "") != expected:
+            self._reply(403, {"error": "Use the printed loopback URL."})
+            return False
+        origin = self.headers.get("Origin")
+        if origin and origin != "http://" + expected:
+            self._reply(403, {"error": "Cross-origin access denied."})
+            return False
+        return True
+
+    def _reply(self, status, payload, content_type="application/json; charset=utf-8"):
+        if status >= 400:
+            emit("web", "request.failed", "ERROR" if status >= 500 else "WARNING", status=status, method=self.command)
+        data = json.dumps(payload).encode() if not isinstance(payload, bytes) else payload
+        nonce = secrets.token_urlsafe(24)
+        if content_type.startswith("text/html"):
+            data = data.replace(b"__CSP_NONCE__", nonce.encode("ascii"))
+        self.send_response(status)
+        for name, value in {
+            "Content-Type": content_type, "Content-Length": str(len(data)), "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": f"default-src 'self'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+            "Connection": "close",
+        }.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+        self.close_connection = True
+
+    def do_GET(self):
+        if not self._allowed():
+            return
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        if path == "/favicon.ico":
+            return self._reply(204, b"", "image/x-icon")
+        if path in CONTENT_TYPES:
+            filename, content_type = CONTENT_TYPES[path]
+            return self._reply(200, (ASSETS / filename).read_bytes(), content_type)
+        if path == "/ca.pem":
+            return self._reply(200, self.server.public_ca, "application/x-pem-file")
+        if path == "/api/status":
+            return self._reply(200, self.server.state)
+        if path == "/api/inspection":
+            try:
+                return self._reply(200, self.server.manager.inspection())
+            except (OSError, ValueError):
+                return self._reply(503, {"error": "Inspection settings are unavailable. Check server configuration access."})
+        if path.startswith("/api/manage/"):
+            try:
+                manager = self.server.manager
+                if path == "/api/manage/state":
+                    return self._reply(200, manager.snapshot())
+                if path == "/api/manage/diagnostics":
+                    return self._reply(200, diagnose(self.server))
+                if path == "/api/manage/events":
+                    query = parse_qs(parsed.query)
+                    return self._reply(200, events(query.get("component", ["all"])[0], int(query.get("limit", ["100"])[0]), query.get("level", ["INFO"])[0]))
+                if path == "/api/manage/datastore":
+                    return self._reply(200, manager.datastore())
+                if path == "/api/manage/keylog":
+                    return self._reply(200, keylog.status())
+                if path == "/api/manage/export":
+                    return self._reply(200, {"rows": self.server.captures.export()})
+                if path.startswith("/api/manage/logs/"):
+                    return self._reply(200, manager.logs(path.rsplit("/", 1)[1]))
+                prefix = "/api/manage/peers/"
+                if path.startswith(prefix) and path.endswith("/download"):
+                    name = path[len(prefix):-len("/download")]
+                    return self._reply(200, config.export_peer(name).encode(), "application/json")
+            except FileNotFoundError:
+                return self._reply(404, {"error": "Initialize the server first or choose an existing peer."})
+            except PermissionError:
+                return self._reply(403, {"error": "Configuration access denied. Run Vpn4HoundServer with sudo."})
+            except (ValueError, OSError) as exc:
+                return self._reply(400, {"error": str(exc)})
+            return self._reply(404, {"error": "Unknown management endpoint."})
+        if path.startswith("/api/keylog/flow/"):
+            try:
+                identifier = int(path.rsplit("/", 1)[1])
+            except ValueError:
+                return self._reply(400, {"error": "Invalid ID."})
+            return self._reply(200, keylog.decrypt_flow(self.server.mitm_flows.read(identifier), keylog.load()))
+        if path == "/api/requests":
+            query = parse_qs(parsed.query).get("search", [""])[0][:256]
+            return self._reply(200, {"rows": self.server.captures.rows(query)})
+        if path == "/api/packets":
+            try:
+                query = parse_qs(parsed.query)
+                if any(len(values) != 1 for values in query.values()):
+                    raise ValueError("Duplicate packet filter.")
+                return self._reply(200, self.server.packets.query({key: values[0] for key, values in query.items()}) if query else self.server.packets.read())
+            except ValueError as exc:
+                return self._reply(400, {"error": str(exc)})
+        if path == "/api/mitm-requests":
+            return self._reply(200, self.server.mitm_requests.read())
+        if path == "/api/flows":
+            return self._reply(200, self.server.mitm_flows.read())
+        if path == "/api/coverage":
+            return self._reply(200, session_coverage(self.server.mitm_flows))
+        for prefix, reader in (("/api/requests/", self.server.captures.detail), ("/api/packets/", self.server.packets.read),
+                               ("/api/mitm-requests/", self.server.mitm_requests.read), ("/api/flows/", self.server.mitm_flows.read)):
+            if path.startswith(prefix):
+                try:
+                    identifier = int(path[len(prefix):])
+                    result = reader(identifier)
+                except ValueError:
+                    return self._reply(400, {"error": "Invalid ID."})
+                return self._reply(200 if result else 404, result or {"error": "Not found or evicted."})
+        self._reply(404, {"error": "Not found."})
+
+    def do_POST(self):
+        if not self._allowed():
+            return
+        if self.headers.get("Content-Type", "").split(";", 1)[0] != "application/json":
+            return self._reply(415, {"error": "Use application/json."})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            # Key logs are the only large upload (5 MiB of text plus JSON escaping).
+            if not 0 < length <= (6 * 1024 * 1024 if self.path == "/api/manage/keylog" else 32768):
+                raise ValueError
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError
+        except (ValueError, TypeError):
+            return self._reply(400, {"error": "Invalid JSON."})
+        if self.path.startswith("/api/manage/"):
+            try:
+                manager = self.server.manager
+                actions = {"/api/manage/init": manager.initialize, "/api/manage/peers": manager.add_peer,
+                           "/api/manage/server": manager.server_settings, "/api/manage/mitm": manager.mitm_settings,
+                           "/api/manage/web": manager.web_settings, "/api/manage/keylog": manager.keylog}
+                if self.path in actions:
+                    return self._reply(200, actions[self.path](data))
+                parts = self.path.split("/")
+                if len(parts) == 6 and parts[:4] == ["", "api", "manage", "services"]:
+                    return self._reply(200, manager.service(parts[4], parts[5]))
+                if len(parts) == 6 and parts[:4] == ["", "api", "manage", "peers"]:
+                    if parts[5] == "edit":
+                        return self._reply(200, manager.edit_peer(parts[4], data))
+                    if parts[5] == "remove":
+                        return self._reply(200, manager.remove_peer(parts[4], data))
+                return self._reply(404, {"error": "Unknown management action."})
+            except FileExistsError:
+                return self._reply(409, {"error": "Configuration or peer already exists. Existing keys were preserved."})
+            except FileNotFoundError:
+                return self._reply(404, {"error": "Initialize the server first or select an existing peer."})
+            except PermissionError:
+                return self._reply(403, {"error": "Run Vpn4HoundServer with sudo to manage configuration and services."})
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                return self._reply(400, {"error": str(exc)})
+        if self.path == "/api/clear":
+            self.server.captures.clear()
+            return self._reply(200, {"ok": True})
+        if self.path != "/api/fetch":
+            return self._reply(404, {"error": "Not found."})
+        try:
+            url = data.get("url", "")
+            parsed, host, port = target(url)
+            proxy_host, proxy_port = self.server.proxy.server_address
+            context = ssl.create_default_context()
+            context.load_verify_locations(cadata=self.server.public_ca.decode("ascii"))
+            if parsed.scheme == "https":
+                connection = http.client.HTTPSConnection(proxy_host, proxy_port, context=context, timeout=30)
+                connection.set_tunnel(host, port)
+                request_path = (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
+            else:
+                connection = http.client.HTTPConnection(proxy_host, proxy_port, timeout=30)
+                request_path = url
+            try:
+                connection.request("GET", request_path, headers={"Connection": "close"})
+                response = connection.getresponse()
+                consumed = 0
+                while chunk := response.read(min(65536, 1048577 - consumed)):
+                    consumed += len(chunk)
+                    if consumed > 1048576:
+                        break
+                result = {"status": response.status, "sampleLimit": 1048576, "sampleTruncated": consumed > 1048576}
+            finally:
+                connection.close()
+        except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+            return self._reply(502, {"error": "Fetch failed. Check URL, CA trust and proxy transport."})
+        self._reply(200, result)
+
+
+def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all_domains=None, packets_db=None,
+                   ca=None, upstream_ctx=None):
+    host = loopback(host)
+    saved_path = config.home() / "web.json"
+    saved = json.loads(saved_path.read_text()) if saved_path.exists() else {}
+    port = saved.get("port", 8765) if port is None else port
+    proxy_port = saved.get("proxy_port", 8080) if proxy_port is None else proxy_port
+    if socks is None and saved.get("socks"):
+        socks = socks_address(saved["socks"])
+    if not (0 <= port <= 65535 and 0 <= proxy_port <= 65535):
+        raise ValueError("Ports must be between 0 and 65535.")
+    conf = config.home() / "mitm.json"
+    mitm = json.loads(conf.read_text()) if conf.exists() else {"domains": []}
+    if all_domains is None:
+        all_domains = mitm.get("all_domains", False)
+    request_limit, body_limit = saved.get("request_limit", 200), saved.get("body_limit", 65536)
+    if type(request_limit) is not int or not 10 <= request_limit <= 500 or type(body_limit) is not int or not 1024 <= body_limit <= 262144 or request_limit * body_limit > 16777216:
+        raise ValueError("Invalid saved capture limits.")
+    captures = Captures(limit=request_limit)
+    ca = ca or CA(config.home() / "mitm")
+    if upstream_ctx is None and mitm.get("upstream_cafile"):
+        upstream_ctx = ssl.create_default_context(cafile=mitm["upstream_cafile"])
+    proxy = ProxyServer((host, proxy_port), ca, captures, Connector(socks=socks), mitm.get("domains", []), all_domains, upstream_ctx)
+    proxy.body_limit = body_limit
+    proxy.bypass = {d.lower().strip('.') for d in mitm.get("bypass_domains", DEFAULT_BYPASS)}
+    try:
+        inspector = InspectorServer((host, port), InspectorHandler)
+    except Exception:
+        proxy.server_close()
+        raise
+    inspector.proxy, inspector.captures = proxy, captures
+    inspector.public_ca = ca.cert.public_bytes(serialization.Encoding.PEM)
+    inspector.packets = Packets(packets_db or saved.get("packets_db") or default_packet_db())
+    inspector.mitm_requests = MitmRequests(Path(os.environ.get("VPN4HOUND_DATA", "/var/lib/vpn4hound")) / "mitm.db")
+    inspector.mitm_flows = MitmFlows(inspector.mitm_requests.path)
+    inspector.mitm_requests.limit = inspector.mitm_flows.limit = record_limit(mitm.get("record_limit", 200))
+    inspector.state = {"proxyHost": host, "proxyPort": proxy.server_port, "inspectorPort": inspector.server_port,
+                       "transport": "external SOCKS" if socks else "direct (no VPN)",
+                       "vpnVerified": False, "socks": f"{socks[0]}:{socks[1]}" if socks else None,
+                       "allDomains": all_domains, "domains": sorted(proxy.domains), "bodyLimit": body_limit, "requestLimit": request_limit,
+                       "limits": "HTTP/1, HTTP/2 and WebSocket inspection; bounded captures. QUIC/HTTP3, DTLS, STARTTLS, pinning, mTLS and inner encryption need separate support or credentials. No universal decryption."}
+    from .management import Manager
+    inspector.manager = Manager(inspector)
+    return inspector, proxy
+
+
+def run(**options):
+    inspector, proxy = create_servers(**options)
+    emit("web", "service.started", port=inspector.server_port)
+    thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    thread.start()
+    print(f"Vpn4HoundServer: http://{inspector.server_address[0]}:{inspector.server_port}", flush=True)
+    print(f"Browser HTTP/HTTPS proxy: {proxy.server_address[0]}:{proxy.server_port}", flush=True)
+    print(f"Transport: {inspector.state['transport']}. SOCKS availability does not verify a VPN.", flush=True)
+    print("Trust the public CA in your test browser to inspect HTTPS. Ctrl+C stops this service.", flush=True)
+    def stop(*_args):
+        raise KeyboardInterrupt
+    previous_term = signal.signal(signal.SIGTERM, stop)
+    try:
+        inspector.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        emit("web", "service.stopping")
+        signal.signal(signal.SIGTERM, previous_term)
+        try:
+            inspector.manager.close()
+        except ValueError as exc:
+            print(f"Service cleanup: {exc}", flush=True)
+        proxy.shutdown()
+        proxy.server_close()
+        inspector.server_close()
+        thread.join(timeout=5)

@@ -1,0 +1,165 @@
+"""Configuración en JSON (0600). Directorio: $VPN4HOUND_HOME o /etc/vpn4hound."""
+import ipaddress
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from . import crypto
+
+_PEER_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
+_CONFIG_NAME = re.compile(r"[a-zA-Z0-9_-]+\.json\Z")
+_CLIENT_FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns"}
+
+
+def validate_peer_name(name: str) -> str:
+    if not isinstance(name, str) or not _PEER_NAME.fullmatch(name):
+        raise ValueError("Invalid peer name: use 1–64 letters, numbers, - or _.")
+    return name
+
+
+def peer_path(name: str) -> Path:
+    validate_peer_name(name)
+    directory = home() / "peers"
+    path = directory / f"{name}.json"
+    # A valid name must not turn a symlink into an export of server.json or
+    # a write/remove outside the configuration directory.
+    if directory.is_symlink() or path.is_symlink():
+        raise ValueError("Peer configuration does not allow symbolic links.")
+    return path
+
+
+def home() -> Path:
+    return Path(os.environ.get("VPN4HOUND_HOME", "/etc/vpn4hound"))
+
+
+def _write(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def load(name: str = "server.json") -> dict:
+    if not isinstance(name, str) or not _CONFIG_NAME.fullmatch(name):
+        raise ValueError("Invalid configuration name: use a JSON filename without a path.")
+    if (home() / name).is_symlink():
+        raise ValueError("Configuration does not allow symbolic links.")
+    return json.loads((home() / name).read_text())
+
+
+def validate_client(client: dict) -> dict:
+    """Validate imported client JSON without echoing any of its credentials."""
+    required = _CLIENT_FIELDS - {"dns", "full_tunnel"}
+    try:
+        if not isinstance(client, dict) or not required <= client.keys() or client.keys() - _CLIENT_FIELDS:
+            raise ValueError
+        validate_endpoint(client["server"])
+        if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,14}", client["iface"]):
+            raise ValueError
+        if not isinstance(ipaddress.ip_interface(client["address"]), ipaddress.IPv4Interface):
+            raise ValueError
+        if type(client["mtu"]) is not int or not 576 <= client["mtu"] <= 65535:
+            raise ValueError
+        if "full_tunnel" in client and type(client["full_tunnel"]) is not bool:
+            raise ValueError
+        dns = client.get("dns", [])
+        if isinstance(dns, str):
+            dns = [dns]
+        if not isinstance(dns, list) or any(not isinstance(ipaddress.ip_address(value), ipaddress.IPv4Address) for value in dns):
+            raise ValueError
+        crypto.unb64(client["private_key"])
+        crypto.unb64(client["server_public_key"])
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise ValueError("Invalid client configuration: expected peer JSON, never server.json.") from None
+    return client
+
+
+def validate_endpoint(endpoint: str, *, allow_unspecified: bool = False) -> str:
+    try:
+        host, port = endpoint.rsplit(":", 1)
+        if (not re.fullmatch(r"[a-zA-Z0-9._-]+", host) or (host == "0.0.0.0" and not allow_unspecified)
+                or not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
+            raise ValueError
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("Use server IP/domain:UDP-port, e.g. 192.168.1.50:51821. No http:// or 0.0.0.0.") from None
+    return endpoint
+
+
+def list_peers() -> list[dict]:
+    """Only public peer identifiers, suitable for the interactive selector."""
+    return [{"name": validate_peer_name(peer["name"]), "ip": str(ipaddress.IPv4Address(peer["ip"]))}
+            for peer in load()["peers"]]
+
+
+def load_client(path: str | Path) -> dict:
+    """An explicit import path may be absolute; its contents must be a client."""
+    try:
+        client = json.loads(Path(path).read_text())
+    except (ValueError, UnicodeError):
+        raise ValueError("Client file is not valid JSON.") from None
+    return validate_client(client)
+
+
+def export_peer(name: str) -> str:
+    path = peer_path(name)
+    server = load()
+    peer = next((p for p in server["peers"] if p["name"] == name), None)
+    if peer is None:
+        raise ValueError(f"Peer {name!r} is not registered. Use Vpn4HoundServer list-peers, or run Vpn4HoundServer to add one.")
+    client = load_client(path)
+    if (client["server_public_key"] != server["public_key"]
+            or crypto.public_from_private(client["private_key"]) != peer["public_key"]
+            or str(ipaddress.ip_interface(client["address"]).ip) != peer["ip"]
+            or client["private_key"] == server["private_key"]):
+        raise ValueError("Peer file does not match this VPN server.")
+    client["full_tunnel"] = True
+    return json.dumps(client, indent=2) + "\n"
+
+
+def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", force: bool = False) -> dict:
+    path = home() / "server.json"
+    if path.exists() and not force:
+        raise FileExistsError(f"{path} already exists (use --force to replace)")
+    net = ipaddress.ip_network(subnet)
+    priv, pub = crypto.generate_keypair()
+    cfg = {"listen": listen, "subnet": subnet, "server_ip": str(net[1]), "iface": "vpn4h0",
+           "mirror": "vpn4m0", "mtu": 1380, "private_key": priv, "public_key": pub, "peers": []}
+    _write(path, cfg)
+    return cfg
+
+
+def add_peer(name: str, endpoint: str, full_tunnel: bool = True) -> dict:
+    """Crea el peer y devuelve (y guarda) su config de cliente. La clave privada del peer solo vive ahí."""
+    path = peer_path(name)
+    cfg = load()
+    if any(p["name"] == name for p in cfg["peers"]):
+        raise ValueError(f"Peer {name!r} already exists.")
+    net = ipaddress.ip_network(cfg["subnet"])
+    used = {p["ip"] for p in cfg["peers"]} | {cfg["server_ip"]}
+    ip = next(str(h) for h in net.hosts() if str(h) not in used)
+    priv, pub = crypto.generate_keypair()
+    client = {"server": endpoint, "server_public_key": cfg["public_key"], "private_key": priv,
+              "address": f"{ip}/{net.prefixlen}", "mtu": cfg["mtu"], "full_tunnel": True,
+              "iface": "vpn4h1"}
+    if cfg.get("client_dns"):
+        client["dns"] = cfg["client_dns"]
+    validate_client(client)
+    cfg["peers"].append({"name": name, "public_key": pub, "ip": ip})
+    _write(path, client)
+    _write(home() / "server.json", cfg)
+    return client
+
+
+def remove_peer(name: str) -> None:
+    path = peer_path(name)
+    cfg = load()
+    cfg["peers"] = [p for p in cfg["peers"] if p["name"] != name]
+    _write(home() / "server.json", cfg)
+    path.unlink(missing_ok=True)

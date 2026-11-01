@@ -1,0 +1,67 @@
+digraph Vpn4Hound {
+  graph [rankdir=LR, bgcolor="#f7f9fc", fontname="DejaVu Sans", fontsize=24, labelloc=t,
+    label="Vpn4Hound · Componentes y flujo\nRoles separados; cliente y servidor pueden coexistir en un PC",
+    pad=0.45, nodesep=0.5, ranksep=0.75, compound=true, splines=polyline];
+  node [shape=box, style="rounded,filled", fillcolor=white, color="#8ca2b8", fontname="DejaVu Sans", fontsize=14, margin="0.18,0.14", penwidth=1.4];
+  edge [fontname="DejaVu Sans", fontsize=11, color="#148879", fontcolor="#246158", penwidth=1.8, arrowsize=0.8];
+
+  subgraph cluster_client {
+    label="EQUIPO / ROL CLIENTE"; fontsize=17; color="#68b397"; style="rounded,filled"; fillcolor="#eef9f4";
+    app [label="01 · Apps / navegador"];
+    cli [label="02 · Vpn4HoundCli\nTUN: IPv4 completo\nIPv6 bloqueado"];
+    app -> cli [label="tráfico local"];
+  }
+
+  subgraph cluster_server {
+    label="HOST SERVIDOR · Vpn4HoundServer"; fontsize=18; color="#4d91d2"; style="rounded,filled"; fillcolor="#edf5ff";
+    listener [label="03 · Listener VPN UDP\nAutenticación y cifrado\nSocket en el host"];
+    hostnat [label="06b · NAT de salida\nEnlace veth → uplink\nTabla main"];
+
+    subgraph cluster_private {
+      label="RED PRIVADA DEL SERVIDOR · namespace"; fontsize=16; color="#6a8aa7"; style="rounded,dashed";
+      tun [label="04 · TUN servidor\nPaquetes IP internos"];
+      mitm [label="05 · MITM transparente\nTCP seleccionado\nTLS solo si ámbito y confianza", color="#e68b3d", fillcolor="#fff4e9"];
+      gateway [label="06a · Gateway privado\nNAT del tráfico de peers\nSalida por veth"];
+      mirror [label="08 · Espejo TAP\nCopia de paquetes internos"];
+      capture [label="09 · Captura de paquetes\nTCP / UDP / DNS / ICMP…"];
+      tun -> mitm [label="TCP redirigido", color="#d77b30", fontcolor="#9a5017"];
+      tun -> gateway [label="tráfico sin MITM"];
+      mitm -> gateway [label="conexión al destino", color="#d77b30", fontcolor="#9a5017"];
+      tun -> mirror [label="copia; TLS puede seguir cifrado"];
+      mirror -> capture;
+    }
+
+    dbpackets [shape=cylinder, label="10 · SQLite paquetes\nMetadatos y payload disponible", color="#8960b6", fillcolor="#f7f0ff"];
+    dbmitm [shape=cylinder, label="11 · SQLite MITM / TCP-TLS\nHTTP, conexiones y errores\nCuerpos opcionales, acotados", color="#8960b6", fillcolor="#f7f0ff"];
+    logs [shape=note, label="12 · Logs NDJSON / estado\nContadores, fallos y diagnóstico\nSin claves, URLs ni cuerpos", color="#8960b6", fillcolor="#f7f0ff"];
+    panel [label="13 · Panel web + visor\n127.0.0.1:8765\nHistorial, filtros y detalles", color="#7560b5", fillcolor="#f7f0ff"];
+    config [label="14 · Configuración / peers / CA\nExporta peer.json y CA pública\nNunca clave servidor ni CA privada"];
+    proxy [label="15 · Proxy HTTP(S) explícito\n127.0.0.1:8080 · opcional\nProceso del host servidor", color="#e68b3d", fillcolor="#fff4e9"];
+
+    listener -> tun [label="abre cifrado VPN"];
+    gateway -> hostnat [label="enlace privado"];
+    capture -> dbpackets [color="#8657b0", label="persistencia"];
+    mitm -> dbmitm [color="#8657b0", label="registros de inspección"];
+    dbpackets -> panel [color="#8657b0", label="lectura", constraint=false];
+    dbmitm -> panel [color="#8657b0", label="lectura", constraint=false];
+    logs -> panel [color="#8657b0", label="lectura", constraint=false];
+    proxy -> panel [color="#d77b30", label="capturas HTTP en memoria", constraint=false];
+    panel -> config [color="#7a8796", style=dashed, label="gestión", constraint=false];
+    panel -> listener [color="#7a8796", style=dashed, label="servicios propios", constraint=false];
+    panel -> mitm [color="#7a8796", style=dashed, label="servicios propios", constraint=false];
+    listener -> logs [color="#7a8796", style=dotted, label="estado", constraint=false];
+    mitm -> logs [color="#7a8796", style=dotted, constraint=false];
+    capture -> logs [color="#7a8796", style=dotted, constraint=false];
+  }
+
+  internet [shape=ellipse, label="07 · Internet / destino\nTLS del origen verificado", color="#4d91d2", fillcolor="#eaf4ff"];
+  cli -> listener [label="VPN cifrada · UDP 51821\nida y vuelta", color="#237ed2", fontcolor="#2067a4", penwidth=3];
+  hostnat -> internet [label="tráfico de peers; retorno inverso", color="#237ed2", fontcolor="#2067a4"];
+  app -> proxy [label="solo si el navegador usa proxy", color="#d77b30", fontcolor="#9a5017", constraint=false];
+  proxy -> internet [label="salida según la red actual\no SOCKS externo manual", color="#d77b30", fontcolor="#9a5017", constraint=false];
+  config -> cli [label="peer.json", color="#7a8796", style=dashed, constraint=false];
+  config -> app [label="CA pública: confianza explícita", color="#7a8796", style=dashed, constraint=false];
+
+  notes [shape=note, fillcolor="#fff9e6", color="#d1a343", fontsize=13,
+    label="LECTURA DEL MAPA\lAzul: transporte · Verde: IP interno · Naranja: inspección / proxy\lMorado: datos · Gris discontinuo: control / configuración\l\lEl servidor no crea un túnel cliente en el host.\lQuitar el cifrado VPN NO quita TLS de las aplicaciones.\lPanel y proxy son locales; el proxy NO lo ejecuta el CLI.\l\lHTTPS: elegir dominios + confiar CA + reiniciar MITM + conexiones nuevas.\lNo hay descifrado universal de QUIC, pinning, DTLS o cifrado interno.\lEl último informe tenía ámbito TLS vacío: 0 conexiones descifradas.\l"];
+}

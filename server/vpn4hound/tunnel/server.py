@@ -1,0 +1,379 @@
+"""Servidor VPN: UDP <-> TUN, un solo hilo con selectors. Espeja el tráfico en claro a un TAP para inspección."""
+import ipaddress
+import json
+import logging
+import os
+import selectors
+import signal
+import socket
+import struct
+import sys
+import threading
+import time
+
+from . import crypto, tun
+from .network import ServerNetwork
+from ..diagnostics import emit
+from ..paths import packet_db
+
+log = logging.getLogger("vpn4hound.server")
+ONLINE_SECS = 180
+IP_PKTINFO = getattr(socket, "IP_PKTINFO", 8)  # Linux in_pktinfo, including Python 3.12
+
+
+def run_dir() -> str:
+    return os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")
+
+
+def ipv4_addrs(pkt: bytes):
+    """(src, dst) como bytes si es un paquete IPv4 plausible; si no, None."""
+    if len(pkt) < 20 or pkt[0] >> 4 != 4 or not 20 <= (pkt[0] & 15) * 4 <= int.from_bytes(pkt[2:4], "big") <= len(pkt):
+        return None
+    return pkt[12:16], pkt[16:20]
+
+
+class Peer:
+    def __init__(self, name: str, pub: bytes, ip: str):
+        self.name, self.pub, self.ip = name, pub, ip
+        self.ip_raw = ipaddress.ip_address(ip).packed
+        self.session = self.prev = None
+        self.endpoint = None
+        self.transport_route = None
+        self.last_ts = 0
+        self.last_handshake = 0.0
+        self.rx = self.tx = 0
+
+
+class Server:
+    def __init__(self, cfg: dict, tun_fd: int, sock, mirror_fd: int | None = None):
+        self.priv = crypto.unb64(cfg["private_key"])
+        self.server_ip = cfg["server_ip"]
+        self.public_key = cfg["public_key"]
+        self.network_namespace = cfg.get("_network_namespace")
+        self.network_info = cfg.get("_network_info", {})
+        self.started = time.time()
+        self.loopback_index = socket.if_nametoindex("lo")
+        self.tun_fd, self.sock, self.mirror_fd = tun_fd, sock, mirror_fd
+        self.peers = {}
+        for p in cfg["peers"]:
+            pub = crypto.unb64(p["public_key"])
+            self.peers[pub] = Peer(p["name"], pub, p["ip"])
+        self.by_ip = {p.ip_raw: p for p in self.peers.values()}
+        self.by_idx = {}
+        self.traffic = dict.fromkeys(("udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession", "decryptRejected",
+                                      "invalidIpv4", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun", "mirrorWritten", "mirrorDropped",
+                                      "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors"), 0)
+        self.capture = None
+
+    def reload_peers(self, cfg):
+        if cfg["public_key"] != self.public_key or cfg["server_ip"] != self.server_ip:
+            raise ValueError("La identidad del servidor cambió: se requiere reiniciar para aplicarla")
+        updated = {}
+        for entry in cfg["peers"]:
+            key = crypto.unb64(entry["public_key"])
+            existing = self.peers.get(key)
+            if existing and existing.ip == entry["ip"]:
+                existing.name = entry["name"]
+                updated[key] = existing
+            else:
+                updated[key] = Peer(entry["name"], key, entry["ip"])
+        self.peers = updated
+        self.by_ip = {peer.ip_raw: peer for peer in updated.values()}
+        self.by_idx = {idx: (peer, session) for idx, (peer, session) in self.by_idx.items()
+                       if updated.get(peer.pub) is peer}
+
+    # --- UDP -> servidor
+    def on_udp(self, data: bytes, addr, transport_route=None) -> None:
+        self.traffic["udpReceived"] += 1
+        if not data:
+            return
+        if data[0] == crypto.MSG_INIT:
+            self._handshake(data, addr, transport_route)
+        elif data[0] == crypto.MSG_DATA and len(data) >= 5:
+            entry = self.by_idx.get(data[1:5])
+            if entry:
+                self._data(entry, data, addr, transport_route)
+            else:
+                self.traffic["unknownSession"] += 1
+
+    def _handshake(self, data, addr, transport_route=None) -> None:
+        try:
+            reply, sess, pub, ts = crypto.respond(self.priv, data, {k: p.last_ts for k, p in self.peers.items()})
+        except crypto.HandshakeError as exc:
+            self.traffic["handshakesRejected"] += 1
+            log.debug("handshake rechazado desde %s: %s", addr, exc)
+            return
+        peer = self.peers[pub]
+        if peer.prev:
+            self.by_idx.pop(peer.prev.local_idx, None)
+        peer.prev, peer.session = peer.session, sess
+        peer.last_ts, peer.endpoint, peer.last_handshake = ts, addr, time.time()
+        peer.transport_route = transport_route
+        self.by_idx[sess.local_idx] = (peer, sess)
+        self._send_peer(reply, peer)
+        self.traffic["handshakesAccepted"] += 1
+        emit("vpn", "peer.handshake", peer=peer.name)
+        log.info("handshake con %s (%s) desde %s", peer.name, peer.ip, addr[0])
+
+    def _data(self, entry, data, addr, transport_route=None) -> None:
+        peer, sess = entry
+        try:
+            pkt = sess.decrypt(data)
+        except crypto.HandshakeError:
+            self.traffic["decryptRejected"] += 1
+            return
+        peer.endpoint = addr  # roaming: solo tras autenticar
+        peer.transport_route = transport_route
+        if not pkt:  # keepalive
+            return
+        ips = ipv4_addrs(pkt)
+        if not ips:  # solo IPv4 en v1 (el kernel del cliente emite IPv6 de fondo)
+            self.traffic["invalidIpv4"] += 1
+            return
+        if ips[0] != peer.ip_raw:  # anti-spoofing: la IP origen debe ser la asignada
+            self.traffic["spoofRejected"] += 1
+            log.warning("origen falsificado de %s: %s", peer.name, ".".join(map(str, ips[0])))
+            return
+        peer.rx += len(pkt)
+        self._observe_packet(pkt, outbound=True)
+        self._mirror(pkt, peer.ip, self.server_ip)
+        try:
+            os.write(self.tun_fd, pkt)
+        except (BlockingIOError, OSError):
+            self.traffic["tunWriteDropped"] += 1
+
+    # --- TUN -> peer
+    def on_tun(self, pkt: bytes) -> None:
+        self.traffic["tunReceived"] += 1
+        ips = ipv4_addrs(pkt)
+        peer = self.by_ip.get(ips[1]) if ips else None
+        if not peer or not peer.session or not peer.endpoint:
+            self.traffic["unroutableTun"] += 1
+            return
+        try:
+            self._send_peer(peer.session.encrypt(pkt), peer)
+        except crypto.HandshakeError:
+            return
+        peer.tx += len(pkt)
+        self._observe_packet(pkt, outbound=False)
+        self._mirror(pkt, self.server_ip, peer.ip)
+
+    def _send_peer(self, packet, peer):
+        if peer.transport_route is not None:
+            # Preserve the authenticated transport's ingress/source address.
+            # An explicit output interface avoids a same-host CLI's local
+            # policy table routing our UDP transport back into its own TUN.
+            self.sock.sendmsg([packet], [(socket.IPPROTO_IP, IP_PKTINFO, peer.transport_route)], 0, peer.endpoint)
+        else:
+            self.sock.sendto(packet, peer.endpoint)
+
+    def _receive_udp(self):
+        data, ancillary, flags, address = self.sock.recvmsg(65535, socket.CMSG_SPACE(12))
+        if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+            raise ValueError("Truncated UDP transport or interface metadata")
+        for level, kind, info in ancillary:
+            if level == socket.IPPROTO_IP and kind == IP_PKTINFO and len(info) >= 12:
+                interface, local, _destination = struct.unpack("=I4s4s", info[:12])
+                # Local peers already use the local routing table. Keep the
+                # addressed source IP instead of forcing loopback's 127/8.
+                if interface == self.loopback_index:
+                    interface = 0
+                return data, address, struct.pack("=I4s4s", interface, local, bytes(4))
+        raise ValueError("Missing UDP transport interface metadata")
+
+    def _observe_packet(self, pkt, *, outbound):
+        """Port/flag counts only: no addresses, DNS names, bodies or keys."""
+        pkt = pkt[:int.from_bytes(pkt[2:4], "big")]
+        offset = (pkt[0] & 15) * 4
+        # Non-initial fragments do not contain a transport header.
+        if int.from_bytes(pkt[6:8], "big") & 0x1fff:
+            return
+        if pkt[9] == 17 and len(pkt) >= offset + 20:
+            src = int.from_bytes(pkt[offset:offset + 2], "big")
+            dst = int.from_bytes(pkt[offset + 2:offset + 4], "big")
+            response = bool(pkt[offset + 10] & 0x80)
+            if outbound and dst == 53 and not response:
+                self.traffic["dnsQueries"] += 1
+            elif not outbound and src == 53 and response:
+                self.traffic["dnsReplies"] += 1
+        elif pkt[9] == 6 and len(pkt) >= offset + 20:
+            flags = pkt[offset + 13]
+            if outbound and flags & 0x02 and not flags & 0x10:
+                self.traffic["tcpSyn"] += 1
+            elif not outbound and flags & 0x12 == 0x12:
+                self.traffic["tcpSynAck"] += 1
+        elif not outbound and pkt[9] == 1 and len(pkt) >= offset + 2 and pkt[offset] in (3, 11, 12):
+            self.traffic["icmpErrors"] += 1
+
+    def _mirror(self, pkt: bytes, src_ip: str, dst_ip: str) -> None:
+        if self.mirror_fd is None:
+            return
+        try:
+            os.write(self.mirror_fd, tun.mirror_frame(pkt, src_ip, dst_ip))
+            self.traffic["mirrorWritten"] += 1
+        except (BlockingIOError, OSError):
+            self.traffic["mirrorDropped"] += 1  # never hold up the tunnel
+
+    def status(self) -> dict:
+        now = time.time()
+        return {"updated": now, "started": self.started, "pid": os.getpid(), "role": "server", "network_namespace": self.network_namespace, "network": dict(self.network_info),
+                "traffic": dict(self.traffic), "capture": {"pid": self.capture.pid if self.capture else None,
+                "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
+            {"name": p.name, "ip": p.ip, "endpoint": p.endpoint[0] if p.endpoint else None,
+             "last_handshake": p.last_handshake, "rx": p.rx, "tx": p.tx,
+             "online": bool(p.last_handshake and now - p.last_handshake < ONLINE_SECS)}
+            for p in self.peers.values()]}
+
+    def write_status(self) -> None:
+        d = run_dir()
+        os.makedirs(d, mode=0o755, exist_ok=True)
+        tmp = os.path.join(d, "status.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(self.status(), f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(d, "status.json"))
+
+    def _drain(self, source: str) -> None:
+        for _ in range(64):
+            try:
+                if source == "udp":
+                    self.on_udp(*self._receive_udp())
+                else:
+                    self.on_tun(os.read(self.tun_fd, 65535))
+            except BlockingIOError:
+                return
+            except Exception:  # un paquete defectuoso nunca debe tumbar el servidor
+                log.exception("error procesando paquete (%s)", source)
+
+    def loop(self, stop, reload_config=None) -> None:
+        sel = selectors.DefaultSelector()
+        sel.register(self.sock, selectors.EVENT_READ, "udp")
+        sel.register(self.tun_fd, selectors.EVENT_READ, "tun")
+        next_status = next_event = 0.0
+        capture_exit = None
+        while not stop():
+            for key, _ in sel.select(1.0):
+                self._drain(key.data)
+            if time.monotonic() >= next_status:
+                next_status = time.monotonic() + 3
+                try:
+                    if reload_config:
+                        self.reload_peers(reload_config())
+                    self.write_status()
+                    if time.monotonic() >= next_event:
+                        next_event = time.monotonic() + 15
+                        emit("vpn", "traffic.summary", rx=sum(p.rx for p in self.peers.values()), tx=sum(p.tx for p in self.peers.values()), **self.traffic)
+                    if self.capture is not None and self.capture.poll() is not None and capture_exit is None:
+                        capture_exit = self.capture.poll()
+                        emit("vpn", "capture.exited", "ERROR", exitCode=capture_exit)
+                except (OSError, ValueError) as exc:
+                    log.warning("no se pudo escribir status: %s", exc)
+
+
+def invoking_user() -> tuple[int, str] | None:
+    """(uid, home) del usuario real detrás de sudo, o None si se corre como root puro."""
+    import pwd
+    # The desktop launcher elevates through Polkit and forwards the invoking
+    # uid under this project-specific name.  Keep the sudo/legacy names for
+    # the CLI, but prefer the explicit desktop handoff so the root VPN server
+    # can still start the capture service owned by the desktop user.
+    uid = (
+        os.environ.get("SNIFF4HOUND_INVOKING_UID")
+        or os.environ.get("SUDO_UID")
+        or os.environ.get("VPN4HOUND_UID")
+    )
+    if not uid or not uid.isdigit() or int(uid) == 0:
+        return None
+    return int(uid), pwd.getpwuid(int(uid)).pw_dir
+
+
+def _chown(path: str, uid: int) -> None:
+    try:
+        os.chown(path, uid, -1)
+    except OSError:  # p. ej. dentro de un user namespace (pruebas): el dueño ya es el correcto
+        pass
+
+
+def start_capture(cfg: dict, network_namespace=None):
+    """Lanza el proceso de captura (root) sobre el espejo; su socket/token quedan para el usuario real."""
+    import secrets
+    import subprocess
+    import sys
+    user = invoking_user()
+    uid, home = user if user else (os.geteuid(), os.path.expanduser("~"))
+    run = run_dir()
+    os.makedirs(run, mode=0o755, exist_ok=True)
+    token = os.path.join(run, "capture.token")
+    fd = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(secrets.token_urlsafe(32))
+    _chown(token, uid)
+    database = packet_db()
+    data = str(database.parent)
+    os.makedirs(data, exist_ok=True)
+    _chown(data, uid)
+    env = {**os.environ, "SNIFF4HOUND_IPC_SOCKET": os.path.join(run, "capture.sock"),
+           "SNIFF4HOUND_IPC_TOKEN_FILE": token, "SNIFF4HOUND_IPC_OWNER_UID": str(uid),
+           # This token belongs to the VPN server's long-lived capture child.
+           # It must remain available so the desktop dashboard can reconnect
+           # after a restart; only standalone/admin-relaunch spill files are
+           # ephemeral.
+           "SNIFF4HOUND_IPC_TOKEN_FILE_EPHEMERAL": "0",
+           "SNIFF4HOUND_DATA_DIR": data, "SNIFF4HOUND_DB_PATH": str(database), "VPN4HOUND_SERVER_CAPTURE": "1",
+           "SNIFF4HOUND_CAPTURE_INTERFACES": cfg["mirror"], "SNIFF4HOUND_CAPTURE_AUTO_START": "1",
+           "SNIFF4HOUND_RUNTIME_MODE": "sniffer", "HOME": home}
+    command = [sys.executable, "-m", "vpn4hound.inspect.capture_service"]
+    if network_namespace:
+        command = ["ip", "netns", "exec", network_namespace, *command]
+    emit("vpn", "capture.starting", interface=cfg["mirror"], namespace=network_namespace)
+    return subprocess.Popen(command, env={**env, "PYTHONUNBUFFERED": "1"})
+
+
+def serve(cfg: dict) -> None:
+    if os.geteuid() != 0:
+        raise PermissionError("el servidor necesita root (TUN, iptables)")
+    host, port = cfg["listen"].rsplit(":", 1)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    if hasattr(sock, "setsockopt"):
+        sock.setsockopt(socket.IPPROTO_IP, IP_PKTINFO, 1)
+    sock.bind((host, int(port)))
+    sock.setblocking(False)
+    network = ServerNetwork(cfg)
+    tun_fd = mirror_fd = capture = None
+    try:
+        tun_fd, mirror_fd = network.up()
+        capture = start_capture(cfg, network.name)
+        srv = Server({**cfg, "_network_namespace": network.name, "_network_info": getattr(network, "details", lambda: {})()}, tun_fd, sock, mirror_fd)
+        srv.capture = capture
+        emit("vpn", "gateway.ready", interface=srv.network_info.get("wan"), namespace=network.name)
+        emit("vpn", "service.started", namespace=network.name)
+        done = []
+        for s in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(s, lambda *_: done.append(1))
+        if os.environ.get("SNIFF4HOUND_DESKTOP") == "1":
+            # Electron owns the pipe. If it closes unexpectedly, do not leave
+            # a root VPN process orphaned and holding UDP 51821 forever.
+            def watch_desktop_parent():
+                try:
+                    while sys.stdin.buffer.read(1):
+                        pass
+                except (OSError, ValueError):
+                    pass
+                done.append(1)
+
+            threading.Thread(target=watch_desktop_parent, name="vpn4hound-desktop-lifetime", daemon=True).start()
+        log.info("Server listening on %s; isolated backend %s. Connect from Vpn4HoundCli. Host default route, policy rules and DNS unchanged.", cfg["listen"], network.name)
+        from .config import load
+        srv.loop(lambda: bool(done), reload_config=load)
+    finally:
+        emit("vpn", "service.stopping")
+        if capture is not None:
+            capture.terminate()  # capture_service cierra motores y borra su socket al recibir SIGTERM
+            try:
+                capture.wait(10)
+            except Exception:
+                capture.kill()
+        try:
+            network.close()
+        finally:
+            sock.close()

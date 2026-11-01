@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { pathHealth, routeHealth } from '../src/health.js';
+const now = Date.now();
+const state = {initialized: true, services: {vpn: {running: true}}, mitm: {all_domains: true}};
+const diag = {time: new Date(now).toISOString(), server: {fresh: true, rx: 1000, tx: 2000, counters: {tcpSynAck: 4}}, capture: {running: true}, checks: []};
+
+test('running listener and stale successful history cannot prove Internet connectivity', () => {
+  assert.equal(routeHealth(undefined, now).status, 'idle');
+  assert.equal(routeHealth({...diag, time: new Date(now - 26000).toISOString()}, now).status, 'idle');
+  assert.equal(routeHealth({...diag, server: {...diag.server, fresh: false}}, now).status, 'idle');
+  assert.equal(pathHealth({state, diag: {...diag, server: {...diag.server, fresh: false}}}, now).node, '03');
+});
+test('no return, DNS and gateway failures stay visible despite healthy capture', () => {
+  assert.equal(routeHealth({...diag, server: {...diag.server, tx: 0}}, now).status, 'error');
+  const broken = {...diag, checks: [{code: 'dns_return', level: 'error', message: 'DNS replies missing'}]};
+  assert.equal(routeHealth(broken, now).status, 'error');
+  assert.equal(pathHealth({state, diag: broken}, now).node, '06');
+});
+test('capture and actual TLS outcomes are separate from a configured scope', () => {
+  assert.equal(pathHealth({state, diag}, now).stages.at(-1).status, 'warn');
+  const inspection = {coverage: {scope: 'active server session', counts: {tlsDecrypted: 3}}};
+  assert.equal(pathHealth({state, diag, inspection}, now).stages.at(-1).status, 'on');
+  inspection.coverage.clientTlsRejected = {'temporary-client': 1};
+  assert.equal(pathHealth({state, diag, inspection}, now).node, '05');
+  assert.equal(pathHealth({state, diag: {...diag, capture: {running: false}}, inspection}, now).node, '09');
+  assert.equal(pathHealth({state, diag: {...diag, checks: [{code: 'database_path', level: 'error', message: 'Reader and writer differ'}]}, inspection}, now).node, '09');
+  inspection.coverage.scope = 'retained history (no active session)';
+  assert.equal(pathHealth({state, diag, inspection}, now).stages.at(-1).status, 'warn');
+  assert.equal(pathHealth({state, diag, error: 'Temporary read failure'}, now).node, '12');
+});

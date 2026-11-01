@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vpn4hound</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #080a0d; color: #edf4fc; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; background: #080a0d; overflow: hidden; }
+      .titlebar { height: 38px; display: flex; align-items: center; justify-content: space-between; padding-left: 18px; border-bottom: 1px solid #ffffff16; background: #0d1014; -webkit-app-region: drag; font-size: 11px; color: #9da9b8; }
+      .window-actions { display: flex; height: 100%; -webkit-app-region: no-drag; }
+      .window-action { width: 46px; border: 0; color: #8da1b7; background: transparent; cursor: pointer; }
+      .window-action:hover { background: #ffffff0d; }
+      .window-action.close:hover { background: #d84040; color: white; }
+      main { height: calc(100dvh - 38px); display: grid; place-items: center; padding: 24px; }
+      .card { width: min(560px, 100%); border: 1px solid #4ad7b748; border-radius: 10px; background: #12161b; padding: 28px; }
+      h1 { margin: 0 0 8px; font-size: 24px; font-weight: 650; }
+      p { margin: 0; color: #a6b2c2; font-size: 14px; line-height: 1.55; }
+      .log { margin-top: 18px; padding: 12px; border-radius: 6px; background: #0d1014; border: 1px solid #ffffff1c; color: #b3c5d4; font: 12.5px ui-monospace, Menlo, monospace; white-space: pre-wrap; min-height: 48px; }
+      .log.error { border-color: #d8404066; color: #ffb4b4; }
+      code { background: #0d1014; padding: 2px 6px; border-radius: 4px; color: #69e5d2; }
+      button.primary { margin-top: 18px; height: 40px; padding: 0 18px; border: 1px solid #69e5d266; border-radius: 6px; background: #16342e; color: #d8fff6; cursor: pointer; font: inherit; }
+      button.primary[hidden] { display: none; }
+      .bar { height: 3px; margin-top: 18px; background: #ffffff12; border-radius: 2px; overflow: hidden; }
+      .bar::after { content: ""; display: block; height: 100%; width: 35%; background: #69e5d2; animation: slide 1.2s ease-in-out infinite; }
+      .bar.stopped::after { display: none; }
+      @keyframes slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+    </style>
+  </head>
+  <body>
+    <div class="titlebar">
+      <span>VPN4HOUND</span>
+      <div class="window-actions">
+        <button class="window-action" type="button" data-action="minimize" aria-label="Minimizar">-</button>
+        <button class="window-action" type="button" data-action="maximize" aria-label="Maximizar">□</button>
+        <button class="window-action close" type="button" data-action="close" aria-label="Cerrar">×</button>
+      </div>
+    </div>
+    <main>
+      <section class="card">
+        <h1>Vpn4hound</h1>
+        <p>Conectando con el servidor VPN local. Si no está en marcha, ejecútalo en una terminal: <code>sudo vpn4hound up</code></p>
+        <div id="bar" class="bar"></div>
+        <div id="log" class="log" role="status" aria-live="polite">Iniciando…</div>
+        <button id="retry" class="primary" type="button" hidden>Reintentar</button>
+      </section>
+    </main>
+    <script src="./splash.js"></script>
+  </body>
+</html>

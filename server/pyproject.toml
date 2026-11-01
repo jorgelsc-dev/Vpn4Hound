@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=82.0.1", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpn4hound"
+version = "0.1.0"
+description = "VPN mínima en Python con inspección de tráfico propio (basada en Sniff4Hound y ProxyHound)."
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+  "cryptography>=43",
+  "h11>=0.16,<1",
+  "hpack>=4,<5",
+  "hyperframe>=6,<7",
+  "regex>=2025.7.34",
+  "wsbuilder[tls,mdns]==1.3.0",
+]
+
+[project.scripts]
+Vpn4HoundServer = "vpn4hound.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["vpn4hound*"]
+exclude = ["vpn4hound.web.viewer*"]
+
+[tool.setuptools.package-data]
+"vpn4hound.inspect.data" = ["*.json", "*.dat"]
+"vpn4hound.web" = ["assets/*.html", "assets/viewer/*.js", "assets/viewer/*.css"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
