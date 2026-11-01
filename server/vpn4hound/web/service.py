@@ -1,4 +1,5 @@
 """Loopback-only web inspector and explicit browsing proxy lifecycle."""
+import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -58,6 +59,17 @@ class InspectorHandler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def _token_ok(self, candidate):
+        return hmac.compare_digest(candidate.encode(), self.server.token.encode())
+
+    def _authenticated(self):
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer ") and self._token_ok(auth[7:]):
+            return True
+        name = f"vpn4hound_{self.server.server_port}"  # cookies ignore ports; keep ours distinct per panel
+        pairs = (part.strip().partition("=") for part in self.headers.get("Cookie", "").split(";"))
+        return any(key == name and self._token_ok(value) for key, _, value in pairs)
+
     def _allowed(self):
         expected = f"{self.server.server_address[0]}:{self.server.server_port}"
         if self.headers.get("Host", "") != expected:
@@ -67,9 +79,20 @@ class InspectorHandler(BaseHTTPRequestHandler):
         if origin and origin != "http://" + expected:
             self._reply(403, {"error": "Cross-origin access denied."})
             return False
+        parsed = urlsplit(self.path)
+        if parsed.path == "/favicon.ico":
+            return True
+        # Bootstrap: the URL printed at startup carries the token once; it becomes an HttpOnly cookie and leaves the URL.
+        if self.command == "GET" and parsed.path == "/" and self._token_ok(parse_qs(parsed.query).get("token", [""])[0]):
+            cookie = f"vpn4hound_{self.server.server_port}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
+            self._reply(303, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie})
+            return False
+        if not self._authenticated():
+            self._reply(401, {"error": "Authentication required: open the URL printed by Vpn4HoundServer (it includes the access token)."})
+            return False
         return True
 
-    def _reply(self, status, payload, content_type="application/json; charset=utf-8"):
+    def _reply(self, status, payload, content_type="application/json; charset=utf-8", extra=None):
         if status >= 400:
             emit("web", "request.failed", "ERROR" if status >= 500 else "WARNING", status=status, method=self.command)
         data = json.dumps(payload).encode() if not isinstance(payload, bytes) else payload
@@ -81,7 +104,7 @@ class InspectorHandler(BaseHTTPRequestHandler):
             "Content-Type": content_type, "Content-Length": str(len(data)), "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": f"default-src 'self'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
-            "Connection": "close",
+            "Connection": "close", **(extra or {}),
         }.items():
             self.send_header(name, value)
         self.end_headers()
@@ -275,6 +298,7 @@ def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all
         proxy.server_close()
         raise
     inspector.proxy, inspector.captures = proxy, captures
+    inspector.token = secrets.token_urlsafe(32)  # per-process panel credential; never persisted or logged
     inspector.public_ca = ca.cert.public_bytes(serialization.Encoding.PEM)
     inspector.packets = Packets(packets_db or saved.get("packets_db") or default_packet_db())
     inspector.mitm_requests = MitmRequests(Path(os.environ.get("VPN4HOUND_DATA", "/var/lib/vpn4hound")) / "mitm.db")
@@ -295,7 +319,8 @@ def run(**options):
     emit("web", "service.started", port=inspector.server_port)
     thread = threading.Thread(target=proxy.serve_forever, daemon=True)
     thread.start()
-    print(f"Vpn4HoundServer: http://{inspector.server_address[0]}:{inspector.server_port}", flush=True)
+    print(f"Vpn4HoundServer: http://{inspector.server_address[0]}:{inspector.server_port}/?token={inspector.token}", flush=True)
+    print("Open that exact URL (it holds this run's access token). Over SSH, forward the same local port number.", flush=True)
     print(f"Browser HTTP/HTTPS proxy: {proxy.server_address[0]}:{proxy.server_port}", flush=True)
     print(f"Transport: {inspector.state['transport']}. SOCKS availability does not verify a VPN.", flush=True)
     print("Trust the public CA in your test browser to inspect HTTPS. Ctrl+C stops this service.", flush=True)

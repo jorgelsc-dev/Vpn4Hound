@@ -125,7 +125,8 @@ def captured(proxy):
 def web_request(server, path, *, method="GET", body=None, headers=None):
     connection = http.client.HTTPConnection(*server.server_address, timeout=5)
     try:
-        connection.request(method, path, body=body, headers=headers or {})
+        auth = {"Authorization": f"Bearer {server.token}"} if hasattr(server, "token") else {}
+        connection.request(method, path, body=body, headers={**auth, **(headers or {})})
         response = connection.getresponse()
         return response.status, dict(response.getheaders()), response.read()
     finally:

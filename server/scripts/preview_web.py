@@ -82,7 +82,7 @@ def main():
                 connection.getresponse().read()
             finally:
                 connection.close()
-            print(f"PREVIEW http://127.0.0.1:{inspector.server_port}", flush=True)
+            print(f"PREVIEW http://127.0.0.1:{inspector.server_port}/?token={inspector.token}", flush=True)
             print(f"FIXTURE http://127.0.0.1:{origin.server_port}/fixture", flush=True)
             input("Enter to stop and remove the temporary fixture: ")
         finally:

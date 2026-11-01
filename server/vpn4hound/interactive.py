@@ -161,7 +161,7 @@ name: device label. server: this server's reachable IP/domain. port: UDP port.
 Profiles use full tunnel. create: y saves the profile.
 Local address: Vpn4HoundServer suggest-endpoint
 Start VPN: sudo Vpn4HoundServer up
-Web inspector: Vpn4HoundServer web --all-domains (http://127.0.0.1:8765)
+Web inspector: Vpn4HoundServer web --all-domains (open the URL it prints; it includes the access token)
 Full IPv4 client (separate repository): Vpn4HoundCli phone.json
 Start MITM: sudo Vpn4HoundServer mitm add example.com; sudo Vpn4HoundServer mitm run
 Export: (umask 077; Vpn4HoundServer show-peer phone > phone.json)

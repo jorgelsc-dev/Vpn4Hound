@@ -24,7 +24,7 @@ python3 -m venv --upgrade .venv
 .venv/bin/Vpn4HoundServer
 ```
 
-The command requests sudo when necessary and prints `http://127.0.0.1:8765`. Open the exact URL printed in the terminal. The panel and explicit browser proxy start immediately; **Start server** starts only the UDP listener and isolated server gateway. Connect the other device with **Vpn4HoundCli**. Starting the server does not turn its host into a VPN client. No desktop application is launched.
+The command requests sudo when necessary and prints `http://127.0.0.1:8765/?token=…`. Open the exact URL printed in the terminal: the per-run token in it becomes an HttpOnly cookie and is removed from the address bar. The panel and explicit browser proxy start immediately; **Start server** starts only the UDP listener and isolated server gateway. Connect the other device with **Vpn4HoundCli**. Starting the server does not turn its host into a VPN client. No desktop application is launched.
 
 The panel has two views:
 
@@ -39,7 +39,7 @@ All new/exported profiles use full tunnel, including exports of old split profil
 
 The server's TUN and capture mirror live in a private Linux network namespace (`v4hs-…`), reached through a temporary veth gateway with an unused /30 transit subnet. The host keeps its existing default route, policy routing and DNS. It gets only the private gateway link/connected route and scoped forwarding/NAT needed to serve remote peers; it never imports a client profile or installs client full-tunnel routes. Forwarding is restored and owned gateway resources are removed on normal shutdown or setup failure. Linux network namespaces, veth and root capabilities are required. Transparent MITM enters the active server namespace and refuses to fall back to the host network. Protocol isolation reference: [Linux network namespaces](https://man7.org/linux/man-pages/man7/network_namespaces.7.html).
 
-The panel binds only to IPv4 loopback and checks Host/Origin and JSON requests. It has no remote login interface: use the local machine/browser or a protected SSH port forward retaining the printed loopback address. Do not expose this root management interface publicly. No shell command input is accepted by this panel.
+The panel binds only to IPv4 loopback, checks Host/Origin and JSON requests, and **requires the per-run access token** on every route (reads, peer downloads, CA, exports and all actions); without it the API answers 401. The token is random per process, printed only in the terminal URL, never stored or logged, and scripts may send it as `Authorization: Bearer <token>`. Restarting the panel issues a new token. For SSH, forward the same local port number (`ssh -L 8765:127.0.0.1:8765 host`, the Host check needs it) and open the printed URL locally; another local user or forward without the token gets 401. Do not expose this root management interface publicly. No shell command input is accepted by this panel.
 
 Advanced launch options:
 
