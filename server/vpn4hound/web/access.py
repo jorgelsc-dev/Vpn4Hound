@@ -4,6 +4,7 @@ The per-process bootstrap token (printed at startup) is the admin credential. Ad
 for other roles. Sessions live in memory only, so a panel restart revokes every session.
 """
 import collections
+import base64
 import hashlib
 import hmac
 import json
@@ -25,6 +26,26 @@ SESSION_TTL, IDLE_TTL, INVITE_TTL = 12 * 3600, 2 * 3600, 600
 FAILURES, FAILURE_WINDOW = 20, 60  # more invalid credentials than this per window are answered 429
 AUDITED = {"services", "config", "secrets", "destructive", "sessions", "audit"}
 _EVIDENCE = re.compile(r"/api/(packets|requests|mitm-requests|flows)(/\d+)?\Z")
+
+
+def totp(secret: str, when: int | None = None) -> str:
+    """Generate a six-digit RFC 6238 code for tests and local integrations."""
+    try:
+        key = base64.b32decode(secret.replace(" ", "").upper(), casefold=True)
+    except (ValueError, TypeError):
+        raise ValueError("MFA secret must be base32.") from None
+    counter = int(time.time() if when is None else when) // 30
+    digest = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = (int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF) % 1_000_000
+    return f"{number:06d}"
+
+
+def verify_totp(secret: str, code: str, when: int | None = None) -> bool:
+    if not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
+        return False
+    now = int(time.time() if when is None else when)
+    return any(hmac.compare_digest(totp(secret, now + drift), code) for drift in (-30, 0, 30))
 
 
 def permission(method: str, path: str) -> str:
@@ -55,21 +76,25 @@ def public_id(sid: str) -> str:
 
 
 class Access:
-    def __init__(self, bootstrap_token: str, audit_path: Path):
-        self.token, self.audit_path = bootstrap_token, Path(audit_path)
+    def __init__(self, bootstrap_token: str, audit_path: Path, mfa_secret: str | None = None):
+        if mfa_secret:
+            base64.b32decode(mfa_secret.replace(" ", "").upper(), casefold=True)
+        self.token, self.audit_path, self.mfa_secret = bootstrap_token, Path(audit_path), mfa_secret
         self.lock = threading.Lock()
         self.sessions, self.invites = {}, {}
         self.failures = collections.deque()
 
     # --- credentials
-    def redeem(self, token: str):
+    def redeem(self, token: str, otp: str | None = None):
         """Bootstrap token -> admin session; invite token -> one-time session of its role."""
         now = time.time()
         with self.lock:
-            if hmac.compare_digest(token.encode(), self.token.encode()):
+            if isinstance(token, str) and hmac.compare_digest(token.encode(), self.token.encode()):
+                if self.mfa_secret and not verify_totp(self.mfa_secret, otp or "", int(now)):
+                    return None
                 role = "admin"
             else:
-                invite = self.invites.pop(token, None)
+                invite = self.invites.pop(token, None) if isinstance(token, str) else None
                 if not invite or invite[1] < now:
                     return None
                 role = invite[0]

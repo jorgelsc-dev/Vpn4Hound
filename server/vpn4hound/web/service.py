@@ -73,6 +73,10 @@ class InspectorHandler(BaseHTTPRequestHandler):
         if parsed.path == "/favicon.ico":
             return True
         access, cookie_name = self.server.access, f"vpn4hound_{self.server.server_port}"  # cookies ignore ports
+        if self.command == "POST" and parsed.path == "/api/auth/redeem":
+            # The bootstrap token and optional OTP stay in the JSON body, never in a URL or cookie.
+            self.session = None
+            return True
         # Bootstrap/invite: the token in the URL becomes a fresh HttpOnly session cookie and leaves the URL.
         token = parse_qs(parsed.query).get("token", [""])[0]
         if self.command == "GET" and parsed.path == "/" and token:
@@ -249,6 +253,15 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, TypeError):
             return self._reply(400, {"error": "Invalid JSON."})
+        if self.path == "/api/auth/redeem":
+            if data.keys() - {"token", "otp"} or not isinstance(data.get("token"), str):
+                return self._reply(400, {"error": "Send token and optional otp."})
+            sid = self.server.access.redeem(data["token"], data.get("otp"))
+            if not sid:
+                throttled = self.server.access.failed()
+                return self._reply(429 if throttled else 401, {"error": "Invalid credentials."})
+            cookie_name = f"vpn4hound_{self.server.server_port}"
+            return self._reply(200, {"ok": True}, extra={"Set-Cookie": f"{cookie_name}={sid}; HttpOnly; SameSite=Strict; Path=/"})
         if self.path.startswith("/api/manage/"):
             try:
                 if permission("POST", self.path) in ("config", "destructive"):
@@ -367,14 +380,14 @@ def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all
         raise
     inspector.proxy, inspector.captures = proxy, captures
     inspector.token = secrets.token_urlsafe(32)  # per-process admin credential; never persisted or logged
-    inspector.access = Access(inspector.token, config.home() / "logs" / "audit.ndjson")
+    inspector.access = Access(inspector.token, config.home() / "logs" / "audit.ndjson", os.environ.get("VPN4HOUND_MFA_SECRET"))
     inspector.ca, inspector.public_ca = ca, ca.cert.public_bytes(serialization.Encoding.PEM)
     inspector.packets = Packets(packets_db or saved.get("packets_db") or default_packet_db())
     inspector.mitm_requests = MitmRequests(Path(os.environ.get("VPN4HOUND_DATA", "/var/lib/vpn4hound")) / "mitm.db")
     inspector.mitm_flows = MitmFlows(inspector.mitm_requests.path)
     inspector.mitm_requests.limit = inspector.mitm_flows.limit = record_limit(mitm.get("record_limit", 200))
     inspector.state = {"proxyHost": host, "proxyPort": proxy.server_port, "inspectorPort": inspector.server_port,
-                       "transport": "external SOCKS" if socks else "direct (no VPN)",
+                       "transport": "external SOCKS" if socks else "host network (routing unverified)",
                        "vpnVerified": False, "socks": f"{socks[0]}:{socks[1]}" if socks else None,
                        "allDomains": all_domains, "domains": sorted(proxy.domains), "bodyLimit": body_limit, "requestLimit": request_limit,
                        "limits": "HTTP/1, HTTP/2 and WebSocket inspection; bounded captures. QUIC/HTTP3, DTLS, STARTTLS, pinning, mTLS and inner encryption need separate support or credentials. No universal decryption."}
