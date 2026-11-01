@@ -244,3 +244,25 @@ def test_only_authenticated_roaming_changes_transport_egress(tmp_path, monkeypat
     finally:
         os.close(read_fd)
         os.close(srv.tun_fd)
+
+
+def test_captured_msg1_is_rejected_after_server_restart(tmp_path, monkeypatch):
+    srv, cli, srv_sock, cli_sock, _r = setup(tmp_path, monkeypatch)
+    captured = cli_sock.out[0][0]  # Msg1 an attacker could have recorded
+    restarted_sock = FakeSock()
+    restarted = Server(config.load(), os.pipe()[1], restarted_sock)  # fresh process state, same config dir
+    restarted.on_udp(captured, ("6.6.6.6", 9))
+    assert not restarted_sock.out and not restarted.by_idx
+    assert restarted.traffic["handshakesRejected"] == 1 and restarted.traffic["handshakesAccepted"] == 0
+    assert next(iter(restarted.peers.values())).endpoint is None  # the attacker could not hijack the endpoint
+
+
+def test_msg1_flood_is_rate_limited_before_any_crypto(tmp_path, monkeypatch):
+    srv, *_ = setup(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(crypto, "respond", lambda *a, **k: calls.append(1) or (_ for _ in ()).throw(crypto.HandshakeError("x")))
+    for _ in range(50):
+        srv.on_udp(bytes([crypto.MSG_INIT]) + os.urandom(100), ("7.7.7.7", 1))
+    assert 8 <= len(calls) <= 12  # per-IP burst (10), not 50
+    srv.on_udp(bytes([crypto.MSG_INIT]) + os.urandom(100), ("8.8.4.4", 1))  # another source still served
+    assert len(calls) > 8 and srv.traffic["handshakesRejected"] >= 50

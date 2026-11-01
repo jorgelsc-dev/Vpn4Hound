@@ -20,6 +20,7 @@ MSG_INIT, MSG_RESP, MSG_DATA = 1, 2, 3
 INIT_LEN, RESP_LEN, DATA_HDR = 1 + 4 + 32 + 48 + 24, 1 + 4 + 4 + 32 + 16, 13
 WINDOW = 2048
 MAX_COUNTER = 2**60
+HANDSHAKE_SKEW_NS = 120 * 10**9  # explicit clock tolerance for Msg1 timestamps (±120 s)
 
 
 class HandshakeError(Exception):
@@ -155,7 +156,7 @@ class Initiator:
         return Session(self.idx, idx_r, send, recv)
 
 
-def respond(priv: bytes, msg: bytes, peers: dict[bytes, int]):
+def respond(priv: bytes, msg: bytes, peers: dict[bytes, int], now_ns: int | None = None):
     """Procesa Msg1. `peers` mapea clave pública autorizada -> último timestamp visto.
     Devuelve (Msg2, Session, clave_pública_del_peer, timestamp). No muta `peers`."""
     if len(msg) != INIT_LEN or msg[0] != MSG_INIT:
@@ -170,6 +171,8 @@ def respond(priv: bytes, msg: bytes, peers: dict[bytes, int]):
     h = _hash(h, enc_s)
     ck, k = _kdf(ck, _dh(priv, s_i))
     ts = struct.unpack(">Q", _open(k, 0, enc_t, h))[0]
+    if abs((time.time_ns() if now_ns is None else now_ns) - ts) > HANDSHAKE_SKEW_NS:
+        raise HandshakeError("handshake fuera de ventana")
     if ts <= peers[s_i]:
         raise HandshakeError("handshake repetido")
     h = _hash(h, enc_t)

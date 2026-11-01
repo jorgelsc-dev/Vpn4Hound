@@ -58,3 +58,14 @@ def test_wrong_server_key_fails():
     _, other_pub, _, _ = pair()
     with pytest.raises(c.HandshakeError):
         c.respond(s_priv, c.Initiator(c_priv, other_pub).create(), {c_pub: 0})
+
+
+def test_handshake_outside_clock_window_is_rejected():
+    import time
+    s_priv, s_pub, c_priv, c_pub = pair()
+    msg = c.Initiator(c_priv, s_pub).create()
+    now = time.time_ns()
+    for skew in (c.HANDSHAKE_SKEW_NS + 10**9, -c.HANDSHAKE_SKEW_NS - 10**9):
+        with pytest.raises(c.HandshakeError, match="ventana"):
+            c.respond(s_priv, msg, {c_pub: 0}, now_ns=now + skew)
+    c.respond(s_priv, msg, {c_pub: 0}, now_ns=now + c.HANDSHAKE_SKEW_NS // 2)

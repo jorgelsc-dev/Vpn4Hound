@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from . import crypto, tun
+from . import config, crypto, tun
 from .network import ServerNetwork
 from ..diagnostics import emit
 from ..paths import packet_db
@@ -54,10 +54,13 @@ class Server:
         self.started = time.time()
         self.loopback_index = socket.if_nametoindex("lo")
         self.tun_fd, self.sock, self.mirror_fd = tun_fd, sock, mirror_fd
+        self.hwm = self._load_hwm()
+        self.init_budget, self.init_by_ip = (400.0, time.monotonic()), {}
         self.peers = {}
         for p in cfg["peers"]:
             pub = crypto.unb64(p["public_key"])
             self.peers[pub] = Peer(p["name"], pub, p["ip"])
+            self.peers[pub].last_ts = self.hwm.get(p["public_key"], 0)
         self.by_ip = {p.ip_raw: p for p in self.peers.values()}
         self.by_idx = {}
         self.traffic = dict.fromkeys(("udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession", "decryptRejected",
@@ -77,6 +80,7 @@ class Server:
                 updated[key] = existing
             else:
                 updated[key] = Peer(entry["name"], key, entry["ip"])
+                updated[key].last_ts = self.hwm.get(entry["public_key"], 0)
         self.peers = updated
         self.by_ip = {peer.ip_raw: peer for peer in updated.values()}
         self.by_idx = {idx: (peer, session) for idx, (peer, session) in self.by_idx.items()
@@ -96,7 +100,40 @@ class Server:
             else:
                 self.traffic["unknownSession"] += 1
 
+    @staticmethod
+    def _load_hwm() -> dict:
+        """Persisted per-peer handshake high-water marks, so a captured Msg1 stays dead after a restart."""
+        try:
+            state = config.load("handshake-state.json")
+            return {k: v for k, v in state.items() if isinstance(k, str) and type(v) is int}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _save_hwm(self) -> None:
+        self.hwm = {crypto.b64(k): p.last_ts for k, p in self.peers.items() if p.last_ts}
+        try:
+            config._write(config.home() / "handshake-state.json", self.hwm)
+        except OSError as exc:  # the ±120 s window still bounds replays
+            log.warning("no se pudo guardar handshake-state.json: %s", exc)
+
+    def _allow_init(self, ip: str) -> bool:
+        """Token buckets (global 200/s, 5/s per source IP) bound the DH cost of unauthenticated Msg1."""
+        now = time.monotonic()
+        tokens, last = self.init_budget
+        tokens = min(400.0, tokens + (now - last) * 200)
+        ip_tokens, ip_last = self.init_by_ip.get(ip, (10.0, now))
+        ip_tokens = min(10.0, ip_tokens + (now - ip_last) * 5)
+        if len(self.init_by_ip) > 4096:  # shortcut: spoofed-source flood resets per-IP state, global bucket still holds
+            self.init_by_ip.clear()
+        ok = tokens >= 1 and ip_tokens >= 1
+        self.init_budget = (tokens - ok, now)
+        self.init_by_ip[ip] = (ip_tokens - ok, now)
+        return ok
+
     def _handshake(self, data, addr, transport_route=None) -> None:
+        if not self._allow_init(addr[0]):
+            self.traffic["handshakesRejected"] += 1
+            return
         try:
             reply, sess, pub, ts = crypto.respond(self.priv, data, {k: p.last_ts for k, p in self.peers.items()})
         except crypto.HandshakeError as exc:
@@ -109,6 +146,7 @@ class Server:
         peer.prev, peer.session = peer.session, sess
         peer.last_ts, peer.endpoint, peer.last_handshake = ts, addr, time.time()
         peer.transport_route = transport_route
+        self._save_hwm()
         self.by_idx[sess.local_idx] = (peer, sess)
         self._send_peer(reply, peer)
         self.traffic["handshakesAccepted"] += 1
