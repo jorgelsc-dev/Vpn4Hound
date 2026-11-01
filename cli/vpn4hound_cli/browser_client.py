@@ -29,7 +29,7 @@ def dns_servers(cfg):
     servers = []
     for value in configured:
         try:
-            address = ipaddress.IPv4Address(value)
+            address = ipaddress.ip_address(value)
             if not address.is_loopback and not address.is_unspecified:
                 servers.append(str(address))
         except ipaddress.AddressValueError:
@@ -39,16 +39,16 @@ def dns_servers(cfg):
     return servers or ["1.1.1.1", "9.9.9.9"]
 
 
-def resolve_ipv4(host, resolvers):
+def resolve_ip(host, resolvers):
     try:
-        return str(ipaddress.IPv4Address(host))
+        return str(ipaddress.ip_address(host))
     except ipaddress.AddressValueError:
         pass
     labels = host.rstrip(".").encode("idna").split(b".")
     if not labels or any(not label or len(label) > 63 for label in labels) or len(host) > 253:
         raise OSError("invalid DNS name")
     ident = secrets.token_bytes(2)
-    query = ident + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + b"".join(bytes([len(label)]) + label for label in labels) + b"\x00\x00\x01\x00\x01"
+    query_name = b"".join(bytes([len(label)]) + label for label in labels) + b"\x00"
 
     def skip_name(data, offset):
         for _ in range(128):
@@ -60,29 +60,41 @@ def resolve_ipv4(host, resolvers):
                 return offset
         raise ValueError("invalid DNS name")
 
-    for resolver in resolvers:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as query_socket:
-                query_socket.settimeout(4)
-                query_socket.connect((resolver, 53))
-                query_socket.send(query)
-                data = query_socket.recv(4096)
-            if data[:2] != ident or len(data) < 12 or data[3] & 15 or not data[2] & 128:
+    for qtype, size, constructor in ((1, 4, ipaddress.IPv4Address), (28, 16, ipaddress.IPv6Address)):
+        query = ident + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + query_name + struct.pack("!HH", qtype, 1)
+        for resolver in resolvers:
+            try:
+                resolver_ip = ipaddress.ip_address(resolver)
+                family = socket.AF_INET6 if resolver_ip.version == 6 else socket.AF_INET
+                endpoint = (resolver, 53, 0, 0) if family == socket.AF_INET6 else (resolver, 53)
+                with socket.socket(family, socket.SOCK_DGRAM) as query_socket:
+                    query_socket.settimeout(4)
+                    query_socket.connect(endpoint)
+                    query_socket.send(query)
+                    data = query_socket.recv(4096)
+                if data[:2] != ident or len(data) < 12 or data[3] & 15 or not data[2] & 128:
+                    continue
+                questions, answers = struct.unpack_from("!HH", data, 4)
+                offset = 12
+                for _ in range(questions):
+                    offset = skip_name(data, offset) + 4
+                for _ in range(answers):
+                    offset = skip_name(data, offset)
+                    kind, cls, _ttl, record_size = struct.unpack_from("!HHIH", data, offset)
+                    offset += 10
+                    if kind == qtype and cls == 1 and record_size == size:
+                        return str(constructor(data[offset:offset + size]))
+                    offset += record_size
+            except (OSError, ValueError, IndexError, struct.error):
                 continue
-            questions, answers = struct.unpack_from("!HH", data, 4)
-            offset = 12
-            for _ in range(questions):
-                offset = skip_name(data, offset) + 4
-            for _ in range(answers):
-                offset = skip_name(data, offset)
-                kind, cls, _ttl, size = struct.unpack_from("!HHIH", data, offset)
-                offset += 10
-                if kind == 1 and cls == 1 and size == 4:
-                    return str(ipaddress.IPv4Address(data[offset:offset + 4]))
-                offset += size
-        except (OSError, ValueError, IndexError, struct.error):
-            continue
     raise OSError("DNS lookup through VPN failed")
+
+
+def resolve_ipv4(host, resolvers):
+    target = resolve_ip(host, resolvers)
+    if ipaddress.ip_address(target).version != 4:
+        raise OSError("DNS returned no IPv4 address")
+    return target
 
 
 def read_exact(sock, length):
@@ -110,15 +122,17 @@ def socks_connection(conn, resolvers, online, stopped):
                 raise OSError("VPN not connected or unsupported SOCKS command")
             if kind == 1:
                 host = socket.inet_ntoa(read_exact(conn, 4))
+            elif kind == 4:
+                host = socket.inet_ntop(socket.AF_INET6, read_exact(conn, 16))
             elif kind == 3:
                 host = read_exact(conn, read_exact(conn, 1)[0]).decode("ascii")
             else:
                 conn.sendall(b"\x05\x08\x00\x01" + bytes(6))
                 return
             port = struct.unpack("!H", read_exact(conn, 2))[0]
-            target = resolve_ipv4(host, resolvers)
+            target = resolve_ip(host, resolvers)
             # Loopback in this namespace is not the server/host loopback.
-            if ipaddress.IPv4Address(target).is_loopback or ipaddress.IPv4Address(target).is_unspecified:
+            if ipaddress.ip_address(target).is_loopback or ipaddress.ip_address(target).is_unspecified:
                 raise OSError("destination unavailable in the isolated VPN")
             with socket.create_connection((target, port), timeout=10) as upstream:
                 conn.sendall(b"\x05\x00\x00\x01" + bytes(6))
@@ -157,9 +171,10 @@ def connect_browser(cfg):
         except OSError as exc:
             raise PermissionError("Cannot create isolated network; check Linux namespace support.") from exc
         netlink.set_link("lo")
-        tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])
+        tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"], cfg.get("address6"))
         netlink.default_route(True, cfg["iface"], netlink.MAIN)
-        # Only IPv4 is transported. No host IPv6 interface exists in this netns.
+        if cfg.get("address6"):
+            netlink.default_route(True, cfg["iface"], netlink.MAIN, family=6)
         events = telemetry.Telemetry()
 
         def report(status, details):

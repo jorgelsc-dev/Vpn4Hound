@@ -559,7 +559,7 @@ def test_other_send_errors_still_surface(profile):
 
 
 def test_isolated_dns_excludes_host_stubs():
-    assert browser_client.dns_servers({"dns": ["127.0.0.53", "198.18.0.1", "::1"]}) == ["198.18.0.1"]
+    assert browser_client.dns_servers({"dns": ["127.0.0.53", "198.18.0.1", "::1", "2001:4860:4860::8888"]}) == ["198.18.0.1", "2001:4860:4860::8888"]
     assert browser_client.dns_servers({"dns": ["127.0.0.53"]}) == ["1.1.1.1", "9.9.9.9"]
 
 
