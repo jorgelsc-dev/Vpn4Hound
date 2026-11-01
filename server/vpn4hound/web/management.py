@@ -93,12 +93,8 @@ class Manager:
     def initialize(self, data):
         if data.keys() - {"listen", "subnet"}:
             raise ValueError("Only listen and subnet are accepted during initialization.")
-        listen = config.validate_endpoint(data.get("listen", "0.0.0.0:51821"), allow_unspecified=True)
-        net = ipaddress.IPv4Network(data.get("subnet", "10.77.0.0/24"))
-        if net.num_addresses < 4:
-            raise ValueError("Subnet needs room for server and clients.")
         with self.lock:
-            config.init_server(listen, str(net))
+            config.init_server(data.get("listen", "0.0.0.0:51821"), data.get("subnet", "10.77.0.0/24"))
         return {"ok": True}
 
     def inspection(self):

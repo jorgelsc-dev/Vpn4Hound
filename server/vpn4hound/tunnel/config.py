@@ -127,7 +127,15 @@ def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", for
     path = home() / "server.json"
     if path.exists() and not force:
         raise FileExistsError(f"{path} already exists (use --force to replace)")
-    net = ipaddress.ip_network(subnet)
+    # Validate everything before generating keys or touching server.json.
+    listen = validate_endpoint(listen, allow_unspecified=True)
+    try:
+        net = ipaddress.IPv4Network(subnet)
+    except (ValueError, TypeError):
+        raise ValueError("Subnet must be IPv4 CIDR without host bits, e.g. 10.77.0.0/24.") from None
+    if not 8 <= net.prefixlen <= 30:
+        raise ValueError("Subnet must be between /8 and /30 to fit the server and clients.")
+    subnet = str(net)
     priv, pub = crypto.generate_keypair()
     cfg = {"listen": listen, "subnet": subnet, "server_ip": str(net[1]), "iface": "vpn4h0",
            "mirror": "vpn4m0", "mtu": 1380, "private_key": priv, "public_key": pub, "peers": []}
