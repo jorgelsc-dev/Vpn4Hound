@@ -12,7 +12,7 @@ import signal
 import socket
 import time
 
-from . import contracts, crypto, netlink, telemetry, tun
+from . import contracts, crypto, netlink, platforms, telemetry, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
@@ -356,6 +356,7 @@ def _repair_orphans() -> None:
 
 
 def connect(cfg: dict) -> None:
+    platforms.require("full_tunnel")
     if os.geteuid() != 0:
         raise PermissionError("VPN requires root for TUN and temporary routes.")
     _repair_orphans()

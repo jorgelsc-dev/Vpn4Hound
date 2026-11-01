@@ -4,7 +4,7 @@ Independent Linux client for [Vpn4HoundServer](../Vpn4houndServer/README.md). No
 
 ## Install
 
-Requires Linux, Python 3.12+, `/dev/net/tun`, sudo and Python `cryptography`. Interfaces, addresses, routes and policy rules are managed through rtnetlink directly (`vpn4hound_cli/netlink.py`, stdlib only); iproute2 is not used. The only external command is `resolvectl` for per-link DNS, because systemd-resolved is configured over D-Bus; missing permissions are reported as `CAP_NET_ADMIN` errors. On a fresh client machine:
+Requires Linux, Python 3.12+, `/dev/net/tun`, sudo and Python `cryptography`. Interfaces, addresses, routes and policy rules are managed through rtnetlink directly (`vpn4hound_cli/netlink.py`, stdlib only); iproute2 is not used. The only external command is `resolvectl` for per-link DNS, because systemd-resolved is configured over D-Bus; missing permissions are reported as `CAP_NET_ADMIN` errors. The tested privileged backends and deliberate failure behavior on unsupported platforms are documented in [`docs/platforms.md`](docs/platforms.md). On a fresh client machine:
 
 ```sh
 python3 -m venv .venv

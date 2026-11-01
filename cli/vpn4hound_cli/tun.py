@@ -9,6 +9,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 
 from . import netlink
 
@@ -21,6 +22,8 @@ def sh(*args, check=True):
 
 
 def open_tun(name, address, mtu):
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("TUN backend is unavailable on this platform; no interface was changed")
     if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,14}", name):
         raise ValueError("Invalid TUN interface name.")
     ipaddress.IPv4Interface(address)
