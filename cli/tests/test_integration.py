@@ -5,6 +5,7 @@ in-test server, inside an ephemeral user+network namespace, so the host's routes
 services are never touched. `resolvectl` is replaced by a logging stub on purpose: its D-Bus
 call would escape the namespace and reach the host's systemd-resolved.
 """
+import errno
 import json
 import os
 import selectors
@@ -202,7 +203,16 @@ def udp_echo(payload=b"ping"):
         sock.settimeout(3)
         sock.connect(("198.51.100.7", 7))  # not local: must travel through the tunnel
         sock.send(payload)
-        return sock.recv(100)
+        return sock.recv(65535)
+
+
+def ipv6_errno():
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(("2001:db8::1", 53))
+        except OSError as exc:
+            return exc.errno
+    return 0
 
 
 def test_full_tunnel_handshake_traffic_and_cleanup(lab):
@@ -213,8 +223,11 @@ def test_full_tunnel_handshake_traffic_and_cleanup(lab):
     assert "iif lo lookup 51820" in active and "iif lo prohibit" in active
     assert "default dev vpn4h1" in tun.sh("ip", "-4", "route", "show", "table", "51820")
     assert udp_echo() == b"ping"
+    assert udp_echo(bytes(1380 - 28)) == bytes(1380 - 28)  # a full-MTU packet crosses the tunnel
+    assert ipv6_errno() == errno.EACCES  # blocked by our prohibit rule, not merely unrouted
     assert "dns vpn4h1 1.1.1.1 9.9.9.9" in lab.stub_log.read_text()
     assert run.stop() == 0
+    assert ipv6_errno() == errno.ENETUNREACH  # rule gone: back to the namespace's own (empty) IPv6 routing
     assert "51820" not in rules() and "prohibit" not in rules()
     assert "vpn4h1" not in tun.sh("ip", "-br", "link", "show")
     assert "revert vpn4h1" in lab.stub_log.read_text()

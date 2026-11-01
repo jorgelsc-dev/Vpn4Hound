@@ -70,6 +70,10 @@ The port is allocated dynamically; read the actual `proxyPort`. Configure the se
 
 Tests use temporary profiles and mocked TUN/routes/DNS/process calls. The optional interoperability test loads the sibling server's crypto module when available; the installed client has no server dependency. No real VPN, system CA or production routes are touched by these tests.
 
+### Acceptance
+
+`scripts/run_acceptance.sh` runs unit, namespace integration and benchmark; CI runs it on every push. Case-by-case coverage, required permissions, unsupported cases and the performance baseline are in [docs/acceptance.md](docs/acceptance.md).
+
 ### Integration tests (opt-in)
 
 ```sh
