@@ -19,7 +19,9 @@ import ipaddress
 import json
 import re
 
-ACTIONS, PROTOS, STATES = ("allow", "drop"), {"tcp": 6, "udp": 17, "icmp": 1}, ("active", "disabled", "deleted")
+from .tunnel.packet import parse_packet
+
+ACTIONS, PROTOS, STATES = ("allow", "drop"), {"tcp": 6, "udp": 17, "icmp": 1, "icmpv6": 58}, ("active", "disabled", "deleted")
 _ID = re.compile(r"[a-zA-Z0-9_.-]{1,64}\Z")
 MAX_RULES, FLOW_TABLE = 1000, 65536
 
@@ -82,10 +84,10 @@ def compile_policy(document: dict) -> "Policy":
                         expanded.add(item)
                 peers = frozenset(expanded)
             dst = _list(raw, "dst")
-            rule.dst = None if dst is None else tuple(ipaddress.IPv4Network(d) for d in dst)
+            rule.dst = None if dst is None else tuple(ipaddress.ip_network(d) for d in dst)
             proto = _list(raw, "proto")
             if proto is not None and any(p not in PROTOS for p in proto):
-                raise ValueError("proto must be tcp, udp or icmp")
+                raise ValueError("proto must be tcp, udp, icmp or icmpv6")
             rule.proto = None if proto is None else frozenset(PROTOS[p] for p in proto)
             ports = _list(raw, "ports")
             if ports is not None and not all(isinstance(r, list) and len(r) == 2 and all(type(x) is int and 0 <= x <= 65535 for x in r) and r[0] <= r[1] for r in ports):
@@ -106,11 +108,13 @@ def compile_policy(document: dict) -> "Policy":
 
 def _fields(packet: bytes):
     """(proto, dst address, dst port | None). Port is None for non-first fragments, short or other packets."""
-    header = (packet[0] & 15) * 4
-    proto, dst = packet[9], ipaddress.IPv4Address(packet[16:20])
-    fragment_offset = int.from_bytes(packet[6:8], "big") & 0x1FFF
+    info = parse_packet(packet)
+    if info is None:
+        raise ValueError("malformed IP packet")
+    proto, dst = info.protocol, info.dst
     port = None
-    if proto in (6, 17) and not fragment_offset and len(packet) >= header + 4:
+    header = info.transport_offset
+    if proto in (6, 17) and header is not None and len(packet) >= header + 4:
         port = int.from_bytes(packet[header + 2:header + 4], "big")
     src_port = int.from_bytes(packet[header:header + 2], "big") if port is not None else None
     return proto, dst, port, src_port
@@ -194,7 +198,7 @@ def simulate(document: dict, rows, peer_by_ip: dict) -> dict:
         if proto is None:
             continue
         try:
-            dst = ipaddress.IPv4Address(row.get("dst_ip"))
+            dst = ipaddress.ip_address(row.get("dst_ip"))
         except ValueError:
             continue
         port = row.get("dst_port") if proto in (6, 17) else None

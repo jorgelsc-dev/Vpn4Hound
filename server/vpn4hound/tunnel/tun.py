@@ -5,6 +5,7 @@ import os
 import re
 import struct
 import subprocess
+import hashlib
 
 TUNSETIFF = 0x400454CA
 IFF_TUN, IFF_TAP, IFF_NO_PI = 0x0001, 0x0002, 0x1000
@@ -31,10 +32,15 @@ def _open(name: str, flags: int) -> int:
 
 
 def open_tun(name: str, addr_cidr: str, mtu: int) -> int:
-    ipaddress.ip_interface(addr_cidr)
+    addresses = [addr_cidr] if isinstance(addr_cidr, str) else list(addr_cidr)
+    if not addresses:
+        raise ValueError("TUN needs at least one address")
+    for address in addresses:
+        ipaddress.ip_interface(address)
     fd = _open(name, IFF_TUN)
     try:
-        sh("ip", "addr", "add", addr_cidr, "dev", name)
+        for address in addresses:
+            sh("ip", "addr", "add", address, "dev", name)
         sh("ip", "link", "set", "dev", name, "mtu", str(int(mtu)), "up")
     except BaseException:
         os.close(fd)
@@ -60,8 +66,12 @@ def open_mirror(name: str) -> int:
 
 def peer_mac(ip: str) -> bytes:
     """MAC sintética y estable por IP de peer (02:56:xx:xx:xx:xx) para atribuir tráfico."""
-    return b"\x02\x56" + ipaddress.ip_address(ip).packed
+    address = ipaddress.ip_address(ip)
+    if address.version == 4:
+        return b"\x02\x56" + address.packed
+    return b"\x02\x56" + hashlib.blake2s(address.packed, digest_size=4).digest()
 
 
 def mirror_frame(pkt: bytes, src_ip: str, dst_ip: str) -> bytes:
-    return peer_mac(dst_ip) + peer_mac(src_ip) + b"\x08\x00" + pkt
+    ethertype = b"\x86\xdd" if pkt and pkt[0] >> 4 == 6 else b"\x08\x00"
+    return peer_mac(dst_ip) + peer_mac(src_ip) + ethertype + pkt

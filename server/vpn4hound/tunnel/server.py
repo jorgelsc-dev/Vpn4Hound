@@ -14,6 +14,7 @@ import time
 
 from . import config, contracts, crypto, tun
 from .network import ServerNetwork
+from .packet import parse_packet
 from ..diagnostics import emit
 from .. import evidence, policy
 from ..paths import packet_db
@@ -36,10 +37,11 @@ def private_run_dir() -> str:
 
 
 def ipv4_addrs(pkt: bytes):
-    """(src, dst) como bytes si es un paquete IPv4 plausible; si no, None."""
-    if len(pkt) < 20 or pkt[0] >> 4 != 4 or not 20 <= (pkt[0] & 15) * 4 <= int.from_bytes(pkt[2:4], "big") <= len(pkt):
+    """Compatibility helper for callers that only understand IPv4."""
+    info = parse_packet(pkt)
+    if not info or info.family != 4:
         return None
-    return pkt[12:16], pkt[16:20]
+    return info.src.packed, info.dst.packed
 
 
 class Peer:
@@ -47,6 +49,8 @@ class Peer:
         metadata = metadata or {}
         self.name, self.pub, self.ip = name, pub, ip
         self.ip_raw = ipaddress.ip_address(ip).packed
+        self.ip6 = metadata.get("ip6")
+        self.ip6_raw = ipaddress.ip_address(self.ip6).packed if self.ip6 else None
         self.session = self.prev = None
         self.endpoint = None
         self.transport_route = None
@@ -87,10 +91,10 @@ class Server:
             self.peers[pub].last_ts = self.hwm.get(p["public_key"], 0)
         self.auth_peers = dict(self.peers)
         self._rebuild_auth_peers(cfg)
-        self.by_ip = {p.ip_raw: p for p in self.peers.values()}
+        self.by_ip = {raw: p for p in self.peers.values() for raw in (p.ip_raw, p.ip6_raw) if raw}
         self.by_idx = {}
         self.traffic = dict.fromkeys(("udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession", "decryptRejected",
-                                      "invalidIpv4", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun", "mirrorWritten", "mirrorDropped",
+                                      "invalidIpv4", "invalidIpv6", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun", "mirrorWritten", "mirrorDropped",
                                       "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors", "policyDropped"), 0)
         self.capture = None
         self.evidence = evidence.Recorder()
@@ -111,6 +115,8 @@ class Server:
             if existing and existing.ip == entry["ip"]:
                 existing.name = entry["name"]
                 existing.pub = key
+                existing.ip6 = entry.get("ip6")
+                existing.ip6_raw = ipaddress.ip_address(existing.ip6).packed if existing.ip6 else None
                 existing.device_id = entry.get("device_id") or crypto.device_id_from_public(crypto.b64(key))
                 existing.credential_version = entry.get("credential_version", 1)
                 existing.issued_at = entry.get("issued_at", 0)
@@ -125,7 +131,7 @@ class Server:
                 updated[key].last_ts = self.hwm.get(entry["public_key"], 0)
         self.peers = updated
         self._rebuild_auth_peers(cfg)
-        self.by_ip = {peer.ip_raw: peer for peer in updated.values()}
+        self.by_ip = {raw: peer for peer in updated.values() for raw in (peer.ip_raw, peer.ip6_raw) if raw}
         self.by_idx = {idx: (peer, session) for idx, (peer, session) in self.by_idx.items()
                        if updated.get(peer.pub) is peer}
         self._refresh_known()
@@ -319,13 +325,13 @@ class Server:
         peer.transport_route = transport_route
         if not pkt:  # keepalive
             return
-        ips = ipv4_addrs(pkt)
-        if not ips:  # solo IPv4 en v1 (el kernel del cliente emite IPv6 de fondo)
-            self.traffic["invalidIpv4"] += 1
+        info = parse_packet(pkt)
+        if not info:
+            self.traffic["invalidIpv4" if pkt[0] >> 4 == 4 else "invalidIpv6"] += 1
             return
-        if ips[0] != peer.ip_raw:  # anti-spoofing: la IP origen debe ser la asignada
+        if info.src.packed not in {peer.ip_raw, peer.ip6_raw}:  # anti-spoofing per family
             self.traffic["spoofRejected"] += 1
-            log.warning("origen falsificado de %s: %s", peer.name, ".".join(map(str, ips[0])))
+            log.warning("origen falsificado de %s: %s", peer.name, info.src)
             return
         allowed, _why = self.policy.decide(peer.name, pkt)
         if not allowed:
@@ -333,7 +339,7 @@ class Server:
             return
         peer.rx += len(pkt)
         self._observe_packet(pkt, outbound=True)
-        self._mirror(pkt, peer.ip, self.server_ip)
+        self._mirror(pkt, str(info.src), str(info.dst))
         try:
             os.write(self.tun_fd, pkt)
         except (BlockingIOError, OSError):
@@ -342,8 +348,8 @@ class Server:
     # --- TUN -> peer
     def on_tun(self, pkt: bytes) -> None:
         self.traffic["tunReceived"] += 1
-        ips = ipv4_addrs(pkt)
-        peer = self.by_ip.get(ips[1]) if ips else None
+        info = parse_packet(pkt)
+        peer = self.by_ip.get(info.dst.packed) if info else None
         if not peer or not peer.session or not peer.endpoint:
             self.traffic["unroutableTun"] += 1
             return
@@ -353,7 +359,7 @@ class Server:
             return
         peer.tx += len(pkt)
         self._observe_packet(pkt, outbound=False)
-        self._mirror(pkt, self.server_ip, peer.ip)
+        self._mirror(pkt, str(info.src), str(info.dst))
 
     def _send_peer(self, packet, peer):
         if peer.transport_route is not None:
@@ -380,12 +386,11 @@ class Server:
 
     def _observe_packet(self, pkt, *, outbound):
         """Port/flag counts only: no addresses, DNS names, bodies or keys."""
-        pkt = pkt[:int.from_bytes(pkt[2:4], "big")]
-        offset = (pkt[0] & 15) * 4
-        # Non-initial fragments do not contain a transport header.
-        if int.from_bytes(pkt[6:8], "big") & 0x1fff:
+        info = parse_packet(pkt)
+        if not info or info.transport_offset is None:
             return
-        if pkt[9] == 17 and len(pkt) >= offset + 20:
+        offset = info.transport_offset
+        if info.protocol == 17 and len(pkt) >= offset + 12:
             src = int.from_bytes(pkt[offset:offset + 2], "big")
             dst = int.from_bytes(pkt[offset + 2:offset + 4], "big")
             response = bool(pkt[offset + 10] & 0x80)
@@ -393,13 +398,13 @@ class Server:
                 self.traffic["dnsQueries"] += 1
             elif not outbound and src == 53 and response:
                 self.traffic["dnsReplies"] += 1
-        elif pkt[9] == 6 and len(pkt) >= offset + 20:
+        elif info.protocol == 6 and len(pkt) >= offset + 14:
             flags = pkt[offset + 13]
             if outbound and flags & 0x02 and not flags & 0x10:
                 self.traffic["tcpSyn"] += 1
             elif not outbound and flags & 0x12 == 0x12:
                 self.traffic["tcpSynAck"] += 1
-        elif not outbound and pkt[9] == 1 and len(pkt) >= offset + 2 and pkt[offset] in (3, 11, 12):
+        elif not outbound and info.protocol in (1, 58) and len(pkt) >= offset + 1 and pkt[offset] in (1, 2, 3, 4, 11, 12):
             self.traffic["icmpErrors"] += 1
 
     def _mirror(self, pkt: bytes, src_ip: str, dst_ip: str) -> None:

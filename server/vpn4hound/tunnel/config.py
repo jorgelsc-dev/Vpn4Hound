@@ -12,9 +12,9 @@ from . import crypto
 
 _PEER_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}\Z")
 _CONFIG_NAME = re.compile(r"[a-zA-Z0-9_-]+\.json\Z")
-_CLIENT_FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns",
+_CLIENT_FIELDS = {"server", "server_public_key", "private_key", "address", "address6", "mtu", "full_tunnel", "iface", "dns",
                   "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
-_OPTIONAL_IDENTITY_FIELDS = {"device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
+_OPTIONAL_IDENTITY_FIELDS = {"address6", "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
 
 
 def validate_peer_name(name: str) -> str:
@@ -71,6 +71,8 @@ def validate_client(client: dict) -> dict:
             raise ValueError
         if not isinstance(ipaddress.ip_interface(client["address"]), ipaddress.IPv4Interface):
             raise ValueError
+        if "address6" in client and not isinstance(ipaddress.ip_interface(client["address6"]), ipaddress.IPv6Interface):
+            raise ValueError
         if type(client["mtu"]) is not int or not 576 <= client["mtu"] <= 65535:
             raise ValueError
         if "full_tunnel" in client and type(client["full_tunnel"]) is not bool:
@@ -78,7 +80,7 @@ def validate_client(client: dict) -> dict:
         dns = client.get("dns", [])
         if isinstance(dns, str):
             dns = [dns]
-        if not isinstance(dns, list) or any(not isinstance(ipaddress.ip_address(value), ipaddress.IPv4Address) for value in dns):
+        if not isinstance(dns, list) or any(ipaddress.ip_address(value).version not in (4, 6) for value in dns):
             raise ValueError
         crypto.unb64(client["private_key"])
         crypto.unb64(client["server_public_key"])
@@ -134,6 +136,7 @@ def export_peer(name: str) -> str:
     if (client["server_public_key"] != server["public_key"]
             or crypto.public_from_private(client["private_key"]) != peer["public_key"]
             or str(ipaddress.ip_interface(client["address"]).ip) != peer["ip"]
+            or ("ip6" in peer and str(ipaddress.ip_interface(client.get("address6", "::/128")).ip) != peer["ip6"])
             or client["private_key"] == server["private_key"]):
         raise ValueError("Peer file does not match this VPN server.")
     client["full_tunnel"] = True
@@ -141,7 +144,7 @@ def export_peer(name: str) -> str:
 
 
 def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", force: bool = False,
-                old_peers: str | None = None) -> dict:
+                old_peers: str | None = None, subnet6: str | None = None) -> dict:
     """old_peers decides what happens to existing peer profiles (their private keys would be orphaned by a
     new server identity): "backup" moves them with the old server.json into a private backup-<time>/ directory,
     "discard" deletes them. Without a decision the init is refused and nothing changes."""
@@ -156,6 +159,14 @@ def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", for
         raise ValueError("Subnet must be IPv4 CIDR without host bits, e.g. 10.77.0.0/24.") from None
     if not 8 <= net.prefixlen <= 30:
         raise ValueError("Subnet must be between /8 and /30 to fit the server and clients.")
+    net6 = None
+    if subnet6 is not None:
+        try:
+            net6 = ipaddress.IPv6Network(subnet6)
+        except (ValueError, TypeError):
+            raise ValueError("subnet6 must be an IPv6 CIDR without host bits, e.g. fd00:77::/64.") from None
+        if not 64 <= net6.prefixlen <= 126:
+            raise ValueError("subnet6 must be between /64 and /126 to fit the server and clients.")
     if old_peers not in (None, "backup", "discard"):
         raise ValueError("old_peers must be 'backup' or 'discard'.")
     peers_dir = home() / "peers"
@@ -169,6 +180,8 @@ def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", for
     priv, pub = crypto.generate_keypair()
     cfg = {"listen": listen, "subnet": str(net), "server_ip": str(net[1]), "iface": "vpn4h0",
            "mirror": "vpn4m0", "mtu": 1380, "private_key": priv, "public_key": pub, "peers": []}
+    if net6:
+        cfg.update({"subnet6": str(net6), "server_ip6": str(net6[1])})
     backup = None
     if profiles and old_peers == "backup":
         backup = home() / time.strftime("backup-%Y%m%dT%H%M%S")
@@ -197,17 +210,25 @@ def add_peer(name: str, endpoint: str, full_tunnel: bool = True) -> dict:
     net = ipaddress.ip_network(cfg["subnet"])
     used = {p["ip"] for p in cfg["peers"]} | {cfg["server_ip"]}
     ip = next(str(h) for h in net.hosts() if str(h) not in used)
+    net6 = ipaddress.IPv6Network(cfg["subnet6"]) if cfg.get("subnet6") else None
+    used6 = {p["ip6"] for p in cfg["peers"] if p.get("ip6")} | ({cfg["server_ip6"]} if cfg.get("server_ip6") else set())
+    ip6 = next((str(h) for h in net6.hosts() if str(h) not in used6), None) if net6 else None
     priv, pub = crypto.generate_keypair()
     issued = int(time.time())
     client = {"server": endpoint, "server_public_key": cfg["public_key"], "private_key": priv,
               "address": f"{ip}/{net.prefixlen}", "mtu": cfg["mtu"], "full_tunnel": True,
               "iface": "vpn4h1", "device_id": crypto.device_id_from_public(pub),
               "credential_version": 1, "issued_at": issued, "expires_at": 0}
+    if ip6:
+        client["address6"] = f"{ip6}/{net6.prefixlen}"
     if cfg.get("client_dns"):
         client["dns"] = cfg["client_dns"]
     validate_client(client)
-    cfg["peers"].append({"name": name, "public_key": pub, "ip": ip, "device_id": crypto.device_id_from_public(pub),
-                          "credential_version": 1, "issued_at": issued, "expires_at": 0, "revoked": False})
+    peer = {"name": name, "public_key": pub, "ip": ip, "device_id": crypto.device_id_from_public(pub),
+            "credential_version": 1, "issued_at": issued, "expires_at": 0, "revoked": False}
+    if ip6:
+        peer["ip6"] = ip6
+    cfg["peers"].append(peer)
     # Profile first: a crash in between leaves an unregistered (harmless) orphan that the next
     # add_peer overwrites; a registered peer without profile would be unexportable.
     try:

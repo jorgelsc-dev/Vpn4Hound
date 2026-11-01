@@ -78,13 +78,22 @@ class ServerNetwork:
 
     def details(self):
         return {"wan": self.host_nat.wan if self.host_nat else None, "hostLink": self.host_link,
-                "transitSubnet": str(self.transit) if self.transit else None, "routeTable": "main"}
+                "transitSubnet": str(self.transit) if self.transit else None, "routeTable": "main",
+                "ipv6": {"configured": bool(self.cfg.get("subnet6")),
+                         "egress": "unsupported" if self.cfg.get("subnet6") else "disabled",
+                         "reason": "upstream IPv6 adapter is not available" if self.cfg.get("subnet6") else "not configured"}}
 
     def up(self):
         network = ipaddress.IPv4Network(self.cfg["subnet"])
         if network.prefixlen == 0 or network.num_addresses < 4 or self.cfg["server_ip"] != str(network[1]):
             raise ValueError("Invalid server subnet/address.")
         self.transit = transit_network(self.cfg)
+        addresses = [f"{self.cfg['server_ip']}/{network.prefixlen}"]
+        if self.cfg.get("subnet6"):
+            network6 = ipaddress.IPv6Network(self.cfg["subnet6"])
+            if self.cfg.get("server_ip6") != str(network6[1]):
+                raise ValueError("Invalid IPv6 server subnet/address.")
+            addresses.append(f"{self.cfg['server_ip6']}/{network6.prefixlen}")
         # Resolve the existing WAN before creating virtual links. This is a
         # read-only lookup; no host route, rule, resolver or connection profile
         # is replaced. A connected /30 is added only for this private veth.
@@ -102,7 +111,7 @@ class ServerNetwork:
                 tun.sh("ip", "addr", "add", f"{self.transit[2]}/30", "dev", self.peer_link)
                 tun.sh("ip", "link", "set", self.peer_link, "up")
                 tun.sh("ip", "route", "add", "default", "via", str(self.transit[1]), "dev", self.peer_link)
-                self.tun_fd = tun.open_tun(self.cfg["iface"], f"{self.cfg['server_ip']}/{network.prefixlen}", self.cfg["mtu"])
+                self.tun_fd = tun.open_tun(self.cfg["iface"], addresses, self.cfg["mtu"])
                 self.mirror_fd = tun.open_mirror(self.cfg["mirror"])
                 self.inner_nat = Nat(self.cfg["iface"], self.cfg["subnet"], wan=self.peer_link)
                 self.inner_nat.up()
