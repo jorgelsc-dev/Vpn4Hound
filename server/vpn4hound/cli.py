@@ -60,6 +60,22 @@ def _cmd_remove_peer(a):
     config.remove_peer(a.name)
 
 
+def _cmd_snapshots(a):
+    from . import snapshots
+    if a.action == "list":
+        for m in snapshots.list_snapshots():
+            print(f"{m['id']}  {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(m['created']))}  {m['author']:<16}  {m['reason']}")
+    elif a.action == "take":
+        made = snapshots.take("manual", "cli")
+        print(made["id"] if made else "Unchanged since the newest snapshot.")
+    elif not a.id:
+        sys.exit(f"error: snapshots {a.action} requires a snapshot id; see snapshots list")
+    elif a.action == "verify":
+        print(f"{snapshots.verify(a.id)['id']}: intact")
+    else:
+        print(snapshots.restore(a.id, "cli")["message"])
+
+
 def _cmd_export_peer(a):
     content = config.export_peer(a.name)
     _warn_peer()
@@ -306,6 +322,10 @@ def _build_parser():
     p.add_argument("domain", nargs="?")
     p.add_argument("--all-domains", action="store_true", help="with run: explicitly intercept all compatible TLS/SNI domains")
     p.set_defaults(fn=_cmd_mitm)
+    p = sub.add_parser("snapshots", help="configuration snapshots and rollback (works without the panel)")
+    p.add_argument("action", choices=["list", "take", "verify", "restore"])
+    p.add_argument("id", nargs="?")
+    p.set_defaults(fn=_cmd_snapshots)
     p = sub.add_parser("dashboard", help="web dashboard (normal user)")
     p.set_defaults(fn=_cmd_dashboard)
     p = sub.add_parser("web", help="local browsing proxy and web traffic inspector; no Electron")
@@ -344,7 +364,7 @@ def main(argv=None):
     try:
         a.fn(a)
     except PermissionError as exc:
-        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status"} or (a.cmd == "mitm" and a.action in {"ca", "ca-info", "ca-rotate"})
+        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status", "snapshots"} or (a.cmd == "mitm" and a.action in {"ca", "ca-info", "ca-rotate"})
         if export_command and os.geteuid() != 0:
             _retry_export_with_sudo(argv)
         sys.exit(f"error: {exc}")

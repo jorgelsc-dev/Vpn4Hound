@@ -34,7 +34,7 @@ def permission(method: str, path: str) -> str:
             return "secrets"
         if _EVIDENCE.match(path) or path == "/api/manage/export" or path.startswith("/api/keylog/"):
             return "evidence"
-        if path == "/api/manage/audit":
+        if path in ("/api/manage/audit", "/api/manage/snapshots"):
             return "audit"
         if path == "/api/manage/sessions":
             return "sessions"
@@ -43,7 +43,7 @@ def permission(method: str, path: str) -> str:
         return "sessions"
     if path.startswith("/api/manage/services/") or path == "/api/fetch":
         return "services"
-    if path in ("/api/manage/init", "/api/manage/ca", "/api/clear") or (path.startswith("/api/manage/peers/") and path.endswith("/remove")):
+    if path.startswith("/api/manage/snapshots") or path in ("/api/manage/init", "/api/manage/ca", "/api/clear") or (path.startswith("/api/manage/peers/") and path.endswith("/remove")):
         return "destructive"
     return "config"
 

@@ -34,6 +34,8 @@ MATRIX = [
     ("GET", "/api/manage/peers/phone/download", None, set()),
     ("GET", "/api/manage/audit", None, {"auditor"}),
     ("GET", "/api/manage/sessions", None, set()),
+    ("GET", "/api/manage/snapshots", None, {"auditor"}),
+    ("POST", "/api/manage/snapshots/restore", {"id": "x"}, set()),
     ("POST", "/api/manage/services/vpn/status", {}, {"operator"}),
     ("POST", "/api/fetch", {"url": "ftp://x"}, {"operator"}),
     ("POST", "/api/manage/mitm", {"port": 1}, set()),

@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from ..mitm.ca import CA, ca_info, public_pem
 from ..mitm.proxy import DEFAULT_BYPASS, record_limit
 from ..tunnel import config
+from .. import snapshots
 from ..paths import packet_db as default_packet_db
 from ..diagnostics import diagnose, events, emit, session_coverage
 from . import keylog
@@ -160,6 +161,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, self.server.access.read_audit(int(parse_qs(parsed.query).get("limit", ["100"])[0])))
                 if path == "/api/manage/sessions":
                     return self._reply(200, self.server.access.list(self.session["id"]))
+                if path == "/api/manage/snapshots":
+                    return self._reply(200, {"snapshots": snapshots.list_snapshots()})
                 if path == "/api/manage/diagnostics":
                     return self._reply(200, diagnose(self.server))
                 if path == "/api/manage/events":
@@ -237,6 +240,13 @@ class InspectorHandler(BaseHTTPRequestHandler):
             return self._reply(400, {"error": "Invalid JSON."})
         if self.path.startswith("/api/manage/"):
             try:
+                if permission("POST", self.path) in ("config", "destructive"):
+                    # Every administrative change is preceded by a verifiable snapshot; no snapshot, no change.
+                    snapshots.take(f"before POST {self.path}", self.session["id"])
+                if self.path == "/api/manage/snapshots/restore":
+                    if data.keys() - {"id", "confirm"} or data.get("confirm") != "restore":
+                        raise ValueError('Confirm with {"id": "<snapshot id>", "confirm": "restore"}.')
+                    return self._reply(200, snapshots.restore(data.get("id"), self.session["id"]))
                 manager = self.server.manager
                 actions = {"/api/manage/init": manager.initialize, "/api/manage/peers": manager.add_peer,
                            "/api/manage/server": manager.server_settings, "/api/manage/mitm": manager.mitm_settings,
