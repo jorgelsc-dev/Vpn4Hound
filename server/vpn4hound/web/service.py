@@ -263,6 +263,10 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     compiled = policy.compile_policy(data.get("document"))  # invalid policies never reach disk
                     config._write(config.home() / "policy.json", data["document"])
                     return self._reply(200, {"ok": True, "version": compiled.version, "message": "Saved; the running server applies it within 3 s to new flows."})
+                if self.path == "/api/manage/evidence/delete":
+                    if data.keys() - {"id", "confirm"} or data.get("confirm") != "delete":
+                        raise ValueError('Confirm with {"id": "<evidence id>", "confirm": "delete"}.')
+                    return self._reply(200, evidence.delete(data.get("id")))
                 if self.path == "/api/manage/evidence":
                     if data.keys() - {"reason"}:
                         raise ValueError('Only {"reason": "..."} is accepted.')

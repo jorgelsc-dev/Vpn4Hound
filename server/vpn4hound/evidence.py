@@ -63,28 +63,51 @@ class Recorder:
     def __init__(self):
         self.ring = collections.deque(maxlen=RING_FRAMES)
         self.overflowed_since = 0.0  # time of the newest frame pushed out of the ring
-        self.pending = []  # (trigger time, request dict)
+        self.pending = []  # at most one (trigger time, request dict); overlapping requests merge into it
+        self.sealing = None
 
     def add(self, frame: bytes) -> None:
         if len(self.ring) == self.ring.maxlen:
             self.overflowed_since = self.ring[0][0]
         self.ring.append((time.time(), frame))
 
-    def trigger(self, request: dict) -> None:
+    def trigger(self, request: dict) -> bool:
+        """False when a capture window is already open: the running one covers it, nothing new is sealed."""
+        if self.pending:
+            return False
         self.pending.append((time.time(), request))
+        return True
 
     def tick(self, now=None) -> None:
         now = time.time() if now is None else now
-        ready = [p for p in self.pending if now >= p[0] + POST]
-        self.pending = [p for p in self.pending if now < p[0] + POST]
-        for when, request in ready:
-            frames = [f for f in self.ring if when - PRE <= f[0] <= when + POST]
-            truncated = self.overflowed_since >= when - PRE  # frames inside the window were evicted
-            threading.Thread(target=seal, args=(frames, when, request, truncated), daemon=True).start()
+        if not self.pending or now < self.pending[0][0] + POST or (self.sealing and self.sealing.is_alive()):
+            return
+        when, request = self.pending.pop()
+        frames = [f for f in self.ring if when - PRE <= f[0] <= when + POST]
+        truncated = self.overflowed_since >= when - PRE  # frames inside the window were evicted
+        self.sealing = threading.Thread(target=_seal_logged, args=(frames, when, request, truncated), daemon=True)
+        self.sealing.start()  # single worker: one seal at a time
+
+
+def _seal_logged(*args) -> None:
+    try:
+        seal(*args)
+    except (OSError, ValueError) as exc:
+        from .diagnostics import emit
+        emit("vpn", "evidence.refused", "ERROR", errorType=type(exc).__name__)
+
+
+def _usage() -> tuple[int, int]:
+    items = list_evidence()
+    return len(items), sum(item.get("bytes", 0) for item in items)
 
 
 def seal(frames, when: float, request: dict, truncated: bool) -> dict:
     data = pcap_bytes(frames)
+    count, used = _usage()
+    if count >= KEEP or used + len(data) > QUOTA:
+        # Never rotate out earlier evidence automatically: only an admin deletes captures.
+        raise ValueError("Evidence quota reached; an admin must delete old captures first.")
     digest = hashlib.sha256(data).hexdigest()
     ident = time.strftime("%Y%m%dT%H%M%S", time.gmtime(when)) + "-" + digest[:8]
     target = directory()
@@ -100,18 +123,16 @@ def seal(frames, when: float, request: dict, truncated: bool) -> dict:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())
-    _retain()
     return manifest
 
 
-def _retain() -> None:
-    items = list_evidence()
-    total = 0
-    for index, item in enumerate(items):
-        total += item.get("bytes", 0)
-        if index >= KEEP or total > QUOTA:
-            for suffix in (".pcap", ".json"):
-                (directory() / f"{item['id']}{suffix}").unlink(missing_ok=True)
+def delete(ident: str) -> dict:
+    """Admin-only (destructive, audited by the panel). The manifest goes last so a crash never orphans a capture."""
+    if not isinstance(ident, str) or not _ID.fullmatch(ident) or not (directory() / f"{ident}.json").is_file():
+        raise ValueError("Unknown evidence id.")
+    (directory() / f"{ident}.pcap").unlink(missing_ok=True)
+    (directory() / f"{ident}.json").unlink()
+    return {"ok": True, "deleted": ident}
 
 
 def list_evidence() -> list[dict]:
@@ -158,6 +179,11 @@ def request(reason: str, operator: str) -> dict:
         status = {}
     if status.get("role") != "server" or not 0 <= time.time() - status.get("updated", 0) < 15:
         raise ValueError("No running VPN server to capture from.")
+    count, used = _usage()
+    if count >= KEEP or used >= QUOTA:
+        raise ValueError("Evidence quota reached; an admin must delete old captures first.")
+    if request_path().exists():
+        raise ValueError("A capture request is already pending.")
     fd = os.open(request_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump({"reason": str(reason)[:200], "operator": str(operator)[:64]}, f)

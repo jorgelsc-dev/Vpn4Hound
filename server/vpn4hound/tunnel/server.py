@@ -447,7 +447,8 @@ def serve(cfg: dict) -> None:
                 evidence.request_path().unlink()
             except (OSError, ValueError):
                 requested = {"reason": "signal without request file"}
-            srv.evidence.trigger(requested if isinstance(requested, dict) else {})
+            if not srv.evidence.trigger(requested if isinstance(requested, dict) else {}):
+                emit("vpn", "evidence.merged", "WARNING")  # an open window already covers this request
         signal.signal(signal.SIGUSR1, evidence_requested)
         if os.environ.get("SNIFF4HOUND_DESKTOP") == "1":
             # Electron owns the pipe. If it closes unexpectedly, do not leave

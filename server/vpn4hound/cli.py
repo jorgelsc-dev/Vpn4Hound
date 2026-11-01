@@ -85,6 +85,8 @@ def _cmd_evidence(a):
         sys.exit(f"error: evidence {a.action} requires an id; see evidence list")
     elif a.action == "verify":
         print(f"{evidence.verify(a.id)[0]['sha256']}: intact")
+    elif a.action == "delete":
+        print(evidence.delete(a.id)["deleted"], "deleted")
     else:
         for row in evidence.replay(a.id):
             print(json.dumps(row))
@@ -341,7 +343,7 @@ def _build_parser():
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=_cmd_snapshots)
     p = sub.add_parser("evidence", help="sealed PCAP evidence: list, verify hash, offline replay (no network output)")
-    p.add_argument("action", choices=["list", "verify", "replay"])
+    p.add_argument("action", choices=["list", "verify", "replay", "delete"])
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=_cmd_evidence)
     p = sub.add_parser("dashboard", help="web dashboard (normal user)")

@@ -45,7 +45,7 @@ def permission(method: str, path: str) -> str:
         return "evidence"  # read-only over traffic history
     if path.startswith("/api/manage/services/") or path in ("/api/fetch", "/api/manage/evidence"):
         return "services"
-    if path.startswith("/api/manage/snapshots") or path in ("/api/manage/init", "/api/manage/ca", "/api/clear") or (path.startswith("/api/manage/peers/") and path.endswith("/remove")):
+    if path.startswith("/api/manage/snapshots") or path in ("/api/manage/evidence/delete",) or path in ("/api/manage/init", "/api/manage/ca", "/api/clear") or (path.startswith("/api/manage/peers/") and path.endswith("/remove")):
         return "destructive"
     return "config"
 
