@@ -1,4 +1,5 @@
 """Servidor VPN: UDP <-> TUN, un solo hilo con selectors. Espeja el tráfico en claro a un TAP para inspección."""
+import collections
 import ipaddress
 import json
 import logging
@@ -55,7 +56,7 @@ class Server:
         self.loopback_index = socket.if_nametoindex("lo")
         self.tun_fd, self.sock, self.mirror_fd = tun_fd, sock, mirror_fd
         self.hwm = self._load_hwm()
-        self.init_budget, self.init_by_ip = (400.0, time.monotonic()), {}
+        self.init_buckets, self.known_ips = collections.OrderedDict(), set()
         self.peers = {}
         for p in cfg["peers"]:
             pub = crypto.unb64(p["public_key"])
@@ -85,6 +86,7 @@ class Server:
         self.by_ip = {peer.ip_raw: peer for peer in updated.values()}
         self.by_idx = {idx: (peer, session) for idx, (peer, session) in self.by_idx.items()
                        if updated.get(peer.pub) is peer}
+        self._refresh_known()
 
     # --- UDP -> servidor
     def on_udp(self, data: bytes, addr, transport_route=None) -> None:
@@ -117,18 +119,26 @@ class Server:
             log.warning("no se pudo guardar handshake-state.json: %s", exc)
 
     def _allow_init(self, ip: str) -> bool:
-        """Token buckets (global 200/s, 5/s per source IP) bound the DH cost of unauthenticated Msg1."""
+        """Token buckets bound the DH cost of unauthenticated Msg1. Sources that already authenticated
+        (current peer endpoints) only use their own bucket, so junk from other addresses cannot starve a
+        legitimate re-handshake. shortcut: a spoofer of that exact IP can still exhaust its own bucket; a
+        MAC1/cookie reply needs a wire change in the client too."""
         now = time.monotonic()
-        tokens, last = self.init_budget
-        tokens = min(400.0, tokens + (now - last) * 200)
-        ip_tokens, ip_last = self.init_by_ip.get(ip, (10.0, now))
-        ip_tokens = min(10.0, ip_tokens + (now - ip_last) * 5)
-        if len(self.init_by_ip) > 4096:  # shortcut: spoofed-source flood resets per-IP state, global bucket still holds
-            self.init_by_ip.clear()
-        ok = tokens >= 1 and ip_tokens >= 1
-        self.init_budget = (tokens - ok, now)
-        self.init_by_ip[ip] = (ip_tokens - ok, now)
+        limits = [(ip, 20, 20)] if ip in self.known_ips else [("*", 200, 400), (ip, 5, 10)]
+        level = {}
+        for key, rate, burst in limits:
+            tokens, last = self.init_buckets.get(key, (burst, now))
+            level[key] = min(burst, tokens + (now - last) * rate)
+        ok = all(tokens >= 1 for tokens in level.values())
+        for key, tokens in level.items():
+            self.init_buckets[key] = (tokens - ok, now)
+            self.init_buckets.move_to_end(key)
+        while len(self.init_buckets) > 4096:  # evict the oldest source instead of resetting everybody
+            self.init_buckets.popitem(last=False)
         return ok
+
+    def _refresh_known(self) -> None:
+        self.known_ips = {p.endpoint[0] for p in self.peers.values() if p.endpoint}
 
     def _handshake(self, data, addr, transport_route=None) -> None:
         if not self._allow_init(addr[0]):
@@ -146,6 +156,7 @@ class Server:
         peer.prev, peer.session = peer.session, sess
         peer.last_ts, peer.endpoint, peer.last_handshake = ts, addr, time.time()
         peer.transport_route = transport_route
+        self._refresh_known()
         self._save_hwm()
         self.by_idx[sess.local_idx] = (peer, sess)
         self._send_peer(reply, peer)
@@ -160,7 +171,9 @@ class Server:
         except crypto.HandshakeError:
             self.traffic["decryptRejected"] += 1
             return
-        peer.endpoint = addr  # roaming: solo tras autenticar
+        if peer.endpoint != addr:
+            peer.endpoint = addr  # roaming: solo tras autenticar
+            self._refresh_known()
         peer.transport_route = transport_route
         if not pkt:  # keepalive
             return

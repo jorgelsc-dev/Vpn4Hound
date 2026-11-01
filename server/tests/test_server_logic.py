@@ -266,3 +266,14 @@ def test_msg1_flood_is_rate_limited_before_any_crypto(tmp_path, monkeypatch):
     assert 8 <= len(calls) <= 12  # per-IP burst (10), not 50
     srv.on_udp(bytes([crypto.MSG_INIT]) + os.urandom(100), ("8.8.4.4", 1))  # another source still served
     assert len(calls) > 8 and srv.traffic["handshakesRejected"] >= 50
+
+
+def test_unauthenticated_flood_does_not_starve_a_known_peer(tmp_path, monkeypatch):
+    srv, cli, srv_sock, cli_sock, _r = setup(tmp_path, monkeypatch)
+    for i in range(1000):  # junk from many (possibly spoofed) sources exhausts the global budget
+        srv.on_udp(bytes([crypto.MSG_INIT]) + os.urandom(100), (f"10.{i // 250}.{i % 250}.9", 1))
+    assert srv.init_buckets["*"][0] < 1
+    cli.start_handshake()  # the authenticated peer re-handshakes from its known endpoint
+    srv.on_udp(cli_sock.out[-1][0], ("1.2.3.4", 5555))
+    assert srv.traffic["handshakesAccepted"] == 2
+    assert len(srv.init_buckets) <= 4096
