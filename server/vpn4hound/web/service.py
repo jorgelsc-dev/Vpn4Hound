@@ -270,7 +270,7 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 if self.path == "/api/manage/evidence":
                     if data.keys() - {"reason"}:
                         raise ValueError('Only {"reason": "..."} is accepted.')
-                    return self._reply(200, evidence.request(data.get("reason", ""), self.session["id"]))
+                    return self._reply(200, evidence.request(data.get("reason", ""), self.session["id"], self.session["role"]))
                 if self.path == "/api/manage/snapshots/restore":
                     if data.keys() - {"id", "confirm"} or data.get("confirm") != "restore":
                         raise ValueError('Confirm with {"id": "<snapshot id>", "confirm": "restore"}.')

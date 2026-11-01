@@ -144,3 +144,30 @@ def test_panel_lists_downloads_audited_and_auditor_is_denied(lab, monkeypatch):
         events = json.loads(web_request(ui, "/api/manage/audit?limit=1000")[2])["events"]
         assert any(e["action"].endswith(".pcap") and e["result"] == 200 for e in events)
         assert any(e["action"].endswith("/evidence/delete") and e["result"] == 200 and e["role"] == "admin" for e in events)
+
+
+def test_non_admins_cannot_consume_the_admin_reserve_and_are_rate_limited(monkeypatch):
+    monkeypatch.setattr(evidence, "KEEP", 5)
+    for i in range(4):  # 80 % of 5
+        evidence.seal(frames(1, start=2000.0 + i), 2000.0 + i, {"role": "operator"}, False)
+    with pytest.raises(ValueError, match="reserved"):
+        evidence.seal(frames(1, start=2100.0), 2100.0, {"role": "operator"}, False)
+    assert evidence.seal(frames(1, start=2200.0), 2200.0, {"role": "admin"}, False)  # admin slot still free
+    from vpn4hound import diagnostics
+    assert any(c["code"] == "evidence_storage" for c in diagnostics.diagnose()["checks"])
+
+
+def test_non_admin_requests_are_rate_limited_per_actor(monkeypatch):
+    import time as clock
+    run = evidence.request_path().parent
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "status.json").write_text(json.dumps({"role": "server", "updated": clock.time(), "pid": 4242}))
+    monkeypatch.setattr(evidence.os, "kill", lambda pid, sig: None)
+    monkeypatch.setattr(evidence, "_last_request", {})
+    evidence.request("first", "op1", "operator")
+    evidence.request_path().unlink()  # consumed by the server
+    with pytest.raises(ValueError, match="per 10 minutes"):
+        evidence.request("second", "op1", "operator")
+    evidence.request("other actor", "op2", "operator")
+    evidence.request_path().unlink()
+    evidence.request("admin is not limited", "boot", "admin")

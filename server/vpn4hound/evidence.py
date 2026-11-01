@@ -19,6 +19,9 @@ PRE, POST = 30, 60
 RING_FRAMES = 8192  # ~11 MiB at the default MTU; overflow is reported as truncation, never hidden
 SNAPLEN = 65535
 KEEP, QUOTA = 50, 512 * 1024 * 1024
+ADMIN_RESERVE = 0.2      # last 20 % of captures/bytes is reserved for admin-triggered captures
+ACTOR_INTERVAL = 600     # one non-admin request per actor every 10 minutes
+_last_request = {}
 _ID = re.compile(r"[0-9]{8}T[0-9]{6}-[0-9a-f]{8}\Z")
 
 
@@ -97,6 +100,17 @@ def _seal_logged(*args) -> None:
         emit("vpn", "evidence.refused", "ERROR", errorType=type(exc).__name__)
 
 
+def _check_quota(admin: bool, extra: int = 0) -> None:
+    """Never rotates earlier evidence out; non-admins cannot consume the admin reserve. Refusals alert loudly."""
+    count, used = _usage()
+    share = 1.0 if admin else 1.0 - ADMIN_RESERVE
+    if count >= KEEP * share or used + extra > QUOTA * share:
+        from .diagnostics import emit
+        emit("vpn", "evidence.quota_reached", "ERROR", running=admin)
+        raise ValueError("Evidence quota reached" + ("" if admin else " for non-admin captures (the rest is reserved for admins)")
+                         + "; an admin must review and delete old captures.")
+
+
 def _usage() -> tuple[int, int]:
     items = list_evidence()
     return len(items), sum(item.get("bytes", 0) for item in items)
@@ -104,10 +118,7 @@ def _usage() -> tuple[int, int]:
 
 def seal(frames, when: float, request: dict, truncated: bool) -> dict:
     data = pcap_bytes(frames)
-    count, used = _usage()
-    if count >= KEEP or used + len(data) > QUOTA:
-        # Never rotate out earlier evidence automatically: only an admin deletes captures.
-        raise ValueError("Evidence quota reached; an admin must delete old captures first.")
+    _check_quota(request.get("role") == "admin", len(data))
     digest = hashlib.sha256(data).hexdigest()
     ident = time.strftime("%Y%m%dT%H%M%S", time.gmtime(when)) + "-" + digest[:8]
     target = directory()
@@ -171,7 +182,7 @@ def replay(ident: str) -> list[dict]:
     return rows
 
 
-def request(reason: str, operator: str) -> dict:
+def request(reason: str, operator: str, role: str = "admin") -> dict:
     """Ask the running server (fresh status.json) to seal evidence; returns when it will be ready."""
     try:
         status = json.loads((request_path().parent / "status.json").read_text())
@@ -179,13 +190,14 @@ def request(reason: str, operator: str) -> dict:
         status = {}
     if status.get("role") != "server" or not 0 <= time.time() - status.get("updated", 0) < 15:
         raise ValueError("No running VPN server to capture from.")
-    count, used = _usage()
-    if count >= KEEP or used >= QUOTA:
-        raise ValueError("Evidence quota reached; an admin must delete old captures first.")
+    _check_quota(role == "admin")
+    if role != "admin" and time.time() - _last_request.get(operator, 0) < ACTOR_INTERVAL:
+        raise ValueError(f"One capture request per {ACTOR_INTERVAL // 60} minutes for non-admin roles.")
     if request_path().exists():
         raise ValueError("A capture request is already pending.")
     fd = os.open(request_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump({"reason": str(reason)[:200], "operator": str(operator)[:64]}, f)
+        json.dump({"reason": str(reason)[:200], "operator": str(operator)[:64], "role": role}, f)
+    _last_request[operator] = time.time()
     os.kill(int(status["pid"]), signal.SIGUSR1)
     return {"ok": True, "readyIn": POST, "message": f"Evidence covers {PRE} s before and {POST} s after now."}

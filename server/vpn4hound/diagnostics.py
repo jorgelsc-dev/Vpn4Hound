@@ -223,6 +223,10 @@ def diagnose(inspector=None):
         check("tunnel_drops", "warning", "The tunnel or capture mirror dropped packets. Check tunWriteDropped/mirrorDropped counters and capture health.")
     if status.get("capture", {}).get("exitCode") is not None:
         check("capture_process", "error", "The server's capture child exited. Inspect capture and VPN logs for startup failures.")
+    from . import evidence
+    count, used = evidence._usage()
+    if count >= evidence.KEEP * (1 - evidence.ADMIN_RESERVE) or used >= evidence.QUOTA * (1 - evidence.ADMIN_RESERVE):
+        check("evidence_storage", "error", f"Evidence storage holds {count}/{evidence.KEEP} captures, {used >> 20} MiB: non-admin captures are refused and only the admin reserve remains. Review and delete old evidence.")
     check("capture", "ok" if capture.get("running") else "error", "Packet capture is running." if capture.get("running") else "Capture is idle/unreachable: VPN transport can work while the packet view stays empty. Check capture events; the updated server starts capture automatically.")
     pipeline = capture.get("pipeline", {})
     if capture.get("paused"):
