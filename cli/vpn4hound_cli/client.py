@@ -4,6 +4,7 @@ import logging
 import json
 import os
 from pathlib import Path
+import queue
 import random
 import select
 import selectors
@@ -12,7 +13,7 @@ import signal
 import socket
 import time
 
-from . import contracts, crypto, netlink, platforms, telemetry, tun
+from . import attribution, contracts, crypto, netlink, platforms, telemetry, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
@@ -38,6 +39,9 @@ class Client:
         self.control_seq = 0
         self.control_deadline = None
         self.control_inbox = contracts.Inbox()
+        self.attribution_results = queue.Queue(256)
+        self.attributor = attribution.Worker(self._record_attribution)
+        self.reported_flows = set()
         self.last_rx = self.last_tx = self.last_hs = self.next_hs = self.last_health = 0.0
         self.last_mtu_warning = float("-inf")
         self.state, self.reason, self.attempt = "disconnected", "", 0
@@ -50,6 +54,12 @@ class Client:
     def details(self) -> dict:
         retry = None if self.session else round(max(0.0, self.next_hs - time.monotonic()), 1)
         return {"attempt": self.attempt, "reason": self.reason, "nextRetry": retry}
+
+    def _record_attribution(self, metadata: dict) -> None:
+        try:
+            self.attribution_results.put_nowait(metadata)
+        except queue.Full:
+            self.metrics["drop_attribution"] = self.metrics.get("drop_attribution", 0) + 1
 
     def _set(self, state: str, reason: str = "") -> None:
         if (state, reason) != (self.state, self.reason):  # idempotent: repeated events emit nothing
@@ -110,6 +120,25 @@ class Client:
                 self.protocol = 2
                 self.control_deadline = None
 
+    def _drain_attribution(self) -> None:
+        if self.protocol < 2 or not self.session:
+            return
+        for _ in range(16):
+            try:
+                metadata = self.attribution_results.get_nowait()
+            except queue.Empty:
+                return
+            flow_id = metadata["flow_id"]
+            if flow_id in self.reported_flows:
+                continue
+            if len(self.reported_flows) >= 4096:
+                self.reported_flows.pop()
+            self.reported_flows.add(flow_id)
+            try:
+                self._send_control("FlowStats", metadata)
+            except OSError:
+                return
+
     def on_udp(self, data: bytes) -> None:
         if not data:
             return
@@ -163,6 +192,7 @@ class Client:
                 self.metrics["drop_too_big"] += 1
                 self._warn_too_big(len(pkt))
                 return
+            self.attributor.submit(pkt)
             self.metrics["tx_packets"] += 1
             self.metrics["tx_bytes"] += len(pkt)
             self.last_tx = time.monotonic()
@@ -199,6 +229,7 @@ class Client:
             self.protocol = 1
             self.control_deadline = None
             self.metrics["control_fallbacks"] += 1
+        self._drain_attribution()
         if now >= self.next_hs:
             self.start_handshake()
         if now - self.last_health >= HEALTH:
@@ -225,6 +256,7 @@ class Client:
                         except Exception:
                             log.exception("packet processing failed")
         finally:
+            self.attributor.close()
             self._set("stopped")
 
 
