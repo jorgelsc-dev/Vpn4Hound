@@ -142,16 +142,20 @@ def journal(tmp_path, monkeypatch):
     return path, calls
 
 
-def test_orphans_of_a_dead_run_are_removed_and_foreign_commands_ignored(journal):
+def test_orphans_of_a_dead_run_are_removed_and_foreign_commands_ignored(journal, monkeypatch):
     path, calls = journal
     path.parent.mkdir()
-    undo = [["ip", "-6", "rule", "del", "pref", "1", "iif", "lo", "prohibit"],
-            ["ip", "-4", "route", "del", "table", "51820", "default", "dev", "vpn4h1"],
-            ["resolvectl", "revert", "vpn4h1"],
-            ["rm", "-rf", "/"], ["ip", "link", "del", "eth0"], ["ip", "-4", "rule", "add", "pref", "1"]]
+    undo = [{"kind": "rule", "family": 6, "priority": 1},
+            {"kind": "route", "table": 51820, "dev": "vpn4h1"},
+            {"kind": "dns", "iface": "vpn4h1"},
+            ["rm", "-rf", "/"], {"kind": "route", "table": 254, "dev": "eth0"},
+            {"kind": "rule", "family": 4, "priority": 32766, "table": 254}, {"kind": "dns", "iface": "x", "extra": 1}]
+    removed = []
+    monkeypatch.setattr(client.netlink, "apply", lambda spec, add: removed.append((add, spec)))
     path.write_text(json.dumps({"pid": 2 ** 22 + 7, "undo": undo}))
     client._repair_orphans()
-    assert calls == [tuple(cmd) for cmd in reversed(undo[:3])]
+    assert removed == [(False, undo[1]), (False, undo[0])]
+    assert calls == [("resolvectl", "revert", "vpn4h1")]
     assert not path.exists()
 
 

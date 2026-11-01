@@ -19,6 +19,28 @@ def journal(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture(autouse=True)
+def net(monkeypatch):
+    """Fake rtnetlink: records successful ("add"|"del", spec) changes; `fail` makes that spec's add raise."""
+    state = {"calls": [], "rules": [], "routes": 0, "fail": None}
+
+    def apply(spec, add):
+        if add and spec == state["fail"]:
+            raise OSError(errno.EINVAL, "simulated route failure")
+        state["calls"].append(("add" if add else "del", spec))
+
+    monkeypatch.setattr(client.netlink, "apply", apply)
+    monkeypatch.setattr(client.netlink, "rules", lambda family: state["rules"] if family == 4 else [])
+    monkeypatch.setattr(client.netlink, "routes", lambda _table: state["routes"])
+    return state
+
+
+CHANGES = [{"kind": "rule", "family": 6, "priority": 1},
+           {"kind": "route", "table": 51820, "dev": "vpn4h1"},
+           {"kind": "rule", "family": 4, "priority": 1, "dst": "192.0.2.44/32", "table": 254},
+           {"kind": "rule", "family": 4, "priority": 2, "table": 51820}]
+
+
 @pytest.fixture
 def profile(tmp_path):
     server_private, server_public = crypto.generate_keypair()
@@ -210,7 +232,7 @@ def test_client_reports_real_handshake_and_link_loss(profile):
 
 @pytest.mark.parametrize("fail", [False, True])
 @pytest.mark.parametrize("resolved", [False, True])
-def test_full_routes_ipv6_block_and_cleanup_are_scoped(profile, monkeypatch, fail, resolved):
+def test_full_routes_ipv6_block_and_cleanup_are_scoped(profile, monkeypatch, net, fail, resolved):
     commands, closed = [], []
     monkeypatch.setattr(client.os, "geteuid", lambda: 0)
     monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
@@ -231,54 +253,40 @@ def test_full_routes_ipv6_block_and_cleanup_are_scoped(profile, monkeypatch, fai
     monkeypatch.setattr(client.os, "close", lambda fd: closed.append(fd))
     monkeypatch.setattr(client.Client, "loop", lambda *_args: None)
     monkeypatch.setattr(client.shutil, "which", lambda *_args: "/bin/resolvectl" if resolved else None)
-
-    def sh(*args, check=True):
-        commands.append(args)
-        if fail and args == ("ip", "-4", "rule", "add", "pref", "2", "iif", "lo", "lookup", "51820"):
-            raise RuntimeError("simulated route failure")
-        return "[]" if "-j" in args else ""
-
-    monkeypatch.setattr(client.tun, "sh", sh)
+    monkeypatch.setattr(client.tun, "sh", lambda *args, **_kwargs: commands.append(args) or "")
     if fail:
-        with pytest.raises(RuntimeError, match="simulated"):
+        net["fail"] = CHANGES[3]
+        with pytest.raises(OSError, match="simulated"):
             client.connect(profile[1])
     else:
         client.connect(profile[1])
-    assert ("ip", "-6", "rule", "add", "pref", "1", "iif", "lo", "prohibit") in commands
-    assert ("ip", "-6", "rule", "del", "pref", "1", "iif", "lo", "prohibit") in commands
-    assert ("ip", "-4", "route", "add", "table", "51820", "default", "dev", "vpn4h1") in commands
-    assert ("ip", "-4", "route", "del", "table", "51820", "default", "dev", "vpn4h1") in commands
-    assert ("ip", "-4", "rule", "add", "pref", "1", "iif", "lo", "to", "192.0.2.44/32", "lookup", "main") in commands
-    if not fail:
-        assert ("ip", "-4", "rule", "add", "pref", "2", "iif", "lo", "lookup", "51820") in commands
-    added = [args for args in commands if "add" in args and not (fail and args[-2:] == ("lookup", "51820"))]
-    removed = [args for args in commands if "del" in args]
-    assert removed == [tuple("del" if item == "add" else item for item in args) for args in reversed(added)]
+    made = CHANGES[:3] if fail else CHANGES
+    assert [spec for op, spec in net["calls"] if op == "add"] == made
+    assert [spec for op, spec in net["calls"] if op == "del"] == list(reversed(made))
     if resolved and not fail:
         assert ("resolvectl", "dns", "vpn4h1", "1.1.1.1", "9.9.9.9") in commands
         assert ("resolvectl", "domain", "vpn4h1", "~.") in commands
         assert ("resolvectl", "revert", "vpn4h1") in commands
+    assert all(command[0] == "resolvectl" for command in commands)  # no ip/iproute2 subprocess at all
     assert closed == [123, "socket"]
 
 
-def test_full_tunnel_refuses_existing_policy_without_changing_routes(profile, monkeypatch):
-    calls = []
+def test_full_tunnel_refuses_existing_policy_without_changing_routes(profile, monkeypatch, net):
     monkeypatch.setattr(client.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
-    def sh(*args, **_kwargs):
-        calls.append(args)
-        return '[{"priority": 1, "table": 100}]' if "rule" in args else "192.0.2.44 via 192.168.1.1 dev eth0"
-    monkeypatch.setattr(client.tun, "sh", sh)
+    net["rules"] = [{"priority": 1, "table": 100}]
     with pytest.raises(ValueError, match="priorities"):
         client.connect(profile[1])
-    assert all("add" not in command and "del" not in command for command in calls)
+    net["rules"], net["routes"] = [], 1
+    with pytest.raises(ValueError, match="51820"):
+        client.connect(profile[1])
+    assert net["calls"] == []
 
 
-def test_tun_collision_aborts_before_any_route_change(profile, monkeypatch):
+def test_tun_collision_aborts_before_any_route_change(profile, monkeypatch, net):
     calls, closed = [], []
     monkeypatch.setattr(client.os, "geteuid", lambda: 0)
     monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
-    monkeypatch.setattr(client.tun, "sh", lambda *args, **_kwargs: calls.append(args) or "[]")
+    monkeypatch.setattr(client.tun, "sh", lambda *args, **_kwargs: calls.append(args) or "")
 
     class Socket:
         def connect(self, _address):
@@ -297,7 +305,7 @@ def test_tun_collision_aborts_before_any_route_change(profile, monkeypatch):
     monkeypatch.setattr(client.tun, "open_tun", collide)
     with pytest.raises(RuntimeError, match="already exists"):
         client.connect(profile[1])
-    assert all("add" not in command and "del" not in command and "revert" not in command for command in calls)
+    assert net["calls"] == [] and calls == []
     assert closed == ["socket"]
 
 
@@ -384,7 +392,7 @@ def dns_calls(monkeypatch):
         state["calls"].append(args)
         if args[0] == "resolvectl" and args[1] == state["fail"]:
             raise RuntimeError(f"{' '.join(args)}: Unit dbus-org.freedesktop.resolve1.service not found.")
-        return "[]" if "-j" in args else ""
+        return ""
 
     monkeypatch.setattr(client.tun, "sh", sh)
     monkeypatch.setattr(client.shutil, "which", lambda *_args: "/bin/resolvectl")
@@ -410,11 +418,11 @@ def test_working_resolved_is_configured_and_queued_for_revert(profile, dns_calls
     undo = []
     client._configure_dns({**profile[1], "dns": "10.77.0.1"}, undo)
     assert [call[1:] for call in dns_calls["calls"]] == [("status",), ("dns", "vpn4h1", "10.77.0.1"), ("domain", "vpn4h1", "~."), ("default-route", "vpn4h1", "yes")]
-    assert undo == [["resolvectl", "revert", "vpn4h1"]]
+    assert undo == [{"kind": "dns", "iface": "vpn4h1"}]
 
 
 @pytest.mark.parametrize("failing", ["dns", "domain", "default-route"])
-def test_partial_dns_failure_is_reported_as_dns_and_still_reverted(profile, dns_calls, monkeypatch, failing):
+def test_partial_dns_failure_is_reported_as_dns_and_still_reverted(profile, dns_calls, net, monkeypatch, failing):
     dns_calls["fail"] = failing
     monkeypatch.setattr(client.os, "geteuid", lambda: 0)
     monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
@@ -430,7 +438,7 @@ def test_partial_dns_failure_is_reported_as_dns_and_still_reverted(profile, dns_
         client.connect(profile[1])
     calls = [call for call in dns_calls["calls"] if call[0] == "resolvectl"]
     assert calls[-1] == ("resolvectl", "revert", "vpn4h1")
-    assert ("ip", "-4", "rule", "del", "pref", "2", "iif", "lo", "lookup", "51820") in dns_calls["calls"]
+    assert ("del", CHANGES[3]) in net["calls"]
 
 
 @pytest.mark.parametrize("mtu", [576, 1380, 9000])

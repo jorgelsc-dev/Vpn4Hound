@@ -12,7 +12,7 @@ import signal
 import socket
 import time
 
-from . import crypto, tun
+from . import crypto, netlink, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
@@ -226,7 +226,7 @@ def _configure_dns(cfg: dict, undo: list) -> None:
     dns = cfg.get("dns") or ["1.1.1.1", "9.9.9.9"]
     if isinstance(dns, str):
         dns = [dns]
-    undo.append(["resolvectl", "revert", cfg["iface"]])  # queued first so a partial setup is always reverted
+    undo.append({"kind": "dns", "iface": cfg["iface"]})  # queued first so a partial setup is always reverted
     try:
         tun.sh("resolvectl", "dns", cfg["iface"], *dns)
         tun.sh("resolvectl", "domain", cfg["iface"], "~.")
@@ -235,11 +235,27 @@ def _configure_dns(cfg: dict, undo: list) -> None:
         raise RuntimeError(f"DNS configuration through systemd-resolved failed (the tunnel itself was not at fault): {exc}") from exc
 
 
-def _is_undo(cmd) -> bool:
-    """Only removals this client itself journals may be replayed as root."""
-    return (isinstance(cmd, list) and all(isinstance(arg, str) for arg in cmd)
-            and ((cmd[:2] in (["ip", "-4"], ["ip", "-6"]) and cmd[2:4] in (["rule", "del"], ["route", "del"]))
-                 or (len(cmd) == 3 and cmd[:2] == ["resolvectl", "revert"])))
+def _is_undo(spec) -> bool:
+    """Only changes of the shapes this client makes may be replayed as root from the journal."""
+    if not isinstance(spec, dict):
+        return False
+    if spec.get("kind") == "dns":
+        return spec.keys() == {"kind", "iface"} and isinstance(spec["iface"], str)
+    if spec.get("kind") == "route":
+        return spec.keys() == {"kind", "table", "dev"} and spec["table"] == 51820 and isinstance(spec["dev"], str)
+    return (spec.get("kind") == "rule" and spec.keys() <= {"kind", "family", "priority", "table", "dst"}
+            and spec.get("family") in (4, 6) and spec.get("priority") in (1, 2) and spec.get("table") in (None, netlink.MAIN, 51820))
+
+
+def _undo(spec) -> None:
+    """Best-effort removal: the resource may already be gone (closed TUN, earlier cleanup)."""
+    try:
+        if spec["kind"] == "dns":
+            tun.sh("resolvectl", "revert", spec["iface"], check=False)
+        else:
+            netlink.apply(spec, False)
+    except OSError as exc:
+        log.debug("cleanup of %s skipped: %s", spec, exc)
 
 
 def _journal(undo: list) -> None:
@@ -266,9 +282,9 @@ def _repair_orphans() -> None:
         alive = False
     if alive:
         raise ValueError(f"Another Vpn4HoundCli instance (pid {pid}) is active. Disconnect it first.")
-    for cmd in reversed(undo):
-        if _is_undo(cmd):
-            tun.sh(*cmd, check=False)
+    for spec in reversed(undo):
+        if _is_undo(spec):
+            _undo(spec)
     JOURNAL.unlink(missing_ok=True)
     log.warning("Removed routing left by a previous run that did not exit cleanly.")
 
@@ -279,13 +295,13 @@ def connect(cfg: dict) -> None:
     _repair_orphans()
     # Reserve only unused routing resources. Priority 0 keeps local sockets
     # reachable; our rules precede connected LAN routes and other defaults.
-    for family in ("-4", "-6"):
-        rules = json.loads(tun.sh("ip", "-j", family, "rule", "show"))
-        if any(0 < rule.get("priority", 32766) <= 2 for rule in rules):
+    for family in (4, 6):
+        rules = netlink.rules(family)
+        if any(0 < rule["priority"] <= 2 for rule in rules):
             raise ValueError("Routing priorities 1–2 are already in use. Disconnect the other policy VPN first.")
-        if family == "-4" and any(str(rule.get("table")) == "51820" for rule in rules):
+        if family == 4 and any(rule["table"] == 51820 for rule in rules):
             raise ValueError("Routing table 51820 is already in use.")
-    if json.loads(tun.sh("ip", "-j", "-4", "route", "show", "table", "51820", check=False) or "[]"):
+    if netlink.routes(51820):
         raise ValueError("Routing table 51820 is already in use.")
     sock, server_ip = open_transport(cfg)
     undo, tun_fd = [], None
@@ -296,17 +312,16 @@ def connect(cfg: dict) -> None:
         # sockets. Forwarded packets keep main routing: a same-host server's
         # private gateway must reach the WAN without re-entering this TUN.
         # Policy rules also cover LAN routes; IPv6 must not leak to a /64.
-        commands = [
-            ["ip", "-6", "rule", "add", "pref", "1", "iif", "lo", "prohibit"],
-            ["ip", "-4", "route", "add", "table", "51820", "default", "dev", cfg["iface"]],
-            ["ip", "-4", "rule", "add", "pref", "1", "iif", "lo", "to", f"{server_ip}/32", "lookup", "main"],
-            ["ip", "-4", "rule", "add", "pref", "2", "iif", "lo", "lookup", "51820"],
+        changes = [
+            {"kind": "rule", "family": 6, "priority": 1},  # prohibit
+            {"kind": "route", "table": 51820, "dev": cfg["iface"]},
+            {"kind": "rule", "family": 4, "priority": 1, "dst": f"{server_ip}/32", "table": netlink.MAIN},
+            {"kind": "rule", "family": 4, "priority": 2, "table": 51820},
         ]
-        for args in commands:
-            inverse = ["del" if arg == "add" else arg for arg in args]
-            _journal(undo + [inverse])  # before the change: a crash in between only replays a harmless del
-            tun.sh(*args)
-            undo.append(inverse)
+        for change in changes:
+            _journal(undo + [change])  # before the change: a crash in between only replays a harmless removal
+            netlink.apply(change, True)
+            undo.append(change)
         _configure_dns(cfg, undo)
         _journal(undo)
         done = []
@@ -320,8 +335,8 @@ def connect(cfg: dict) -> None:
 
         Client(cfg, tun_fd, sock, on_state=report_state, on_health=report_health).loop(lambda: bool(done))
     finally:
-        for cmd in reversed(undo):
-            tun.sh(*cmd, check=False)
+        for spec in reversed(undo):
+            _undo(spec)
         JOURNAL.unlink(missing_ok=True)
         if tun_fd is not None:
             os.close(tun_fd)

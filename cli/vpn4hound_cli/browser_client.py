@@ -16,7 +16,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import tun
+from . import netlink, tun
 from .client import Client, open_transport
 
 
@@ -156,9 +156,9 @@ def connect_browser(cfg):
             os.unshare(os.CLONE_NEWNET)
         except OSError as exc:
             raise PermissionError("Cannot create isolated network; check Linux namespace support.") from exc
-        tun.sh("ip", "link", "set", "lo", "up")
+        netlink.set_link("lo")
         tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])
-        tun.sh("ip", "route", "add", "default", "dev", cfg["iface"])
+        netlink.default_route(True, cfg["iface"], netlink.MAIN)
         # Only IPv4 is transported. No host IPv6 interface exists in this netns.
         def report(status, details):
             print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "proxyPort": proxy_port, "isolated": True, **details}), flush=True)

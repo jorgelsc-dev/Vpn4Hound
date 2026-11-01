@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from vpn4hound_cli import crypto, tun
+from vpn4hound_cli import crypto, netlink, tun
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -151,7 +151,8 @@ class Lab:
         stub.parent.mkdir()
         stub.write_text(f'#!/bin/sh\necho "$@" >> {self.stub_log}\n')
         stub.chmod(0o755)
-        self.env = {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "PYTHONPATH": str(ROOT)}
+        # PATH holds only the resolvectl stub: the client must not need iproute2 or any other tool.
+        self.env = {**os.environ, "PATH": str(stub.parent), "PYTHONPATH": str(ROOT)}
         self.env.pop("SUDO_UID", None)
         self.journal = directory / "run" / "undo.json"
         self.env["VPN4HOUND_TEST_JOURNAL"] = str(self.journal)
@@ -256,6 +257,30 @@ def test_existing_interface_is_left_untouched(lab):
         assert "51820" not in rules() and "prohibit" not in rules()
     finally:
         tun.sh("ip", "link", "del", "vpn4h1", check=False)
+
+
+def test_netlink_adapter_matches_iproute2(lab):
+    tun.sh("ip", "link", "add", "nl0", "type", "dummy")
+    try:
+        netlink.add_address("nl0", "10.88.0.2/24")
+        netlink.set_link("nl0", mtu=1400)
+        assert "10.88.0.2/24" in tun.sh("ip", "-br", "addr", "show", "nl0") and "mtu 1400" in tun.sh("ip", "link", "show", "nl0")
+        changes = [{"kind": "rule", "family": 6, "priority": 1}, {"kind": "route", "table": 51820, "dev": "nl0"},
+                   {"kind": "rule", "family": 4, "priority": 1, "dst": "192.0.2.44/32", "table": 254},
+                   {"kind": "rule", "family": 4, "priority": 2, "table": 51820}]
+        for change in changes:
+            netlink.apply(change, True)
+        assert "1:\tfrom all to 192.0.2.44 iif lo lookup main" in rules()
+        assert "2:\tfrom all iif lo lookup 51820" in rules() and "1:\tfrom all iif lo prohibit" in rules()
+        assert tun.sh("ip", "route", "show", "table", "51820").strip() == "default dev nl0 scope link"
+        assert {1, 2} <= {rule["priority"] for rule in netlink.rules(4)} and netlink.routes(51820) == 1
+        with pytest.raises(FileExistsError):
+            netlink.apply(changes[0], True)  # never replaces an existing entry
+        for change in reversed(changes):
+            netlink.apply(change, False)
+        assert netlink.routes(51820) == 0 and not tun.sh("ip", "route", "show", "table", "51820").strip()
+    finally:
+        tun.sh("ip", "link", "del", "nl0", check=False)
 
 
 def serve_local_services(lab):

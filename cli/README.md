@@ -4,7 +4,7 @@ Independent Linux client for [Vpn4HoundServer](../Vpn4houndServer/README.md). No
 
 ## Install
 
-Requires Linux, Python 3.12+, `/dev/net/tun`, `iproute2`, sudo and Python `cryptography`. On a fresh client machine:
+Requires Linux, Python 3.12+, `/dev/net/tun`, sudo and Python `cryptography`. Interfaces, addresses, routes and policy rules are managed through rtnetlink directly (`vpn4hound_cli/netlink.py`, stdlib only); iproute2 is not used. The only external command is `resolvectl` for per-link DNS, because systemd-resolved is configured over D-Bus; missing permissions are reported as `CAP_NET_ADMIN` errors. On a fresh client machine:
 
 ```sh
 python3 -m venv .venv
@@ -78,6 +78,6 @@ scripts/run_integration.sh
 
 Runs real client subprocesses against a minimal in-test server inside an ephemeral user+network namespace (`unshare --user --map-root-user --net`), so no sudo is needed and the host's routes, DNS and services are never touched. Covers: real handshake, IPv4 traffic through the TUN, IPv6 prohibit rule, link loss with routes kept and reconnection, cleanup after SIGTERM, TUN name collision, and SOCKS5 (remote DNS, 64-connection limit, refusal while the link is down, exit when the lifetime pipe closes).
 
-Requirements: Linux, `unshare` (util-linux), `iproute2`, `/dev/net/tun` accessible to your user, and unprivileged user namespaces enabled. On Ubuntu 24.04+ (including GitHub Actions) also run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. The tests refuse to run outside a fresh namespace, and `resolvectl` is replaced by a logging stub because its D-Bus call would reach the host's systemd-resolved; real `resolvectl` behaviour stays covered only by the mocked unit tests.
+Requirements: Linux, `unshare` (util-linux), `iproute2` (test assertions only; the client runs with a `PATH` holding just the `resolvectl` stub), `/dev/net/tun` accessible to your user, and unprivileged user namespaces enabled. On Ubuntu 24.04+ (including GitHub Actions) also run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. The tests refuse to run outside a fresh namespace, and `resolvectl` is replaced by a logging stub because its D-Bus call would reach the host's systemd-resolved; real `resolvectl` behaviour stays covered only by the mocked unit tests.
 
 Treat peer JSON as a credential: it contains the client's private key. It is ignored by Git alongside PEM/key files. The repository is initialized without commits.

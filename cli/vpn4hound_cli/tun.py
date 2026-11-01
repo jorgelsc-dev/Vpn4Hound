@@ -1,4 +1,7 @@
-"""Linux client TUN helpers. No server, TAP mirror or firewall management."""
+"""Linux client TUN helpers. No server, TAP mirror or firewall management.
+
+`sh` remains only for resolvectl: systemd-resolved is configured over D-Bus, which the stdlib lacks.
+"""
 import errno
 import fcntl
 import ipaddress
@@ -6,6 +9,8 @@ import os
 import re
 import struct
 import subprocess
+
+from . import netlink
 
 
 def sh(*args, check=True):
@@ -30,8 +35,8 @@ def open_tun(name, address, mtu):
             if exc.errno == errno.EBUSY:
                 raise RuntimeError(f"Interface {name} already exists; refusing to reuse it. Choose another iface in the peer profile.") from None
             raise
-        sh("ip", "addr", "add", address, "dev", name)
-        sh("ip", "link", "set", "dev", name, "mtu", str(int(mtu)), "up")
+        netlink.add_address(name, address)
+        netlink.set_link(name, mtu=mtu)
         return descriptor
     except Exception:
         os.close(descriptor)
