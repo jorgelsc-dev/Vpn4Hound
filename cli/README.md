@@ -66,4 +66,14 @@ The port is allocated dynamically; read the actual `proxyPort`. Configure the se
 
 Tests use temporary profiles and mocked TUN/routes/DNS/process calls. The optional interoperability test loads the sibling server's crypto module when available; the installed client has no server dependency. No real VPN, system CA or production routes are touched by these tests.
 
+### Integration tests (opt-in)
+
+```sh
+scripts/run_integration.sh
+```
+
+Runs real client subprocesses against a minimal in-test server inside an ephemeral user+network namespace (`unshare --user --map-root-user --net`), so no sudo is needed and the host's routes, DNS and services are never touched. Covers: real handshake, IPv4 traffic through the TUN, IPv6 prohibit rule, link loss with routes kept and reconnection, cleanup after SIGTERM, TUN name collision, and SOCKS5 (remote DNS, 64-connection limit, refusal while the link is down, exit when the lifetime pipe closes).
+
+Requirements: Linux, `unshare` (util-linux), `iproute2`, `/dev/net/tun` accessible to your user, and unprivileged user namespaces enabled. On Ubuntu 24.04+ (including GitHub Actions) also run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. The tests refuse to run outside a fresh namespace, and `resolvectl` is replaced by a logging stub because its D-Bus call would reach the host's systemd-resolved; real `resolvectl` behaviour stays covered only by the mocked unit tests.
+
 Treat peer JSON as a credential: it contains the client's private key. It is ignored by Git alongside PEM/key files. The repository is initialized without commits.
