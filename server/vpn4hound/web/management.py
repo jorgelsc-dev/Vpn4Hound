@@ -84,7 +84,7 @@ class Manager:
             saved = json.loads(web_path.read_text()) if web_path.exists() else {}
             return {"initialized": server is not None, "server": public, "peers": self.peers(), "services": self.services(),
                     "endpointHint": endpoint_suggestion(server or {}),
-                    "mitm": {key: mitm.get(key, default) for key, default in (("domains", []), ("port", 8443), ("all_domains", False), ("upstream_cafile", ""), ("all_tcp", True), ("retain_bodies", False), ("body_limit", 65536), ("record_limit", 200), ("block_quic", False), ("bypass_domains", list(DEFAULT_BYPASS)))},
+                    "mitm": {key: mitm.get(key, default) for key, default in (("domains", []), ("port", 8443), ("all_domains", False), ("upstream_cafile", ""), ("all_tcp", True), ("retain_bodies", False), ("body_limit", 65536), ("record_limit", 200), ("db_quota_mb", 1024), ("block_quic", False), ("bypass_domains", list(DEFAULT_BYPASS)))},
                     "web": {**self.inspector.state, "packetsDb": str(self.inspector.packets.path),
                             "nextPort": saved.get("port", self.inspector.server_port),
                             "nextProxyPort": saved.get("proxy_port", self.inspector.proxy.server_port)},
@@ -174,7 +174,7 @@ class Manager:
         return {"ok": True, "message": "Server settings saved. MTU and DNS defaults apply to new peers. Edit existing peer DNS under Endpoints & peers."}
 
     def mitm_settings(self, data):
-        if data.keys() - {"domains", "port", "all_domains", "upstream_cafile", "all_tcp", "retain_bodies", "body_limit", "record_limit", "block_quic", "bypass_domains"}:
+        if data.keys() - {"domains", "port", "all_domains", "upstream_cafile", "all_tcp", "retain_bodies", "body_limit", "record_limit", "block_quic", "bypass_domains", "db_quota_mb"}:
             raise ValueError("Unsupported MITM setting.")
         with self.lock:
             settings = {**self._mitm(), **data}
@@ -204,6 +204,9 @@ class Manager:
             settings.setdefault("record_limit", 200)
             if type(settings["record_limit"]) is not int or not 200 <= settings["record_limit"] <= 5000:
                 raise ValueError("Retained MITM records must be between 200 and 5000.")
+            settings.setdefault("db_quota_mb", 1024)
+            if type(settings["db_quota_mb"]) is not int or not 16 <= settings["db_quota_mb"] <= 102400:
+                raise ValueError("MITM database quota must be between 16 and 102400 MiB.")
             settings.setdefault("body_limit", 65536)
             if type(settings["body_limit"]) is not int or not 1024 <= settings["body_limit"] <= 262144:
                 raise ValueError("MITM body limit must be 1–256 KiB.")

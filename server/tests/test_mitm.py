@@ -151,3 +151,25 @@ def test_cached_certificate_is_reissued_after_ttl(tmp_path, monkeypatch):
     clock = ca_module.time.monotonic() + ca_module.CONTEXT_TTL + 1
     monkeypatch.setattr(ca_module.time, "monotonic", lambda: clock)
     assert ca.server_context("ttl.example.com") is not first
+
+
+def test_mitm_database_stays_within_byte_quota(tmp_path):
+    import sqlite3
+    log = Log(str(tmp_path / "quota.db"), limit=200)
+    log.quota = 400_000  # tiny quota so the test stays fast
+    body = "x" * 20_000
+    for i in range(120):
+        log.add(client="10.77.0.2", host="old.example", method="GET", path=f"/{i}", req={}, status=200, resp={}, up=1, down=1)
+        log.flow({"time": float(i), "url": f"tls://h{i}", "requestBody": body, "responseBody": body})
+    with sqlite3.connect(log.path) as c:
+        live = (c.execute("PRAGMA page_count").fetchone()[0] - c.execute("PRAGMA freelist_count").fetchone()[0]) * c.execute("PRAGMA page_size").fetchone()[0]
+        newest = c.execute("SELECT MAX(id) FROM mitm_flows").fetchone()[0]
+        kept = c.execute("SELECT COUNT(*) FROM mitm_flows").fetchone()[0]
+        assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert live <= log.quota and newest == 120 and 0 < kept < 120  # newest kept, oldest evicted
+    assert (tmp_path / "quota.db").stat().st_size < 3 * log.quota  # freed pages are reused
+
+
+def test_quota_setting_is_clamped():
+    from vpn4hound.mitm.proxy import db_quota_mb
+    assert (db_quota_mb(1), db_quota_mb(10**9), db_quota_mb("big"), db_quota_mb(2048)) == (16, 102400, 1024, 2048)

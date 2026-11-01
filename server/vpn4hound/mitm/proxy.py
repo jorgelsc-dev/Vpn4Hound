@@ -50,13 +50,21 @@ def quic_rules(action: str, subnet: str) -> list[list[str]]:
 RECORD_LIMITS = (200, 5000)
 
 
+DB_QUOTA_MB = (16, 102400)  # whole mitm.db; default 1024 MiB, mitm.json "db_quota_mb"
+
+
+def db_quota_mb(value) -> int:
+    return max(DB_QUOTA_MB[0], min(DB_QUOTA_MB[1], value if type(value) is int else 1024))
+
+
 def record_limit(value) -> int:
     return max(RECORD_LIMITS[0], min(RECORD_LIMITS[1], value if type(value) is int else RECORD_LIMITS[0]))
 
 
 class Log:
-    def __init__(self, path: str, limit: int = 200):
+    def __init__(self, path: str, limit: int = 200, quota_mb: int = 1024):
         self.path, self._lock, self.limit = path, threading.Lock(), record_limit(limit)
+        self.quota = db_quota_mb(quota_mb) * 1024 * 1024
         with self._lock, sqlite3.connect(path) as c:
             c.execute(SCHEMA)
             if "detail" not in {row[1] for row in c.execute("PRAGMA table_info(mitm_http)")}:
@@ -76,6 +84,7 @@ class Log:
                       " up_bytes, down_bytes) VALUES (?,?,?,?,?,?,?,?,?,?)",
                       (time.time(), r["client"], r["host"], r["method"], r["path"], json.dumps(r["req"]),
                        r["status"], json.dumps(r["resp"]), r["up"], r["down"]))
+            self._enforce_quota(c)
 
     def record(self, row, client):
         with self._lock, sqlite3.connect(self.path) as c:
@@ -88,12 +97,35 @@ class Log:
             # Preserve historical HTTP metadata while bounding new detailed
             # bodies. Older records remain readable through the legacy schema.
             c.execute("UPDATE mitm_http SET detail=NULL WHERE detail IS NOT NULL AND id NOT IN (SELECT id FROM mitm_http ORDER BY id DESC LIMIT ?)", (self.limit,))
+            self._enforce_quota(c)
 
     def flow(self, row):
         with self._lock, sqlite3.connect(self.path) as c:
             summary = {key: value for key, value in row.items() if key not in {"requestBody", "responseBody", "order"}}
             c.execute("INSERT INTO mitm_flows (ts,detail,summary) VALUES (?,?,?)", (row["time"], json.dumps(row), json.dumps(summary)))
             c.execute("DELETE FROM mitm_flows WHERE id NOT IN (SELECT id FROM mitm_flows ORDER BY id DESC LIMIT ?)", (self.limit,))
+            self._enforce_quota(c)
+
+    def _enforce_quota(self, c) -> None:
+        """Byte quota for the whole DB, inside the insert's transaction (a crash rolls back to a consistent file).
+        Oldest metadata-only HTTP rows go first, then the oldest records with retained bodies. Freed pages are
+        reused, so the file stays near the quota without VACUUM."""
+        page, dropped = c.execute("PRAGMA page_size").fetchone()[0], 0
+        for _ in range(256):
+            live = (c.execute("PRAGMA page_count").fetchone()[0] - c.execute("PRAGMA freelist_count").fetchone()[0]) * page
+            if live <= self.quota:
+                break
+            removed = c.execute("DELETE FROM mitm_http WHERE id IN (SELECT id FROM mitm_http WHERE detail IS NULL ORDER BY id LIMIT 500)").rowcount
+            if not removed:
+                # Bodies are large: evict ~5% per step so the newest records survive.
+                removed = sum(c.execute(f"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} ORDER BY id"
+                                        f" LIMIT MAX(1, (SELECT COUNT(*) FROM {table}) / 20))").rowcount for table in ("mitm_flows", "mitm_http"))
+            if not removed:
+                break
+            dropped += removed
+        if dropped:
+            from ..diagnostics import emit
+            emit("mitm", "storage.quota_evicted", "WARNING", dropped=dropped)
 
 
 SENSITIVE = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}

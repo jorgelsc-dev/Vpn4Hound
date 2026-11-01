@@ -204,7 +204,7 @@ def _cmd_mitm(a):
         os.makedirs(os.path.dirname(db), exist_ok=True)
         import ssl
         up = ssl.create_default_context(cafile=cfg["upstream_cafile"]) if cfg.get("upstream_cafile") else None
-        proxy = Proxy(CA(ca_dir), Log(db, cfg.get("record_limit", 200)), cfg["domains"], upstream_ctx=up, all_domains=a.all_domains or cfg.get("all_domains", False),
+        proxy = Proxy(CA(ca_dir), Log(db, cfg.get("record_limit", 200), cfg.get("db_quota_mb", 1024)), cfg["domains"], upstream_ctx=up, all_domains=a.all_domains or cfg.get("all_domains", False),
                       retain_bodies=cfg.get("retain_bodies", False), body_limit=cfg.get("body_limit", 65536),
                       bypass=cfg.get("bypass_domains", DEFAULT_BYPASS))
         ports = None if cfg.get("all_tcp", True) else (80, 443)

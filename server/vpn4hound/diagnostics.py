@@ -164,6 +164,7 @@ def session_coverage(flows, status=None):
 
 def diagnose(inspector=None):
     from .web.capture import Packets, MitmFlows
+    from .mitm.proxy import db_quota_mb
     status = _read(run_path() / "status.json")
     age = time.time() - status.get("updated", 0)
     fresh = status.get("role") == "server" and 0 <= age < 15
@@ -236,6 +237,10 @@ def diagnose(inspector=None):
     if fresh and rx and health.get("available") and not health.get("sampledPackets"):
         check("recent_capture", "warning", "No packets were stored in the last 60 seconds of this server session. Retained history does not confirm that the current capture is receiving traffic.")
     scope = bool(settings.get("all_domains") or settings.get("domains"))
+    quota = db_quota_mb(settings.get("db_quota_mb", 1024)) * 1024 * 1024
+    size = flows_path.stat().st_size if flows_path.exists() else 0
+    if size >= quota * 0.9:
+        check("mitm_storage", "warning", f"MITM database uses {size * 100 // quota}% of its {quota >> 20} MiB quota: the oldest metadata, then the oldest retained bodies, are evicted. Raise db_quota_mb or lower body retention.")
     check("tls_scope", "ok" if scope else "warning", "Saved TLS inspection scope is configured; the client must trust the public CA. Restart transparent MITM after scope changes." if scope else "Saved TLS inspection scope is empty. HTTPS is forwarded encrypted unless an external MITM used --all-domains. Select domains or explicitly enable all compatible TLS domains in Settings.")
     if inspector is not None:
         running = inspector.manager.services()["mitm"]["running"]
