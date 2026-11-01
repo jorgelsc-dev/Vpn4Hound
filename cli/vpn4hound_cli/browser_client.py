@@ -160,10 +160,13 @@ def connect_browser(cfg):
         tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])
         tun.sh("ip", "route", "add", "default", "dev", cfg["iface"])
         # Only IPv4 is transported. No host IPv6 interface exists in this netns.
-        def report(status):
-            print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "proxyPort": proxy_port, "isolated": True}), flush=True)
+        def report(status, details):
+            print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "proxyPort": proxy_port, "isolated": True, **details}), flush=True)
 
-        client = Client(cfg, tun_fd, transport, on_state=report)
+        def report_health(health):
+            print("VPN4HOUND_CLIENT_HEALTH " + json.dumps(health), flush=True)
+
+        client = Client(cfg, tun_fd, transport, on_state=report, on_health=report_health)
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stopped.set())
 

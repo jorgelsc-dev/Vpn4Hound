@@ -3,6 +3,8 @@ import errno
 import logging
 import json
 import os
+from pathlib import Path
+import random
 import select
 import selectors
 import shutil
@@ -14,23 +16,57 @@ from . import crypto, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
+BACKOFF = (1, 2, 4, 8, 16)  # seconds between handshake attempts while there is no session
+HEALTH = 5
 PROBE_TIMEOUT = 3
 IP_MTU = 14  # linux/in.h; python's socket module does not export it
+JOURNAL = Path("/run/vpn4hound-cli/undo.json")
 
 
 class Client:
-    def __init__(self, cfg: dict, tun_fd: int, sock, on_state=None):
+    """Session state machine: authenticating -> connected -> reconnecting -> degraded -> stopped.
+
+    Rekeys happen while connected and never change the state. Routes stay in place in every state,
+    so traffic is never released to the plain Internet while the tunnel is down.
+    """
+
+    def __init__(self, cfg: dict, tun_fd: int, sock, on_state=None, on_health=None):
         self.tun_fd, self.sock = tun_fd, sock
         self.init = crypto.Initiator(crypto.unb64(cfg["private_key"]), crypto.unb64(cfg["server_public_key"]))
         self.session = self.pending = None
-        self.last_rx = self.last_tx = self.last_hs = 0.0
+        self.last_rx = self.last_tx = self.last_hs = self.next_hs = self.last_health = 0.0
         self.last_mtu_warning = float("-inf")
-        self.on_state = on_state or (lambda _status: None)
+        self.state, self.reason, self.attempt = "disconnected", "", 0
+        self.on_state = on_state or (lambda _status, _details: None)
+        self.on_health = on_health or (lambda _health: None)
+
+    def details(self) -> dict:
+        retry = None if self.session else round(max(0.0, self.next_hs - time.monotonic()), 1)
+        return {"attempt": self.attempt, "reason": self.reason, "nextRetry": retry}
+
+    def _set(self, state: str, reason: str = "") -> None:
+        if (state, reason) != (self.state, self.reason):  # idempotent: repeated events emit nothing
+            self.state, self.reason = state, reason
+            self.on_state(state, self.details())
 
     def start_handshake(self) -> None:
-        self.pending = crypto.Initiator(self.init.priv, self.init.server_pub)
-        self.sock.send(self.pending.create())
-        self.last_hs = time.monotonic()
+        now = time.monotonic()
+        self.pending = crypto.Initiator(self.init.priv, self.init.server_pub)  # a newer attempt voids older responses
+        self.last_hs = now
+        if self.session:
+            self.next_hs = now + REKEY
+        else:
+            self.attempt += 1
+            delay = BACKOFF[min(self.attempt, len(BACKOFF)) - 1]
+            self.next_hs = now + delay * random.uniform(0.9, 1.1)
+            if self.attempt > len(BACKOFF):
+                self._set("degraded", f"no handshake response after {len(BACKOFF)} attempts; retrying every {BACKOFF[-1]} s")
+        try:
+            self.sock.send(self.pending.create())
+        except OSError as exc:  # network gone (Wi-Fi change, suspend): count it and keep the routes
+            log.debug("handshake send failed: %s", exc)
+            if not self.session and self.state != "degraded":
+                self._set(self.state, exc.strerror or str(exc))
 
     def on_udp(self, data: bytes) -> None:
         if not data:
@@ -38,11 +74,15 @@ class Client:
         if data[0] == crypto.MSG_RESP and self.pending:
             try:
                 self.session, self.pending = self.pending.consume(data), None
-                self.last_rx = time.monotonic()
-                log.info("VPN connected")
-                self.on_state("connected")
             except crypto.HandshakeError as exc:
                 log.debug("handshake rejected: %s", exc)
+                return
+            self.last_rx = time.monotonic()
+            self.next_hs = self.last_rx + REKEY
+            if self.state != "connected":
+                log.info("VPN connected")
+            self.attempt = 0
+            self._set("connected")
         elif data[0] == crypto.MSG_DATA and self.session:
             try:
                 pkt = self.session.decrypt(data)
@@ -76,36 +116,50 @@ class Client:
             hint = ""
         log.warning('Dropped a %d-byte packet: it does not fit the network path to the server%s. Lower "mtu" in the peer profile.', size, hint)
 
+    def health(self) -> dict:
+        now = time.monotonic()
+        return {"status": self.state, **self.details(),
+                "lastRxAge": round(now - self.last_rx, 1) if self.last_rx else None,
+                "sinceHandshake": round(now - self.last_hs, 1) if self.last_hs else None}
+
     def tick(self) -> None:
         now = time.monotonic()
         if self.session and now - self.last_rx > DEAD:
-            self.session = None
-            self.on_state("reconnecting")
+            self.session, self.attempt, self.next_hs = None, 0, now
+            self._set("reconnecting", f"no data from the server for {DEAD} s")
         if self.session and now - self.last_tx > KEEPALIVE:
-            self.sock.send(self.session.encrypt(b""))
+            try:
+                self.sock.send(self.session.encrypt(b""))
+            except OSError:
+                pass  # link loss is detected by DEAD
             self.last_tx = now
-        retry = 5 if not self.session else REKEY
-        if now - self.last_hs > retry or (self.session and now - self.last_rx > DEAD):
+        if now >= self.next_hs:
             self.start_handshake()
+        if now - self.last_health >= HEALTH:
+            self.last_health = now
+            self.on_health(self.health())
 
     def loop(self, stop) -> None:
         sel = selectors.DefaultSelector()
         sel.register(self.sock, selectors.EVENT_READ, "udp")
         sel.register(self.tun_fd, selectors.EVENT_READ, "tun")
-        self.start_handshake()
-        while not stop():
-            for key, _ in sel.select(1.0):
-                for _ in range(64):
-                    try:
-                        if key.data == "udp":
-                            self.on_udp(self.sock.recv(65535))
-                        else:
-                            self.on_tun(os.read(self.tun_fd, 65535))
-                    except (BlockingIOError, ConnectionRefusedError):
-                        break
-                    except Exception:
-                        log.exception("packet processing failed")
-            self.tick()
+        self._set("authenticating")
+        try:
+            while not stop():
+                self.tick()
+                for key, _ in sel.select(0.5):
+                    for _ in range(64):
+                        try:
+                            if key.data == "udp":
+                                self.on_udp(self.sock.recv(65535))
+                            else:
+                                self.on_tun(os.read(self.tun_fd, 65535))
+                        except (BlockingIOError, ConnectionRefusedError):
+                            break
+                        except Exception:
+                            log.exception("packet processing failed")
+        finally:
+            self._set("stopped")
 
 
 def _answers(sock, cfg, timeout) -> bool:
@@ -181,9 +235,48 @@ def _configure_dns(cfg: dict, undo: list) -> None:
         raise RuntimeError(f"DNS configuration through systemd-resolved failed (the tunnel itself was not at fault): {exc}") from exc
 
 
+def _is_undo(cmd) -> bool:
+    """Only removals this client itself journals may be replayed as root."""
+    return (isinstance(cmd, list) and all(isinstance(arg, str) for arg in cmd)
+            and ((cmd[:2] in (["ip", "-4"], ["ip", "-6"]) and cmd[2:4] in (["rule", "del"], ["route", "del"]))
+                 or (len(cmd) == 3 and cmd[:2] == ["resolvectl", "revert"])))
+
+
+def _journal(undo: list) -> None:
+    JOURNAL.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = JOURNAL.with_suffix(".tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        json.dump({"pid": os.getpid(), "undo": undo}, stream)
+    os.replace(temporary, JOURNAL)
+
+
+def _repair_orphans() -> None:
+    """Undo routing left by a run that died without cleanup (SIGKILL, crash, power loss)."""
+    try:
+        data = json.loads(JOURNAL.read_text())
+        pid, undo = int(data["pid"]), list(data["undo"])
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, TypeError, KeyError):
+        raise ValueError(f"Unreadable cleanup journal {JOURNAL}; inspect it, then remove it.") from None
+    try:
+        alive = b"vpn4hound_cli" in Path(f"/proc/{pid}/cmdline").read_bytes()  # guards against PID reuse
+    except OSError:
+        alive = False
+    if alive:
+        raise ValueError(f"Another Vpn4HoundCli instance (pid {pid}) is active. Disconnect it first.")
+    for cmd in reversed(undo):
+        if _is_undo(cmd):
+            tun.sh(*cmd, check=False)
+    JOURNAL.unlink(missing_ok=True)
+    log.warning("Removed routing left by a previous run that did not exit cleanly.")
+
+
 def connect(cfg: dict) -> None:
     if os.geteuid() != 0:
         raise PermissionError("VPN requires root for TUN and temporary routes.")
+    _repair_orphans()
     # Reserve only unused routing resources. Priority 0 keeps local sockets
     # reachable; our rules precede connected LAN routes and other defaults.
     for family in ("-4", "-6"):
@@ -197,6 +290,7 @@ def connect(cfg: dict) -> None:
     sock, server_ip = open_transport(cfg)
     undo, tun_fd = [], None
     try:
+        _journal(undo)  # fail before any change if crash recovery would be impossible
         tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])
         # iif lo selects locally generated packets, including normal outbound
         # sockets. Forwarded packets keep main routing: a same-host server's
@@ -209,19 +303,26 @@ def connect(cfg: dict) -> None:
             ["ip", "-4", "rule", "add", "pref", "2", "iif", "lo", "lookup", "51820"],
         ]
         for args in commands:
+            inverse = ["del" if arg == "add" else arg for arg in args]
+            _journal(undo + [inverse])  # before the change: a crash in between only replays a harmless del
             tun.sh(*args)
-            undo.append(["del" if arg == "add" else arg for arg in args])
+            undo.append(inverse)
         _configure_dns(cfg, undo)
+        _journal(undo)
         done = []
         for s in (signal.SIGINT, signal.SIGTERM):
             signal.signal(s, lambda *_: done.append(1))
-        def report_state(status):
-            print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "fullTunnel": True}), flush=True)
+        def report_state(status, details):
+            print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "fullTunnel": True, **details}), flush=True)
 
-        Client(cfg, tun_fd, sock, on_state=report_state).loop(lambda: bool(done))
+        def report_health(health):
+            print("VPN4HOUND_CLIENT_HEALTH " + json.dumps(health), flush=True)
+
+        Client(cfg, tun_fd, sock, on_state=report_state, on_health=report_health).loop(lambda: bool(done))
     finally:
         for cmd in reversed(undo):
             tun.sh(*cmd, check=False)
+        JOURNAL.unlink(missing_ok=True)
         if tun_fd is not None:
             os.close(tun_fd)
         sock.close()

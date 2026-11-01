@@ -12,6 +12,13 @@ import pytest
 from vpn4hound_cli import cli, config, crypto, client, browser_client
 
 
+@pytest.fixture(autouse=True)
+def journal(tmp_path, monkeypatch):
+    path = tmp_path / "run" / "undo.json"
+    monkeypatch.setattr(client, "JOURNAL", path)
+    return path
+
+
 @pytest.fixture
 def profile(tmp_path):
     server_private, server_public = crypto.generate_keypair()
@@ -191,7 +198,7 @@ def test_client_reports_real_handshake_and_link_loss(profile):
         def send(self, message):
             messages.append(message)
 
-    peer = client.Client(config.validate(profile[1]), 123, Socket(), states.append)
+    peer = client.Client(config.validate(profile[1]), 123, Socket(), lambda status, _details: states.append(status))
     peer.start_handshake()
     response, _session, *_ = crypto.respond(crypto.unb64(profile[2]), messages[-1], {crypto.unb64(profile[3]): 0})
     peer.on_udp(response)

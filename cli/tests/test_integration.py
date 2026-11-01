@@ -38,9 +38,11 @@ pytestmark = pytest.mark.skipif(
 
 # Short DEAD/KEEPALIVE so link-loss tests take seconds instead of minutes.
 WRAPPER = """
-import sys
+import os, sys
+from pathlib import Path
 from vpn4hound_cli import client, cli
 client.DEAD = float(sys.argv.pop(1))
+client.JOURNAL = Path(os.environ["VPN4HOUND_TEST_JOURNAL"])  # /run here would be the host's
 cli.main(sys.argv[1:])
 """
 
@@ -151,6 +153,8 @@ class Lab:
         stub.chmod(0o755)
         self.env = {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "PYTHONPATH": str(ROOT)}
         self.env.pop("SUDO_UID", None)
+        self.journal = directory / "run" / "undo.json"
+        self.env["VPN4HOUND_TEST_JOURNAL"] = str(self.journal)
 
     def serve(self, tun_fd=None):
         self.server = Server(self.public, tun_fd)
@@ -225,6 +229,20 @@ def test_link_loss_keeps_routes_and_reconnects(lab):
     server.muted.clear()
     run.wait("connected", count=2, timeout=20)
     assert udp_echo() == b"ping"
+
+
+def test_sigkill_leftovers_are_repaired_on_next_start(lab):
+    lab.serve()
+    first = lab.run()
+    first.wait("connected")
+    first.proc.kill()  # no cleanup can run
+    first.proc.wait(10)
+    assert "iif lo lookup 51820" in rules() and lab.journal.exists()
+    second = lab.run()
+    second.wait("connected")
+    assert "Removed routing left by a previous run" in second.stderr()
+    assert rules().count("lookup 51820") == 1 and udp_echo() == b"ping"
+    assert second.stop() == 0 and not lab.journal.exists()
 
 
 def test_existing_interface_is_left_untouched(lab):
