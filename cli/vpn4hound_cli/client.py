@@ -12,7 +12,7 @@ import signal
 import socket
 import time
 
-from . import crypto, netlink, telemetry, tun
+from . import contracts, crypto, netlink, telemetry, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
@@ -34,12 +34,16 @@ class Client:
         self.tun_fd, self.sock = tun_fd, sock
         self.init = crypto.Initiator(crypto.unb64(cfg["private_key"]), crypto.unb64(cfg["server_public_key"]))
         self.session = self.pending = None
+        self.protocol = int(cfg.get("_protocol", 2))
+        self.control_seq = 0
+        self.control_deadline = None
+        self.control_inbox = contracts.Inbox()
         self.last_rx = self.last_tx = self.last_hs = self.next_hs = self.last_health = 0.0
         self.last_mtu_warning = float("-inf")
         self.state, self.reason, self.attempt = "disconnected", "", 0
         # Plain integer counters: the only telemetry work done per packet.
         self.metrics = dict.fromkeys(("handshakes", "rekeys", "reconnects", "tx_packets", "tx_bytes", "rx_packets", "rx_bytes",
-                                      "drop_tun_full", "drop_too_big", "drop_decrypt", "send_errors"), 0)
+                                      "drop_tun_full", "drop_too_big", "drop_decrypt", "drop_control", "control_fallbacks", "send_errors"), 0)
         self.on_state = on_state or (lambda _status, _details: None)
         self.on_health = on_health or (lambda _health: None)
 
@@ -72,6 +76,40 @@ class Client:
             if not self.session and self.state != "degraded":
                 self._set(self.state, exc.strerror or str(exc))
 
+    def _send_control(self, kind: str, body: dict) -> None:
+        if self.protocol < 2 or not self.session:
+            return
+        payload = contracts.encode(kind, body, self.control_seq)
+        self.control_seq += 1
+        self.sock.send(self.session.encrypt(payload, crypto.MSG_CTRL))
+
+    def _client_hello(self) -> None:
+        try:
+            self._send_control("ClientHello", {
+                "device_id": crypto.b64(self.init.pub),
+                "versions": [1, 2],
+                "capabilities": ["control.v1", "health"],
+            })
+            self.control_deadline = time.monotonic() + 5
+        except OSError as exc:
+            log.debug("control hello send failed: %s", exc)
+            self.control_deadline = time.monotonic() + 5
+
+    def _on_control(self, payload: bytes) -> None:
+        try:
+            envelope = contracts.decode(payload)
+            if not self.control_inbox.accept(envelope):
+                self.metrics["drop_control"] += 1
+                return
+        except contracts.ContractError:
+            self.metrics["drop_control"] += 1
+            return
+        if envelope["type"] == "ServerHello":
+            version = envelope["body"].get("version")
+            if type(version) is int and version == 2:
+                self.protocol = 2
+                self.control_deadline = None
+
     def on_udp(self, data: bytes) -> None:
         if not data:
             return
@@ -83,10 +121,22 @@ class Client:
                 return
             self.last_rx = time.monotonic()
             self.next_hs = self.last_rx + REKEY
+            self.control_seq = 0
+            self.control_inbox = contracts.Inbox()
+            self.control_deadline = None
             if self.state != "connected":
                 log.info("VPN connected")
             self.attempt = 0
             self._set("connected")
+            self._client_hello()
+        elif data[0] == crypto.MSG_CTRL and self.session:
+            try:
+                kind, payload = self.session.decrypt_frame(data)
+                if kind != crypto.MSG_CTRL:
+                    raise crypto.HandshakeError("se esperaba un frame de control")
+                self._on_control(payload)
+            except (crypto.HandshakeError, ValueError):
+                self.metrics["drop_control"] += 1
         elif data[0] == crypto.MSG_DATA and self.session:
             try:
                 pkt = self.session.decrypt(data)
@@ -145,6 +195,10 @@ class Client:
             except OSError:
                 pass  # link loss is detected by DEAD
             self.last_tx = now
+        if self.control_deadline and now >= self.control_deadline:
+            self.protocol = 1
+            self.control_deadline = None
+            self.metrics["control_fallbacks"] += 1
         if now >= self.next_hs:
             self.start_handshake()
         if now - self.last_health >= HEALTH:

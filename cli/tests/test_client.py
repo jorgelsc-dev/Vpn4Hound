@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from vpn4hound_cli import cli, config, crypto, client, browser_client
+from vpn4hound_cli import cli, config, contracts, crypto, client, browser_client
 
 
 @pytest.fixture(autouse=True)
@@ -229,6 +229,44 @@ def test_client_reports_real_handshake_and_link_loss(profile):
     peer.last_rx = time.monotonic() - client.DEAD - 1
     peer.tick()
     assert peer.session is None and states == ["connected", "reconnecting"]
+
+
+def test_client_negotiates_control_plane_and_falls_back_to_v1(profile, monkeypatch):
+    messages, states = [], []
+
+    class Socket:
+        def send(self, message):
+            messages.append(message)
+
+    now = 1000.0
+    monkeypatch.setattr(client.time, "monotonic", lambda: now)
+    peer = client.Client(config.validate(profile[1]), 123, Socket(), lambda status, _details: states.append(status))
+    peer.start_handshake()
+    response, server, *_ = crypto.respond(crypto.unb64(profile[2]), messages[-1], {crypto.unb64(profile[3]): 0})
+    peer.on_udp(response)
+    kind, payload = server.decrypt_frame(messages[-1])
+    hello = contracts.decode(payload, now=int(__import__("time").time()))
+    assert kind == crypto.MSG_CTRL and hello["type"] == "ClientHello"
+    peer.control_deadline = now - 1
+    peer.next_hs = now + 100
+    peer.tick()
+    assert peer.protocol == 1 and peer.metrics["control_fallbacks"] == 1
+
+
+def test_client_accepts_authenticated_server_hello(profile):
+    messages = []
+
+    class Socket:
+        def send(self, message):
+            messages.append(message)
+
+    peer = client.Client(config.validate(profile[1]), 123, Socket())
+    peer.start_handshake()
+    response, server, *_ = crypto.respond(crypto.unb64(profile[2]), messages[-1], {crypto.unb64(profile[3]): 0})
+    peer.on_udp(response)
+    server_hello = contracts.encode("ServerHello", {"version": 2, "capabilities": ["control.v1"]}, 0)
+    peer.on_udp(server.encrypt(server_hello, crypto.MSG_CTRL))
+    assert peer.control_deadline is None and peer.protocol == 2
 
 
 @pytest.mark.parametrize("fail", [False, True])
