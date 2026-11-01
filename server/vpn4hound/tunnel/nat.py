@@ -3,7 +3,7 @@ import ipaddress
 import json
 import re
 
-from .tun import sh
+from .native import run as sh
 
 FWD = "/proc/sys/net/ipv4/ip_forward"
 TAG = ["-m", "comment", "--comment", "vpn4hound"]
@@ -36,13 +36,17 @@ class Nat:
 
     def up(self) -> None:
         self._prev = open(FWD).read().strip()
-        open(FWD, "w").write("1")
-        for r in (
-            ["-t", "nat", "POSTROUTING", "-s", self.subnet, "-o", self.wan, "-j", "MASQUERADE"],
-            ["FORWARD", "-i", self.tun, "-s", self.subnet, "-o", self.wan, "-j", "ACCEPT"],
-            ["FORWARD", "-i", self.wan, "-o", self.tun, "-d", self.subnet, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
-        ):
-            self._add(r)
+        try:
+            open(FWD, "w").write("1")
+            for r in (
+                ["-t", "nat", "POSTROUTING", "-s", self.subnet, "-o", self.wan, "-j", "MASQUERADE"],
+                ["FORWARD", "-i", self.tun, "-s", self.subnet, "-o", self.wan, "-j", "ACCEPT"],
+                ["FORWARD", "-i", self.wan, "-o", self.tun, "-d", self.subnet, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
+            ):
+                self._add(r)
+        except BaseException:
+            self.down()
+            raise
 
     def _add(self, rule: list[str]) -> None:
         pre = rule[:2] if rule[0] == "-t" else []

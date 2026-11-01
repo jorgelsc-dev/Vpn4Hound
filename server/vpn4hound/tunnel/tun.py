@@ -4,19 +4,13 @@ import ipaddress
 import os
 import re
 import struct
-import subprocess
 import hashlib
+
+from .native import run as sh
 
 TUNSETIFF = 0x400454CA
 IFF_TUN, IFF_TAP, IFF_NO_PI = 0x0001, 0x0002, 0x1000
 _IFNAME = re.compile(r"^[a-zA-Z0-9_.-]{1,15}$")
-
-
-def sh(*args: str, check: bool = True) -> str:
-    r = subprocess.run(args, capture_output=True, text=True)
-    if check and r.returncode:
-        raise RuntimeError(f"{' '.join(args)}: {r.stderr.strip()}")
-    return r.stdout
 
 
 def _open(name: str, flags: int) -> int:
@@ -43,6 +37,8 @@ def open_tun(name: str, addr_cidr: str, mtu: int) -> int:
             sh("ip", "addr", "add", address, "dev", name)
         sh("ip", "link", "set", "dev", name, "mtu", str(int(mtu)), "up")
     except BaseException:
+        for address in reversed(addresses):
+            sh("ip", "addr", "del", address, "dev", name, check=False)
         os.close(fd)
         raise
     return fd
@@ -59,6 +55,7 @@ def open_mirror(name: str) -> int:
         # No ARP/multicast: only authenticated peer traffic is mirrored.
         sh("ip", "link", "set", "dev", name, "arp", "off", "multicast", "off")
     except BaseException:
+        sh("ip", "link", "set", "dev", name, "down", check=False)
         os.close(fd)
         raise
     return fd
