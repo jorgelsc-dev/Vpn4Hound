@@ -12,7 +12,7 @@ import signal
 import socket
 import time
 
-from . import crypto, netlink, tun
+from . import crypto, netlink, telemetry, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
@@ -37,6 +37,9 @@ class Client:
         self.last_rx = self.last_tx = self.last_hs = self.next_hs = self.last_health = 0.0
         self.last_mtu_warning = float("-inf")
         self.state, self.reason, self.attempt = "disconnected", "", 0
+        # Plain integer counters: the only telemetry work done per packet.
+        self.metrics = dict.fromkeys(("handshakes", "rekeys", "reconnects", "tx_packets", "tx_bytes", "rx_packets", "rx_bytes",
+                                      "drop_tun_full", "drop_too_big", "drop_decrypt", "send_errors"), 0)
         self.on_state = on_state or (lambda _status, _details: None)
         self.on_health = on_health or (lambda _health: None)
 
@@ -53,6 +56,7 @@ class Client:
         now = time.monotonic()
         self.pending = crypto.Initiator(self.init.priv, self.init.server_pub)  # a newer attempt voids older responses
         self.last_hs = now
+        self.metrics["rekeys" if self.session else "handshakes"] += 1
         if self.session:
             self.next_hs = now + REKEY
         else:
@@ -87,13 +91,16 @@ class Client:
             try:
                 pkt = self.session.decrypt(data)
             except crypto.HandshakeError:
+                self.metrics["drop_decrypt"] += 1
                 return
             self.last_rx = time.monotonic()
             if pkt:
                 try:
                     os.write(self.tun_fd, pkt)
+                    self.metrics["rx_packets"] += 1
+                    self.metrics["rx_bytes"] += len(pkt)
                 except BlockingIOError:
-                    pass
+                    self.metrics["drop_tun_full"] += 1
 
     def on_tun(self, pkt: bytes) -> None:
         if self.session:
@@ -101,9 +108,13 @@ class Client:
                 self.sock.send(self.session.encrypt(pkt))
             except OSError as exc:
                 if exc.errno != errno.EMSGSIZE:
+                    self.metrics["send_errors"] += 1
                     raise
+                self.metrics["drop_too_big"] += 1
                 self._warn_too_big(len(pkt))
                 return
+            self.metrics["tx_packets"] += 1
+            self.metrics["tx_bytes"] += len(pkt)
             self.last_tx = time.monotonic()
 
     def _warn_too_big(self, size: int) -> None:
@@ -120,12 +131,13 @@ class Client:
         now = time.monotonic()
         return {"status": self.state, **self.details(),
                 "lastRxAge": round(now - self.last_rx, 1) if self.last_rx else None,
-                "sinceHandshake": round(now - self.last_hs, 1) if self.last_hs else None}
+                "sinceHandshake": round(now - self.last_hs, 1) if self.last_hs else None, "metrics": dict(self.metrics)}
 
     def tick(self) -> None:
         now = time.monotonic()
         if self.session and now - self.last_rx > DEAD:
             self.session, self.attempt, self.next_hs = None, 0, now
+            self.metrics["reconnects"] += 1
             self._set("reconnecting", f"no data from the server for {DEAD} s")
         if self.session and now - self.last_tx > KEEPALIVE:
             try:
@@ -327,13 +339,16 @@ def connect(cfg: dict) -> None:
         done = []
         for s in (signal.SIGINT, signal.SIGTERM):
             signal.signal(s, lambda *_: done.append(1))
-        def report_state(status, details):
-            print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "fullTunnel": True, **details}), flush=True)
+        events = telemetry.Telemetry()
 
         def report_health(health):
-            print("VPN4HOUND_CLIENT_HEALTH " + json.dumps(health), flush=True)
+            events.emit("HEALTH", {**health, "telemetryDropped": dict(events.dropped), "logsDropped": telemetry.dropped_logs()})
 
-        Client(cfg, tun_fd, sock, on_state=report_state, on_health=report_health).loop(lambda: bool(done))
+        try:
+            Client(cfg, tun_fd, sock, on_state=lambda status, details: events.emit("STATE", {"status": status, "fullTunnel": True, **details}, critical=True),
+                   on_health=report_health).loop(lambda: bool(done))
+        finally:
+            events.close()
     finally:
         for spec in reversed(undo):
             _undo(spec)

@@ -5,7 +5,6 @@ TCP/DNS sockets are opened AFTER unshare and have only the TUN default route.
 No veth, host routes, host DNS changes or host firewall rules are needed.
 """
 import ipaddress
-import json
 import os
 import secrets
 import select
@@ -16,7 +15,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import netlink, tun
+from . import netlink, telemetry, tun
 from .client import Client, open_transport
 
 
@@ -160,11 +159,13 @@ def connect_browser(cfg):
         tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])
         netlink.default_route(True, cfg["iface"], netlink.MAIN)
         # Only IPv4 is transported. No host IPv6 interface exists in this netns.
+        events = telemetry.Telemetry()
+
         def report(status, details):
-            print("VPN4HOUND_CLIENT_STATE " + json.dumps({"status": status, "proxyPort": proxy_port, "isolated": True, **details}), flush=True)
+            events.emit("STATE", {"status": status, "proxyPort": proxy_port, "isolated": True, **details}, critical=True)
 
         def report_health(health):
-            print("VPN4HOUND_CLIENT_HEALTH " + json.dumps(health), flush=True)
+            events.emit("HEALTH", {**health, "telemetryDropped": dict(events.dropped), "logsDropped": telemetry.dropped_logs()})
 
         client = Client(cfg, tun_fd, transport, on_state=report, on_health=report_health)
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -209,7 +210,10 @@ def connect_browser(cfg):
             os.setuid(uid)
         threading.Thread(target=parent_lifetime, daemon=True).start()
         threading.Thread(target=accept, daemon=True).start()
-        client.loop(stopped.is_set)
+        try:
+            client.loop(stopped.is_set)
+        finally:
+            events.close()
     finally:
         stopped.set()
         listener.close()

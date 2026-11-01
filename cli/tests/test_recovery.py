@@ -115,7 +115,8 @@ def test_health_every_5_seconds_without_secrets(peer):
     run_for(peer, 15)
     assert len(peer.health_log) == 3
     report = peer.health_log[-1]
-    assert report.keys() == {"status", "attempt", "reason", "nextRetry", "lastRxAge", "sinceHandshake"}
+    assert report.keys() == {"status", "attempt", "reason", "nextRetry", "lastRxAge", "sinceHandshake", "metrics"}
+    assert report["metrics"]["handshakes"] == 4  # t=0,1,3,7 s and report["metrics"]["tx_packets"] == 0
     assert "private" not in json.dumps(report).lower()
 
 

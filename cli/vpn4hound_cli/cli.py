@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import config
+from . import config, telemetry
 
 
 def main(argv=None):
@@ -27,7 +27,7 @@ def main(argv=None):
             print("Requesting sudo for the VPN…", file=sys.stderr, flush=True)
             os.execvp("sudo", command)
             return
-        logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s")
+        telemetry.install_logging(logging.DEBUG if args.verbose else logging.INFO)
         print(f"Server: {profile['server']} | {'isolated SOCKS' if args.socks else 'full IPv4 tunnel; IPv6 blocked'}", flush=True)
         if args.socks:
             from .browser_client import connect_browser
