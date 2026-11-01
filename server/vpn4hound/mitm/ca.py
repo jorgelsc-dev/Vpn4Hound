@@ -43,6 +43,74 @@ def public_pem(directory: Path) -> bytes:
     return cert.public_bytes(serialization.Encoding.PEM)
 
 
+def _fingerprint(cert) -> str:
+    return cert.fingerprint(hashes.SHA256()).hex(":").upper()
+
+
+def ca_info(directory: Path) -> dict:
+    """Public inventory of the active, staged (next) and previous inspection CAs; never touches private keys."""
+    directory, now = Path(directory), datetime.now(timezone.utc)
+    info = {}
+    for label, path in (("active", directory / "ca.pem"), ("next", directory / "next" / "ca.pem"), ("previous", directory / "previous" / "ca.pem")):
+        if path.exists():
+            cert = x509.load_pem_x509_certificate(path.read_bytes())
+            info[label] = {"fingerprintSha256": _fingerprint(cert), "serial": format(cert.serial_number, "x"),
+                           "subject": cert.subject.rfc4514_string(), "notBefore": cert.not_valid_before_utc.isoformat(),
+                           "notAfter": cert.not_valid_after_utc.isoformat(), "expired": cert.not_valid_after_utc <= now,
+                           "privateKey": (path.parent / "ca.key").exists()}
+    return info
+
+
+def rotate(directory: Path, step: str) -> dict:
+    """Planned rotation with an explicit transition: "prepare" stages a new CA in next/ so clients can trust it
+    first; "activate" makes it active (the old one moves to previous/, MITM must restart); "retire" deletes the
+    previous private key (its public certificate stays in the inventory)."""
+    directory = Path(directory)
+    nxt, prev = directory / "next", directory / "previous"
+    if step == "prepare":
+        if (nxt / "ca.pem").exists():
+            raise ValueError("A staged CA already exists; activate it first.")
+        nxt.mkdir(mode=0o700, exist_ok=True)
+        _create_ca(nxt, f"Vpn4hound CA {datetime.now(timezone.utc):%Y-%m-%d}")
+    elif step == "activate":
+        if not (nxt / "ca.pem").exists():
+            raise ValueError("No staged CA: run prepare and install its public certificate on clients first.")
+        if (prev / "ca.key").exists():
+            raise ValueError("Retire the previous CA before activating another one.")
+        prev.mkdir(mode=0o700, exist_ok=True)
+        for name in ("ca.pem", "ca.key"):
+            shutil.copy2(directory / name, prev / name)
+        _finish_activation(directory)
+    elif step == "retire":
+        (prev / "ca.key").unlink(missing_ok=True)
+    else:
+        raise ValueError("Rotation step must be prepare, activate or retire.")
+    return ca_info(directory)
+
+
+def _finish_activation(directory: Path) -> None:
+    # Key first, then certificate; CA() completes an interrupted activation from next/.
+    if (directory / "next" / "ca.key").exists():
+        os.replace(directory / "next" / "ca.key", directory / "ca.key")
+    os.replace(directory / "next" / "ca.pem", directory / "ca.pem")
+    (directory / "next").rmdir()
+
+
+def _create_ca(directory: Path, name: str) -> None:
+    key = rsa.generate_private_key(65537, 3072)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=825))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+            .sign(key, hashes.SHA256()))
+    _write(directory / "ca.key", _pem_key(key))
+    _write(directory / "ca.pem", cert.public_bytes(serialization.Encoding.PEM))
+
+
 class CA:
     def __init__(self, directory: Path, name: str = "Vpn4hound CA"):
         self.name = name
@@ -53,10 +121,21 @@ class CA:
         self._ctx: OrderedDict[tuple, tuple[float, ssl.SSLContext]] = OrderedDict()
         self._leaf_key = None
         self._sweep()
+        self.stats = {"issued": 0, "evicted": 0, "errors": 0}
         if not (self.dir / "ca.pem").exists():
-            self._create()
-        self.cert = x509.load_pem_x509_certificate((self.dir / "ca.pem").read_bytes())
+            _create_ca(self.dir, self.name)
+        if (self.dir / "ca.key").stat().st_mode & 0o077:
+            # Fail closed: a key others could read may already be copied; rotate instead of trusting it.
+            raise PermissionError(f"{self.dir / 'ca.key'} is readable by other users; the inspection CA may be "
+                                  "compromised. Fix its permissions or rotate the CA (mitm ca-rotate).")
         self._key = serialization.load_pem_private_key((self.dir / "ca.key").read_bytes(), None)
+        next_pem = self.dir / "next" / "ca.pem"
+        if next_pem.exists() and not (self.dir / "next" / "ca.key").exists():
+            if x509.load_pem_x509_certificate(next_pem.read_bytes()).public_key() == self._key.public_key():
+                _finish_activation(self.dir)  # crash between the two renames of an activation
+        self.cert = x509.load_pem_x509_certificate((self.dir / "ca.pem").read_bytes())
+        if self.cert.public_key() != self._key.public_key():
+            raise ValueError("Inspection CA certificate and key do not match; restore it or rotate the CA.")
 
     def _sweep(self) -> None:
         """Per-host files are only a transient hand-off to ssl; drop legacy ones and stale crash leftovers."""
@@ -70,20 +149,6 @@ class CA:
             except OSError:
                 pass
 
-    def _create(self) -> None:
-        key = rsa.generate_private_key(65537, 3072)
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, self.name)])
-        now = datetime.now(timezone.utc)
-        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-                .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=5))
-                .not_valid_after(now + timedelta(days=825))
-                .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-                .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
-                .sign(key, hashes.SHA256()))
-        _write(self.dir / "ca.key", _pem_key(key))
-        _write(self.dir / "ca.pem", cert.public_bytes(serialization.Encoding.PEM))
-
     @property
     def pem(self) -> bytes:
         return (self.dir / "ca.pem").read_bytes()
@@ -94,10 +159,19 @@ class CA:
             key, now = (host, tuple(alpn)), time.monotonic()
             hit = self._ctx.get(key)
             if not hit or now - hit[0] >= CONTEXT_TTL:
-                hit = self._ctx[key] = (now, self._issue(host, alpn))
+                if self.cert.not_valid_after_utc <= datetime.now(timezone.utc):
+                    self.stats["errors"] += 1  # fail closed: never forge with an expired CA, never fall back to plaintext
+                    raise ssl.SSLError("Inspection CA expired; rotate it (mitm ca-rotate).")
+                try:
+                    hit = self._ctx[key] = (now, self._issue(host, alpn))
+                except Exception:
+                    self.stats["errors"] += 1
+                    raise
+                self.stats["issued"] += 1
             self._ctx.move_to_end(key)
             while len(self._ctx) > MAX_CONTEXTS:
                 self._ctx.popitem(last=False)
+                self.stats["evicted"] += 1
             return hit[1]
 
     def _issue(self, host: str, alpn) -> ssl.SSLContext:

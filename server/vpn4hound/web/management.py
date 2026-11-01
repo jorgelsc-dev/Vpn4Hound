@@ -109,6 +109,14 @@ class Manager:
                           "bodyLimit": proxy.body_limit},
                 "coverage": session_coverage(self.inspector.mitm_flows)}
 
+    def rotate_ca(self, data):
+        if data.keys() - {"step", "confirm"} or data.get("confirm") != "rotate":
+            raise ValueError('Confirm CA rotation with {"step": "prepare|activate|retire", "confirm": "rotate"}.')
+        from ..mitm.ca import rotate
+        with self.lock:
+            inventory = rotate(self.inspector.ca.dir, data.get("step", ""))
+        return {"ok": True, "inventory": inventory, "message": "Restart MITM and this panel to use the change."}
+
     def add_peer(self, data):
         if data.keys() - {"name", "endpoint"}:
             raise ValueError("Only name and endpoint are accepted. Client profiles always use full tunnel.")

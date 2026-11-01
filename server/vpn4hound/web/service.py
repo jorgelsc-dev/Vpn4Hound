@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from cryptography.hazmat.primitives import serialization
 
-from ..mitm.ca import CA
+from ..mitm.ca import CA, ca_info, public_pem
 from ..mitm.proxy import DEFAULT_BYPASS, record_limit
 from ..tunnel import config
 from ..paths import packet_db as default_packet_db
@@ -123,6 +123,11 @@ class InspectorHandler(BaseHTTPRequestHandler):
             return self._reply(200, (ASSETS / filename).read_bytes(), content_type)
         if path == "/ca.pem":
             return self._reply(200, self.server.public_ca, "application/x-pem-file")
+        if path == "/ca-next.pem":
+            try:
+                return self._reply(200, public_pem(self.server.ca.dir / "next"), "application/x-pem-file")
+            except (OSError, ValueError):
+                return self._reply(404, {"error": "No staged CA. Prepare a rotation first."})
         if path == "/api/status":
             return self._reply(200, self.server.state)
         if path == "/api/inspection":
@@ -144,6 +149,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, manager.datastore())
                 if path == "/api/manage/keylog":
                     return self._reply(200, keylog.status())
+                if path == "/api/manage/ca":
+                    return self._reply(200, {"inventory": ca_info(self.server.ca.dir), "issuance": dict(self.server.ca.stats)})
                 if path == "/api/manage/export":
                     return self._reply(200, {"rows": self.server.captures.export()})
                 if path.startswith("/api/manage/logs/"):
@@ -213,7 +220,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 manager = self.server.manager
                 actions = {"/api/manage/init": manager.initialize, "/api/manage/peers": manager.add_peer,
                            "/api/manage/server": manager.server_settings, "/api/manage/mitm": manager.mitm_settings,
-                           "/api/manage/web": manager.web_settings, "/api/manage/keylog": manager.keylog}
+                           "/api/manage/web": manager.web_settings, "/api/manage/keylog": manager.keylog,
+                           "/api/manage/ca": manager.rotate_ca}
                 if self.path in actions:
                     return self._reply(200, actions[self.path](data))
                 parts = self.path.split("/")
@@ -299,7 +307,7 @@ def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all
         raise
     inspector.proxy, inspector.captures = proxy, captures
     inspector.token = secrets.token_urlsafe(32)  # per-process panel credential; never persisted or logged
-    inspector.public_ca = ca.cert.public_bytes(serialization.Encoding.PEM)
+    inspector.ca, inspector.public_ca = ca, ca.cert.public_bytes(serialization.Encoding.PEM)
     inspector.packets = Packets(packets_db or saved.get("packets_db") or default_packet_db())
     inspector.mitm_requests = MitmRequests(Path(os.environ.get("VPN4HOUND_DATA", "/var/lib/vpn4hound")) / "mitm.db")
     inspector.mitm_flows = MitmFlows(inspector.mitm_requests.path)

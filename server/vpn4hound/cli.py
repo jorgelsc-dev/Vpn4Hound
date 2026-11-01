@@ -180,7 +180,16 @@ def _mitm_paths():
 def _cmd_mitm(a):
     import os
     if a.action == "ca":
+        if a.domain == "next":
+            from .mitm.ca import public_pem
+            return print(public_pem(config.home() / "mitm" / "next").decode("ascii"), end="")
         return _cmd_show_ca(a)
+    if a.action in ("ca-info", "ca-rotate"):
+        from .mitm.ca import ca_info, rotate
+        info = ca_info(config.home() / "mitm") if a.action == "ca-info" else rotate(config.home() / "mitm", a.domain or "")
+        if a.action == "ca-rotate":
+            print("Restart MITM and the panel to use the change.", file=sys.stderr)
+        return print(json.dumps(info, indent=2))
     ca_dir, conf, db = _mitm_paths()
     cfg = json.loads(conf.read_text()) if conf.exists() else {"domains": [], "port": 8443}
     if a.action in ("add", "remove"):
@@ -292,7 +301,8 @@ def _build_parser():
     p.set_defaults(fn=_cmd_desktop_export)
     sub.add_parser("up", help="start VPN server (root)").set_defaults(fn=_cmd_up)
     p = sub.add_parser("mitm", help="opt-in TLS interception by domain")
-    p.add_argument("action", choices=["add", "remove", "list", "ca", "log", "run"])
+    p.add_argument("action", choices=["add", "remove", "list", "ca", "ca-info", "ca-rotate", "log", "run"],
+                   help="ca [next]: public CA PEM; ca-info: fingerprints; ca-rotate prepare|activate|retire")
     p.add_argument("domain", nargs="?")
     p.add_argument("--all-domains", action="store_true", help="with run: explicitly intercept all compatible TLS/SNI domains")
     p.set_defaults(fn=_cmd_mitm)
@@ -334,7 +344,7 @@ def main(argv=None):
     try:
         a.fn(a)
     except PermissionError as exc:
-        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status"} or (a.cmd == "mitm" and a.action == "ca")
+        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status"} or (a.cmd == "mitm" and a.action in {"ca", "ca-info", "ca-rotate"})
         if export_command and os.geteuid() != 0:
             _retry_export_with_sudo(argv)
         sys.exit(f"error: {exc}")
