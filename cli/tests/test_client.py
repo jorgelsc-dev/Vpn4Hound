@@ -195,7 +195,8 @@ def test_cli_only_asks_for_profile_and_dispatches_full(profile, monkeypatch, cap
 
 
 def test_sudo_uses_client_only_and_never_passes_keys(profile, monkeypatch):
-    monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
+    uid = os.getuid() or 1000  # any non-root uid that owns the profile (CI runners are not 1000)
+    monkeypatch.setattr(cli.os, "geteuid", lambda: uid)
     calls = []
     monkeypatch.setattr(cli.os, "execvp", lambda program, args: calls.append((program, args)))
     cli.main([str(profile[0])])
