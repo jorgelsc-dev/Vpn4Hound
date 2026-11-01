@@ -102,6 +102,29 @@ def test_identity_metadata_is_derived_for_legacy_profiles(profile):
     assert loaded["credential_version"] == 1
 
 
+def test_dual_stack_profile_accepts_ipv6_address_dns_and_endpoint(profile):
+    value = {**profile[1], "server": "[2001:db8::44]:51821", "address6": "fd00:77::2/64",
+             "dns": ["1.1.1.1", "2606:4700:4700::1111"]}
+    loaded = config.validate(value)
+    assert loaded["address6"] == "fd00:77::2/64" and loaded["dns"][-1].endswith("::1111")
+
+
+def test_open_transport_can_use_ipv6_endpoint(profile, monkeypatch):
+    class Socket:
+        family = client.socket.AF_INET6
+
+        def connect(self, endpoint):
+            assert endpoint == ("2001:db8::44", 51821, 0, 0)
+
+        def setblocking(self, _value):
+            pass
+
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(client.socket.AF_INET6, client.socket.SOCK_DGRAM, 0, "", ("2001:db8::44", 51821, 0, 0))])
+    monkeypatch.setattr(client.socket, "socket", lambda *_args: Socket())
+    sock, address = client.open_transport({**profile[1], "server": "[2001:db8::44]:51821"})
+    assert address == "2001:db8::44" and sock.family == client.socket.AF_INET6
+
+
 def test_large_profile_is_rejected(tmp_path):
     path = tmp_path / "large.json"
     path.write_bytes(b"x" * 65537)

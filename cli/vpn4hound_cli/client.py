@@ -281,18 +281,27 @@ def _answers(sock, cfg, timeout) -> bool:
 
 
 def open_transport(cfg: dict):
-    """Connected non-blocking UDP socket and IPv4 of the first usable endpoint address.
+    """Connected non-blocking UDP socket and address of the first usable endpoint.
 
     Unique A records are tried in DNS order. With several, each must answer a probe handshake so a dead
     record is skipped; if none answers, the first routable one is used and the normal retry loop applies.
     """
     host, port = cfg["server"].rsplit(":", 1)
-    addresses = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_DGRAM)))
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    addresses = []
+    for info in socket.getaddrinfo(host, int(port), socket.AF_UNSPEC, socket.SOCK_DGRAM):
+        family = info[0] or socket.AF_INET
+        endpoint = info[4]
+        key = (family, endpoint)
+        if key not in addresses:
+            addresses.append(key)
     fallback, errors = None, []
-    for ip in addresses:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for family, endpoint in addresses:
+        ip = endpoint[0]
+        sock = socket.socket(family, socket.SOCK_DGRAM)
         try:
-            sock.connect((ip, int(port)))
+            sock.connect(endpoint)
         except OSError as exc:
             sock.close()
             errors.append(f"{ip}: {exc.strerror or exc}")
@@ -307,7 +316,7 @@ def open_transport(cfg: dict):
         else:
             fallback = sock, ip
     if not fallback:
-        raise OSError(f"Cannot reach any IPv4 address of {host}: " + "; ".join(errors))
+        raise OSError(f"Cannot reach any address of {host}: " + "; ".join(errors))
     fallback[0].setblocking(False)
     return fallback
 
@@ -342,7 +351,8 @@ def _is_undo(spec) -> bool:
     if spec.get("kind") == "dns":
         return spec.keys() == {"kind", "iface"} and isinstance(spec["iface"], str)
     if spec.get("kind") == "route":
-        return spec.keys() == {"kind", "table", "dev"} and spec["table"] == 51820 and isinstance(spec["dev"], str)
+        return (spec.keys() <= {"kind", "family", "table", "dev"} and spec["table"] == 51820
+                and spec.get("family", 4) in (4, 6) and isinstance(spec["dev"], str))
     return (spec.get("kind") == "rule" and spec.keys() <= {"kind", "family", "priority", "table", "dst"}
             and spec.get("family") in (4, 6) and spec.get("priority") in (1, 2) and spec.get("table") in (None, netlink.MAIN, 51820))
 
@@ -402,23 +412,29 @@ def connect(cfg: dict) -> None:
             raise ValueError("Routing priorities 1–2 are already in use. Disconnect the other policy VPN first.")
         if family == 4 and any(rule["table"] == 51820 for rule in rules):
             raise ValueError("Routing table 51820 is already in use.")
-    if netlink.routes(51820):
+    if netlink.routes(51820) or cfg.get("address6") and netlink.routes(51820, 6):
         raise ValueError("Routing table 51820 is already in use.")
     sock, server_ip = open_transport(cfg)
     undo, tun_fd = [], None
     try:
         _journal(undo)  # fail before any change if crash recovery would be impossible
-        tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])
+        tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"], cfg.get("address6"))
         # iif lo selects locally generated packets, including normal outbound
         # sockets. Forwarded packets keep main routing: a same-host server's
         # private gateway must reach the WAN without re-entering this TUN.
         # Policy rules also cover LAN routes; IPv6 must not leak to a /64.
-        changes = [
-            {"kind": "rule", "family": 6, "priority": 1},  # prohibit
-            {"kind": "route", "table": 51820, "dev": cfg["iface"]},
-            {"kind": "rule", "family": 4, "priority": 1, "dst": f"{server_ip}/32", "table": netlink.MAIN},
-            {"kind": "rule", "family": 4, "priority": 2, "table": 51820},
-        ]
+        transport_family = 6 if getattr(sock, "family", socket.AF_INET) == socket.AF_INET6 else 4
+        transport_prefix = 128 if transport_family == 6 else 32
+        if cfg.get("address6"):
+            changes = [{"kind": "route", "family": 4, "table": 51820, "dev": cfg["iface"]},
+                       {"kind": "rule", "family": transport_family, "priority": 1, "dst": f"{server_ip}/{transport_prefix}", "table": netlink.MAIN},
+                       {"kind": "route", "family": 6, "table": 51820, "dev": cfg["iface"]},
+                        {"kind": "rule", "family": 6, "priority": 2, "table": 51820}]
+        else:
+            changes = [{"kind": "rule", "family": 6, "priority": 1},  # IPv6 prohibit in IPv4-only mode
+                       {"kind": "route", "table": 51820, "dev": cfg["iface"]},
+                       {"kind": "rule", "family": transport_family, "priority": 1, "dst": f"{server_ip}/{transport_prefix}", "table": netlink.MAIN},
+                       {"kind": "rule", "family": 4, "priority": 2, "table": 51820}]
         for change in changes:
             _journal(undo + [change])  # before the change: a crash in between only replays a harmless removal
             netlink.apply(change, True)

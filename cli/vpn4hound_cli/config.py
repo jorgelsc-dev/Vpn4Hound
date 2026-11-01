@@ -13,8 +13,8 @@ from urllib.request import HTTPRedirectHandler, build_opener
 from . import crypto
 
 FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns",
-          "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
-OPTIONAL_IDENTITY_FIELDS = {"device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
+          "address6", "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
+OPTIONAL_IDENTITY_FIELDS = {"address6", "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
 
 
 def _url(value, https_only=False):
@@ -72,7 +72,12 @@ def validate(client):
         if not isinstance(client, dict) or not FIELDS - {"dns", "full_tunnel"} - OPTIONAL_IDENTITY_FIELDS <= client.keys() or client.keys() - FIELDS:
             raise ValueError
         host, port = client["server"].rsplit(":", 1)
-        if not re.fullmatch(r"[a-zA-Z0-9._-]+", host) or host == "0.0.0.0" or not port.isdigit() or not 1 <= int(port) <= 65535:
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+            valid_host = isinstance(ipaddress.ip_address(host), ipaddress.IPv6Address)
+        else:
+            valid_host = bool(re.fullmatch(r"[a-zA-Z0-9._-]+", host)) and host != "0.0.0.0"
+        if not valid_host or not port.isdigit() or not 1 <= int(port) <= 65535:
             raise ValueError
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,14}", client["iface"]):
             raise ValueError
@@ -84,6 +89,12 @@ def validate(client):
                 or interface.ip.is_unspecified or interface.ip.is_loopback or interface.ip.is_multicast
                 or interface.ip.is_link_local or interface.ip.is_reserved):
             raise ValueError
+        if "address6" in client:
+            interface6 = ipaddress.ip_interface(client["address6"])
+            if (not isinstance(interface6, ipaddress.IPv6Interface) or not 64 <= interface6.network.prefixlen <= 126
+                    or interface6.ip.is_unspecified or interface6.ip.is_loopback or interface6.ip.is_multicast
+                    or interface6.ip.is_link_local or interface6.ip.is_reserved):
+                raise ValueError
         # 9000 is the server's own limit; each packet gains crypto.OVERHEAD bytes, far below the UDP maximum.
         if type(client["mtu"]) is not int or not 576 <= client["mtu"] <= 9000:
             raise ValueError
@@ -115,8 +126,8 @@ def validate(client):
         # At most 4 resolvers, as the server allows; they must be reachable through the tunnel.
         if not isinstance(dns, list) or len(dns) > 4 or any(type(item) is not str for item in dns):
             raise ValueError
-        for item in map(ipaddress.IPv4Address, dns):
-            if item.is_unspecified or item.is_loopback or item.is_multicast or item.is_reserved:
+        for item in map(ipaddress.ip_address, dns):
+            if item.is_unspecified or item.is_loopback or item.is_multicast or item.is_reserved or item.is_link_local:
                 raise ValueError
     except (ValueError, TypeError, AttributeError, KeyError):
         raise ValueError("Invalid peer JSON. Download a client profile from the server; never use server.json.") from None

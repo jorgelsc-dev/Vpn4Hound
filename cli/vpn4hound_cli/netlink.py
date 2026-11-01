@@ -84,14 +84,15 @@ def set_link(name, mtu=None, up=True):
 
 
 def add_address(name, cidr):
-    interface = ipaddress.IPv4Interface(cidr)
-    payload = struct.pack("=BBBBI", socket.AF_INET, interface.network.prefixlen, 0, 0, socket.if_nametoindex(name))
+    interface = ipaddress.ip_interface(cidr)
+    family = socket.AF_INET if isinstance(interface, ipaddress.IPv4Interface) else socket.AF_INET6
+    payload = struct.pack("=BBBBI", family, interface.network.prefixlen, 0, 0, socket.if_nametoindex(name))
     request(NEWADDR, ACK | CREATE_EXCL, payload + _attr(IFA_LOCAL, interface.ip.packed) + _attr(IFA_ADDRESS, interface.ip.packed))
 
 
-def default_route(add, dev, table):
-    """`ip route add|del default dev DEV table TABLE` for IPv4."""
-    header = struct.pack(_HEADER, socket.AF_INET, 0, 0, 0, table if table < 256 else 0,
+def default_route(add, dev, table, family=4):
+    """`ip -4|-6 route add|del default dev DEV table TABLE`."""
+    header = struct.pack(_HEADER, socket.AF_INET if family == 4 else socket.AF_INET6, 0, 0, 0, table if table < 256 else 0,
                          3 if add else 0, 253 if add else 255, 1 if add else 0, 0)  # boot/link/unicast; del: wildcards
     payload = header + _attr(RTA_TABLE, table) + _attr(RTA_OIF, socket.if_nametoindex(dev))
     request(NEWROUTE if add else DELROUTE, ACK | (CREATE_EXCL if add else 0), payload)
@@ -119,9 +120,9 @@ def rules(family):
     return found
 
 
-def routes(table):
-    """Number of IPv4 routes in `table`."""
-    bodies = request(GETROUTE, DUMP, struct.pack(_HEADER, socket.AF_INET, 0, 0, 0, 0, 0, 0, 0, 0))
+def routes(table, family=4):
+    """Number of routes in `table` for one address family."""
+    bodies = request(GETROUTE, DUMP, struct.pack(_HEADER, socket.AF_INET if family == 4 else socket.AF_INET6, 0, 0, 0, 0, 0, 0, 0, 0))
     return sum(_u32(_attrs(body[12:]), RTA_TABLE, body[4]) == table for body in bodies)
 
 
@@ -130,6 +131,6 @@ def apply(spec, add):
     if spec["kind"] == "rule":
         rule(add, spec["family"], spec["priority"], spec.get("table"), spec.get("dst"))
     elif spec["kind"] == "route":
-        default_route(add, spec["dev"], spec["table"])
+        default_route(add, spec["dev"], spec["table"], spec.get("family", 4))
     else:
         raise ValueError(f"unknown network change {spec['kind']!r}")

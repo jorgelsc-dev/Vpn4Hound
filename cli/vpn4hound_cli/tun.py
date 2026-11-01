@@ -21,12 +21,14 @@ def sh(*args, check=True):
     return result.stdout
 
 
-def open_tun(name, address, mtu):
+def open_tun(name, address, mtu, address6=None):
     if not sys.platform.startswith("linux"):
         raise RuntimeError("TUN backend is unavailable on this platform; no interface was changed")
     if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,14}", name):
         raise ValueError("Invalid TUN interface name.")
     ipaddress.IPv4Interface(address)
+    if address6 is not None:
+        ipaddress.IPv6Interface(address6)
     descriptor = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK)
     try:
         # IFF_TUN_EXCL: the kernel refuses (EBUSY) any existing interface of this name,
@@ -39,6 +41,8 @@ def open_tun(name, address, mtu):
                 raise RuntimeError(f"Interface {name} already exists; refusing to reuse it. Choose another iface in the peer profile.") from None
             raise
         netlink.add_address(name, address)
+        if address6 is not None:
+            netlink.add_address(name, address6)
         netlink.set_link(name, mtu=mtu)
         return descriptor
     except Exception:
