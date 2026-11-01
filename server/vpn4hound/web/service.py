@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from ..mitm.ca import CA, ca_info, public_pem
 from ..mitm.proxy import DEFAULT_BYPASS, record_limit
 from ..tunnel import config
-from .. import snapshots
+from .. import evidence, snapshots
 from ..paths import packet_db as default_packet_db
 from ..diagnostics import diagnose, events, emit, session_coverage
 from . import keylog
@@ -96,7 +96,7 @@ class InspectorHandler(BaseHTTPRequestHandler):
             self._reply(403, {"error": "Browser actions must come from the panel page (Origin required)."})
             return False
         needed = permission(self.command, parsed.path)
-        if needed in AUDITED or parsed.path in ("/api/manage/export",) or parsed.path.startswith("/api/keylog/"):
+        if needed in AUDITED or parsed.path in ("/api/manage/export",) or parsed.path.startswith(("/api/keylog/", "/api/manage/evidence/")):
             self.audited = f"{self.command} {parsed.path}"
         if needed not in ROLES[self.session["role"]]:
             self._reply(403, {"error": f"Role {self.session['role']} may not perform this action ({needed})."})
@@ -163,6 +163,11 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, self.server.access.list(self.session["id"]))
                 if path == "/api/manage/snapshots":
                     return self._reply(200, {"snapshots": snapshots.list_snapshots()})
+                if path == "/api/manage/evidence":
+                    return self._reply(200, {"evidence": evidence.list_evidence()})
+                if path.startswith("/api/manage/evidence/") and path.endswith(".pcap"):
+                    _manifest, pcap = evidence.verify(path[len("/api/manage/evidence/"):-len(".pcap")])
+                    return self._reply(200, pcap, "application/vnd.tcpdump.pcap")
                 if path == "/api/manage/diagnostics":
                     return self._reply(200, diagnose(self.server))
                 if path == "/api/manage/events":
@@ -243,6 +248,10 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 if permission("POST", self.path) in ("config", "destructive"):
                     # Every administrative change is preceded by a verifiable snapshot; no snapshot, no change.
                     snapshots.take(f"before POST {self.path}", self.session["id"])
+                if self.path == "/api/manage/evidence":
+                    if data.keys() - {"reason"}:
+                        raise ValueError('Only {"reason": "..."} is accepted.')
+                    return self._reply(200, evidence.request(data.get("reason", ""), self.session["id"]))
                 if self.path == "/api/manage/snapshots/restore":
                     if data.keys() - {"id", "confirm"} or data.get("confirm") != "restore":
                         raise ValueError('Confirm with {"id": "<snapshot id>", "confirm": "restore"}.')

@@ -76,6 +76,20 @@ def _cmd_snapshots(a):
         print(snapshots.restore(a.id, "cli")["message"])
 
 
+def _cmd_evidence(a):
+    from . import evidence
+    if a.action == "list":
+        for m in evidence.list_evidence():
+            print(f"{m['id']}  packets={m['packets']}  bytes={m['bytes']}  truncated={m['truncated']}  sha256={m['sha256']}  {m['reason']}")
+    elif not a.id:
+        sys.exit(f"error: evidence {a.action} requires an id; see evidence list")
+    elif a.action == "verify":
+        print(f"{evidence.verify(a.id)[0]['sha256']}: intact")
+    else:
+        for row in evidence.replay(a.id):
+            print(json.dumps(row))
+
+
 def _cmd_export_peer(a):
     content = config.export_peer(a.name)
     _warn_peer()
@@ -326,6 +340,10 @@ def _build_parser():
     p.add_argument("action", choices=["list", "take", "verify", "restore"])
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=_cmd_snapshots)
+    p = sub.add_parser("evidence", help="sealed PCAP evidence: list, verify hash, offline replay (no network output)")
+    p.add_argument("action", choices=["list", "verify", "replay"])
+    p.add_argument("id", nargs="?")
+    p.set_defaults(fn=_cmd_evidence)
     p = sub.add_parser("dashboard", help="web dashboard (normal user)")
     p.set_defaults(fn=_cmd_dashboard)
     p = sub.add_parser("web", help="local browsing proxy and web traffic inspector; no Electron")
@@ -364,7 +382,7 @@ def main(argv=None):
     try:
         a.fn(a)
     except PermissionError as exc:
-        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status", "snapshots"} or (a.cmd == "mitm" and a.action in {"ca", "ca-info", "ca-rotate"})
+        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status", "snapshots", "evidence"} or (a.cmd == "mitm" and a.action in {"ca", "ca-info", "ca-rotate"})
         if export_command and os.geteuid() != 0:
             _retry_export_with_sudo(argv)
         sys.exit(f"error: {exc}")

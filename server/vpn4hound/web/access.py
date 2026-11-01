@@ -32,7 +32,7 @@ def permission(method: str, path: str) -> str:
     if method == "GET":
         if path.startswith("/api/manage/peers/") and path.endswith("/download"):
             return "secrets"
-        if _EVIDENCE.match(path) or path == "/api/manage/export" or path.startswith("/api/keylog/"):
+        if _EVIDENCE.match(path) or path.startswith("/api/manage/evidence") or path == "/api/manage/export" or path.startswith("/api/keylog/"):
             return "evidence"
         if path in ("/api/manage/audit", "/api/manage/snapshots"):
             return "audit"
@@ -41,7 +41,7 @@ def permission(method: str, path: str) -> str:
         return "telemetry"
     if path.startswith("/api/manage/sessions"):
         return "sessions"
-    if path.startswith("/api/manage/services/") or path == "/api/fetch":
+    if path.startswith("/api/manage/services/") or path in ("/api/fetch", "/api/manage/evidence"):
         return "services"
     if path.startswith("/api/manage/snapshots") or path in ("/api/manage/init", "/api/manage/ca", "/api/clear") or (path.startswith("/api/manage/peers/") and path.endswith("/remove")):
         return "destructive"

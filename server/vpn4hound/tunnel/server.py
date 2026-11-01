@@ -15,6 +15,7 @@ import time
 from . import config, crypto, tun
 from .network import ServerNetwork
 from ..diagnostics import emit
+from .. import evidence
 from ..paths import packet_db
 
 log = logging.getLogger("vpn4hound.server")
@@ -76,6 +77,7 @@ class Server:
                                       "invalidIpv4", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun", "mirrorWritten", "mirrorDropped",
                                       "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors"), 0)
         self.capture = None
+        self.evidence = evidence.Recorder()
 
     def reload_peers(self, cfg):
         if cfg["public_key"] != self.public_key or cfg["server_ip"] != self.server_ip:
@@ -267,8 +269,10 @@ class Server:
     def _mirror(self, pkt: bytes, src_ip: str, dst_ip: str) -> None:
         if self.mirror_fd is None:
             return
+        frame = tun.mirror_frame(pkt, src_ip, dst_ip)
+        self.evidence.add(frame)
         try:
-            os.write(self.mirror_fd, tun.mirror_frame(pkt, src_ip, dst_ip))
+            os.write(self.mirror_fd, frame)
             self.traffic["mirrorWritten"] += 1
         except (BlockingIOError, OSError):
             self.traffic["mirrorDropped"] += 1  # never hold up the tunnel
@@ -321,6 +325,7 @@ class Server:
                     if reload_config:
                         self.reload_peers(reload_config())
                     self.write_status()
+                    self.evidence.tick()
                     if time.monotonic() >= next_event:
                         next_event = time.monotonic() + 15
                         emit("vpn", "traffic.summary", rx=sum(p.rx for p in self.peers.values()), tx=sum(p.tx for p in self.peers.values()), **self.traffic)
@@ -410,6 +415,15 @@ def serve(cfg: dict) -> None:
         done = []
         for s in (signal.SIGINT, signal.SIGTERM):
             signal.signal(s, lambda *_: done.append(1))
+
+        def evidence_requested(*_args):
+            try:
+                requested = json.loads(evidence.request_path().read_text())
+                evidence.request_path().unlink()
+            except (OSError, ValueError):
+                requested = {"reason": "signal without request file"}
+            srv.evidence.trigger(requested if isinstance(requested, dict) else {})
+        signal.signal(signal.SIGUSR1, evidence_requested)
         if os.environ.get("SNIFF4HOUND_DESKTOP") == "1":
             # Electron owns the pipe. If it closes unexpectedly, do not leave
             # a root VPN process orphaned and holding UDP 51821 forever.
