@@ -41,6 +41,8 @@ def permission(method: str, path: str) -> str:
         return "telemetry"
     if path.startswith("/api/manage/sessions"):
         return "sessions"
+    if path == "/api/manage/policy/simulate":
+        return "evidence"  # read-only over traffic history
     if path.startswith("/api/manage/services/") or path in ("/api/fetch", "/api/manage/evidence"):
         return "services"
     if path.startswith("/api/manage/snapshots") or path in ("/api/manage/init", "/api/manage/ca", "/api/clear") or (path.startswith("/api/manage/peers/") and path.endswith("/remove")):

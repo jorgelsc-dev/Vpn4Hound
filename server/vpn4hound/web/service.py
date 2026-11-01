@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from ..mitm.ca import CA, ca_info, public_pem
 from ..mitm.proxy import DEFAULT_BYPASS, record_limit
 from ..tunnel import config
-from .. import evidence, snapshots
+from .. import evidence, policy, snapshots
 from ..paths import packet_db as default_packet_db
 from ..diagnostics import diagnose, events, emit, session_coverage
 from . import keylog
@@ -165,6 +165,12 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, {"snapshots": snapshots.list_snapshots()})
                 if path == "/api/manage/evidence":
                     return self._reply(200, {"evidence": evidence.list_evidence()})
+                if path == "/api/manage/policy":
+                    saved = config.home() / "policy.json"
+                    document = json.loads(saved.read_text()) if saved.exists() else {"default": "allow", "rules": []}
+                    status_path = Path(os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")) / "status.json"
+                    running = json.loads(status_path.read_text()).get("policy") if status_path.exists() else None
+                    return self._reply(200, {"document": document, "version": policy.compile_policy(document).version, "active": running})
                 if path.startswith("/api/manage/evidence/") and path.endswith(".pcap"):
                     _manifest, pcap = evidence.verify(path[len("/api/manage/evidence/"):-len(".pcap")])
                     return self._reply(200, pcap, "application/vnd.tcpdump.pcap")
@@ -248,6 +254,15 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 if permission("POST", self.path) in ("config", "destructive"):
                     # Every administrative change is preceded by a verifiable snapshot; no snapshot, no change.
                     snapshots.take(f"before POST {self.path}", self.session["id"])
+                if self.path in ("/api/manage/policy", "/api/manage/policy/simulate"):
+                    if data.keys() - {"document"}:
+                        raise ValueError('Send {"document": {...policy...}}.')
+                    if self.path.endswith("/simulate"):
+                        peers = {p["ip"]: p["name"] for p in config.list_peers()}
+                        return self._reply(200, policy.simulate(data.get("document"), self.server.packets.read().get("rows", []), peers))
+                    compiled = policy.compile_policy(data.get("document"))  # invalid policies never reach disk
+                    config._write(config.home() / "policy.json", data["document"])
+                    return self._reply(200, {"ok": True, "version": compiled.version, "message": "Saved; the running server applies it within 3 s to new flows."})
                 if self.path == "/api/manage/evidence":
                     if data.keys() - {"reason"}:
                         raise ValueError('Only {"reason": "..."} is accepted.')

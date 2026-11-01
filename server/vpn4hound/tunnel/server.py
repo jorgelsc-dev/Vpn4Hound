@@ -15,7 +15,7 @@ import time
 from . import config, crypto, tun
 from .network import ServerNetwork
 from ..diagnostics import emit
-from .. import evidence
+from .. import evidence, policy
 from ..paths import packet_db
 
 log = logging.getLogger("vpn4hound.server")
@@ -75,9 +75,11 @@ class Server:
         self.by_idx = {}
         self.traffic = dict.fromkeys(("udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession", "decryptRejected",
                                       "invalidIpv4", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun", "mirrorWritten", "mirrorDropped",
-                                      "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors"), 0)
+                                      "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors", "policyDropped"), 0)
         self.capture = None
         self.evidence = evidence.Recorder()
+        self.policy, self.policy_mtime = policy.Enforcer(), None
+        self.load_policy()
 
     def reload_peers(self, cfg):
         if cfg["public_key"] != self.public_key or cfg["server_ip"] != self.server_ip:
@@ -111,6 +113,24 @@ class Server:
                 self._data(entry, data, addr, transport_route)
             else:
                 self.traffic["unknownSession"] += 1
+
+    def load_policy(self) -> None:
+        """Compile policy.json off the hot path when it changes; an invalid file keeps the active policy."""
+        path = config.home() / "policy.json"
+        try:
+            mtime = path.stat().st_mtime_ns if path.is_file() and not path.is_symlink() else None
+        except OSError:
+            mtime = None
+        if mtime == self.policy_mtime:
+            return
+        self.policy_mtime = mtime
+        try:
+            self.policy.swap(policy.compile_policy(json.loads(path.read_text())) if mtime else policy.Policy("none", "allow", ()))
+            emit("vpn", "policy.activated", mode=self.policy.policy.version)
+        except (OSError, ValueError) as exc:
+            self.policy.error = str(exc)[:200]
+            emit("vpn", "policy.rejected", "ERROR", errorType=type(exc).__name__)
+            log.error("policy.json rejected, previous policy stays active: %s", exc)
 
     @staticmethod
     def _load_hwm() -> dict:
@@ -194,6 +214,10 @@ class Server:
         if ips[0] != peer.ip_raw:  # anti-spoofing: la IP origen debe ser la asignada
             self.traffic["spoofRejected"] += 1
             log.warning("origen falsificado de %s: %s", peer.name, ".".join(map(str, ips[0])))
+            return
+        allowed, _why = self.policy.decide(peer.name, pkt)
+        if not allowed:
+            self.traffic["policyDropped"] += 1
             return
         peer.rx += len(pkt)
         self._observe_packet(pkt, outbound=True)
@@ -280,7 +304,7 @@ class Server:
     def status(self) -> dict:
         now = time.time()
         return {"updated": now, "started": self.started, "pid": os.getpid(), "role": "server", "network_namespace": self.network_namespace, "network": dict(self.network_info),
-                "traffic": dict(self.traffic), "capture": {"pid": self.capture.pid if self.capture else None,
+                "traffic": dict(self.traffic), "policy": self.policy.status(), "capture": {"pid": self.capture.pid if self.capture else None,
                 "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
             {"name": p.name, "ip": p.ip, "endpoint": p.endpoint[0] if p.endpoint else None,
              "last_handshake": p.last_handshake, "rx": p.rx, "tx": p.tx,
@@ -326,6 +350,7 @@ class Server:
                         self.reload_peers(reload_config())
                     self.write_status()
                     self.evidence.tick()
+                    self.load_policy()
                     if time.monotonic() >= next_event:
                         next_event = time.monotonic() + 15
                         emit("vpn", "traffic.summary", rx=sum(p.rx for p in self.peers.values()), tx=sum(p.tx for p in self.peers.values()), **self.traffic)

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .tunnel import config
 
-FILES = ("server.json", "mitm.json", "web.json")
+FILES = ("server.json", "mitm.json", "web.json", "policy.json")
 KEEP = 20
 
 
