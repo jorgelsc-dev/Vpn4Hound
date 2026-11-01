@@ -1,5 +1,4 @@
 """Loopback-only web inspector and explicit browsing proxy lifecycle."""
-import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -20,6 +19,7 @@ from ..tunnel import config
 from ..paths import packet_db as default_packet_db
 from ..diagnostics import diagnose, events, emit, session_coverage
 from . import keylog
+from .access import AUDITED, ROLES, Access, permission
 from .capture import Captures, Packets, MitmRequests, MitmFlows
 from .proxy import Connector, ProxyServer, target
 
@@ -59,17 +59,6 @@ class InspectorHandler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def _token_ok(self, candidate):
-        return hmac.compare_digest(candidate.encode(), self.server.token.encode())
-
-    def _authenticated(self):
-        auth = self.headers.get("Authorization", "")
-        if auth.startswith("Bearer ") and self._token_ok(auth[7:]):
-            return True
-        name = f"vpn4hound_{self.server.server_port}"  # cookies ignore ports; keep ours distinct per panel
-        pairs = (part.strip().partition("=") for part in self.headers.get("Cookie", "").split(";"))
-        return any(key == name and self._token_ok(value) for key, _, value in pairs)
-
     def _allowed(self):
         expected = f"{self.server.server_address[0]}:{self.server.server_port}"
         if self.headers.get("Host", "") != expected:
@@ -82,17 +71,44 @@ class InspectorHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         if parsed.path == "/favicon.ico":
             return True
-        # Bootstrap: the URL printed at startup carries the token once; it becomes an HttpOnly cookie and leaves the URL.
-        if self.command == "GET" and parsed.path == "/" and self._token_ok(parse_qs(parsed.query).get("token", [""])[0]):
-            cookie = f"vpn4hound_{self.server.server_port}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
-            self._reply(303, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie})
+        access, cookie_name = self.server.access, f"vpn4hound_{self.server.server_port}"  # cookies ignore ports
+        # Bootstrap/invite: the token in the URL becomes a fresh HttpOnly session cookie and leaves the URL.
+        token = parse_qs(parsed.query).get("token", [""])[0]
+        if self.command == "GET" and parsed.path == "/" and token:
+            sid = access.redeem(token)
+            if sid:
+                self._reply(303, b"", "text/plain", {"Location": "/", "Set-Cookie": f"{cookie_name}={sid}; HttpOnly; SameSite=Strict; Path=/"})
+                return False
+        found = access.authenticate(self.headers, cookie_name)
+        if not found:
+            presented = token or "Authorization" in self.headers or cookie_name + "=" in self.headers.get("Cookie", "")
+            throttled = access.failed() if presented else False
+            if presented:
+                access.audit(None, f"{self.command} {parsed.path}", "", 429 if throttled else 401, "throttled" if throttled else "invalid credentials")
+            if throttled:
+                self._reply(429, {"error": "Too many invalid credentials. Wait a minute."})
+            else:
+                self._reply(401, {"error": "Authentication required: open the URL printed by Vpn4HoundServer (it includes the access token)."})
             return False
-        if not self._authenticated():
-            self._reply(401, {"error": "Authentication required: open the URL printed by Vpn4HoundServer (it includes the access token)."})
+        self.session, via = found
+        if self.command == "POST" and via == "cookie" and origin != "http://" + expected:
+            self._reply(403, {"error": "Browser actions must come from the panel page (Origin required)."})
+            return False
+        needed = permission(self.command, parsed.path)
+        if needed in AUDITED or parsed.path in ("/api/manage/export",) or parsed.path.startswith("/api/keylog/"):
+            self.audited = f"{self.command} {parsed.path}"
+        if needed not in ROLES[self.session["role"]]:
+            self._reply(403, {"error": f"Role {self.session['role']} may not perform this action ({needed})."})
+            access.audit(self.session, f"{self.command} {parsed.path}", parsed.path.rsplit("/", 2)[-2] if parsed.path.count("/") > 3 else "", 403, "forbidden")
             return False
         return True
 
     def _reply(self, status, payload, content_type="application/json; charset=utf-8", extra=None):
+        action, self.audited = getattr(self, "audited", None), None
+        if action:
+            parts = action.split(" ", 1)[1].split("/")
+            self.server.access.audit(self.session, action, parts[4] if len(parts) > 5 else "", status,
+                                     payload.get("error", "") if isinstance(payload, dict) and status >= 400 else "")
         if status >= 400:
             emit("web", "request.failed", "ERROR" if status >= 500 else "WARNING", status=status, method=self.command)
         data = json.dumps(payload).encode() if not isinstance(payload, bytes) else payload
@@ -140,6 +156,10 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 manager = self.server.manager
                 if path == "/api/manage/state":
                     return self._reply(200, manager.snapshot())
+                if path == "/api/manage/audit":
+                    return self._reply(200, self.server.access.read_audit(int(parse_qs(parsed.query).get("limit", ["100"])[0])))
+                if path == "/api/manage/sessions":
+                    return self._reply(200, self.server.access.list(self.session["id"]))
                 if path == "/api/manage/diagnostics":
                     return self._reply(200, diagnose(self.server))
                 if path == "/api/manage/events":
@@ -221,7 +241,9 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 actions = {"/api/manage/init": manager.initialize, "/api/manage/peers": manager.add_peer,
                            "/api/manage/server": manager.server_settings, "/api/manage/mitm": manager.mitm_settings,
                            "/api/manage/web": manager.web_settings, "/api/manage/keylog": manager.keylog,
-                           "/api/manage/ca": manager.rotate_ca}
+                           "/api/manage/ca": manager.rotate_ca, "/api/manage/sessions": self.server.access.invite}
+                if self.path == "/api/manage/sessions/revoke":
+                    return self._reply(200, self.server.access.revoke(data, self.session["id"]))
                 if self.path in actions:
                     return self._reply(200, actions[self.path](data))
                 parts = self.path.split("/")
@@ -306,7 +328,8 @@ def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all
         proxy.server_close()
         raise
     inspector.proxy, inspector.captures = proxy, captures
-    inspector.token = secrets.token_urlsafe(32)  # per-process panel credential; never persisted or logged
+    inspector.token = secrets.token_urlsafe(32)  # per-process admin credential; never persisted or logged
+    inspector.access = Access(inspector.token, config.home() / "logs" / "audit.ndjson")
     inspector.ca, inspector.public_ca = ca, ca.cert.public_bytes(serialization.Encoding.PEM)
     inspector.packets = Packets(packets_db or saved.get("packets_db") or default_packet_db())
     inspector.mitm_requests = MitmRequests(Path(os.environ.get("VPN4HOUND_DATA", "/var/lib/vpn4hound")) / "mitm.db")
