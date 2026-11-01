@@ -46,7 +46,7 @@ def _cmd_list_peers(a):
 
 
 def _cmd_init(a):
-    cfg = config.init_server(a.listen, a.subnet, a.force)
+    cfg = config.init_server(a.listen, a.subnet, a.force, "backup" if a.backup else "discard" if a.discard_peers else None)
     print(f"Server created: {config.home()}\nPublic key: {cfg['public_key']}")
 
 
@@ -263,6 +263,9 @@ def _build_parser():
     p.add_argument("--listen", default="0.0.0.0:51821")
     p.add_argument("--subnet", default="10.77.0.0/24")
     p.add_argument("--force", action="store_true")
+    old = p.add_mutually_exclusive_group()
+    old.add_argument("--backup", action="store_true", help="with existing peer profiles: move them and the old server.json to backup-<time>/")
+    old.add_argument("--discard-peers", action="store_true", help="with existing peer profiles: delete them")
     p.set_defaults(fn=_cmd_init)
     p = sub.add_parser("add-peer", help="create a device profile",
                        description="Choose a device name and the server's reachable address:UDP-port.",

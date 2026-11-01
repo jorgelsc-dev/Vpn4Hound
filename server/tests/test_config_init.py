@@ -30,3 +30,54 @@ def test_cli_init_fails_cleanly_and_force_keeps_existing_config(listen, subnet):
         main(["init", "--force", "--listen", listen, "--subnet", subnet])
     assert str(exc.value).startswith("error:")
     assert (config.home() / "server.json").read_bytes() == before and original["listen"] == "0.0.0.0:51821"
+
+
+def _server_with_peer():
+    config.init_server()
+    config.add_peer("phone", "vpn.example.com:51821")
+    return (config.home() / "server.json").read_bytes(), (config.home() / "peers" / "phone.json").read_bytes()
+
+
+def test_force_with_existing_peers_needs_an_explicit_decision():
+    server, profile = _server_with_peer()
+    with pytest.raises(ValueError, match="--backup"):
+        config.init_server(force=True)
+    with pytest.raises(SystemExit):
+        main(["init", "--force"])
+    assert (config.home() / "server.json").read_bytes() == server
+    assert (config.home() / "peers" / "phone.json").read_bytes() == profile
+
+
+def test_force_backup_quarantines_old_identity_and_profiles():
+    import stat
+    server, profile = _server_with_peer()
+    main(["init", "--force", "--backup"])
+    [backup] = config.home().glob("backup-*")
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o700
+    assert (backup / "server.json").read_bytes() == server and (backup / "peers" / "phone.json").read_bytes() == profile
+    assert (config.home() / "server.json").read_bytes() != server and config.load()["peers"] == []
+    assert not (config.home() / "peers").exists()  # no orphan secret left in the live directory
+
+
+def test_force_discard_deletes_old_profiles_including_leftovers():
+    server, _profile = _server_with_peer()
+    (config.home() / "peers" / ".phone.json.crashed").write_text("{}")
+    main(["init", "--force", "--discard-peers"])
+    assert not (config.home() / "peers").exists() and not list(config.home().glob("backup-*"))
+    assert (config.home() / "server.json").read_bytes() != server
+
+
+def test_failed_backup_init_restores_peers_and_old_config(monkeypatch):
+    server, profile = _server_with_peer()
+    real = config._write
+    monkeypatch.setattr(config, "_write", lambda path, data: (_ for _ in ()).throw(OSError("injected")) if path.name == "server.json" else real(path, data))
+    with pytest.raises(OSError):
+        config.init_server(force=True, old_peers="backup")
+    assert (config.home() / "server.json").read_bytes() == server
+    assert (config.home() / "peers" / "phone.json").read_bytes() == profile and not list(config.home().glob("backup-*"))
+
+
+def test_init_without_force_still_refuses_existing_server():
+    _server_with_peer()
+    with pytest.raises(FileExistsError):
+        config.init_server(old_peers="backup")

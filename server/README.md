@@ -86,7 +86,7 @@ sudo .venv/bin/Vpn4HoundServer mitm run
 .venv/bin/Vpn4HoundServer status
 ```
 
-`init` is only for a new server; existing configurations are never overwritten. `chat` retains the older optional terminal assistant. `connect` and `browser-connect` have moved out of this server package; use `Vpn4HoundCli` and its optional `--socks` mode.
+`init` is only for a new server; existing configurations are never overwritten. `init --force` replaces the server identity; if peer profiles already exist (their private keys would be orphaned) it refuses until you choose `--backup` (moves the old `server.json` and `peers/` into a private `backup-<time>/` directory of the configuration home, 0700, to migrate or delete later) or `--discard-peers` (deletes them). Nothing changes before that decision. `chat` retains the older optional terminal assistant. `connect` and `browser-connect` have moved out of this server package; use `Vpn4HoundCli` and its optional `--socks` mode.
 
 ```sh
 umask 077

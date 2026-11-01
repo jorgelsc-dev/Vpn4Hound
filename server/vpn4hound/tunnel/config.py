@@ -3,7 +3,9 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from . import crypto
@@ -125,7 +127,11 @@ def export_peer(name: str) -> str:
     return json.dumps(client, indent=2) + "\n"
 
 
-def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", force: bool = False) -> dict:
+def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", force: bool = False,
+                old_peers: str | None = None) -> dict:
+    """old_peers decides what happens to existing peer profiles (their private keys would be orphaned by a
+    new server identity): "backup" moves them with the old server.json into a private backup-<time>/ directory,
+    "discard" deletes them. Without a decision the init is refused and nothing changes."""
     path = home() / "server.json"
     if path.exists() and not force:
         raise FileExistsError(f"{path} already exists (use --force to replace)")
@@ -137,11 +143,35 @@ def init_server(listen: str = "0.0.0.0:51821", subnet: str = "10.77.0.0/24", for
         raise ValueError("Subnet must be IPv4 CIDR without host bits, e.g. 10.77.0.0/24.") from None
     if not 8 <= net.prefixlen <= 30:
         raise ValueError("Subnet must be between /8 and /30 to fit the server and clients.")
-    subnet = str(net)
+    if old_peers not in (None, "backup", "discard"):
+        raise ValueError("old_peers must be 'backup' or 'discard'.")
+    peers_dir = home() / "peers"
+    if peers_dir.is_symlink():
+        raise ValueError("Peer configuration does not allow symbolic links.")
+    profiles = list(peers_dir.iterdir()) if peers_dir.is_dir() else []  # includes temp leftovers of a killed write
+    if profiles and old_peers is None:
+        raise ValueError(f"{len(profiles)} existing peer file(s) contain private keys that the new server identity "
+                         "will not accept. Re-run init with --backup (move them and the old server.json to a private "
+                         "backup directory) or --discard-peers (delete them).")
     priv, pub = crypto.generate_keypair()
-    cfg = {"listen": listen, "subnet": subnet, "server_ip": str(net[1]), "iface": "vpn4h0",
+    cfg = {"listen": listen, "subnet": str(net), "server_ip": str(net[1]), "iface": "vpn4h0",
            "mirror": "vpn4m0", "mtu": 1380, "private_key": priv, "public_key": pub, "peers": []}
-    _write(path, cfg)
+    backup = None
+    if profiles and old_peers == "backup":
+        backup = home() / time.strftime("backup-%Y%m%dT%H%M%S")
+        backup.mkdir(mode=0o700)
+        if path.exists():
+            shutil.copy2(path, backup / "server.json")  # copy: the old config stays until the new one is committed
+        peers_dir.rename(backup / "peers")
+    try:
+        _write(path, cfg)
+    except BaseException:
+        if backup:
+            (backup / "peers").rename(peers_dir)
+            shutil.rmtree(backup)
+        raise
+    if old_peers == "discard":
+        shutil.rmtree(peers_dir, ignore_errors=True)
     return cfg
 
 
