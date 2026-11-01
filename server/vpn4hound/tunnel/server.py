@@ -26,6 +26,14 @@ def run_dir() -> str:
     return os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")
 
 
+def private_run_dir() -> str:
+    """Traversable but not listable (the operator reaches capture.sock/token inside); every file keeps its own private mode."""
+    d = run_dir()
+    os.makedirs(d, mode=0o711, exist_ok=True)
+    os.chmod(d, 0o711)  # also tightens a 0755 directory created by an older version
+    return d
+
+
 def ipv4_addrs(pkt: bytes):
     """(src, dst) como bytes si es un paquete IPv4 plausible; si no, None."""
     if len(pkt) < 20 or pkt[0] >> 4 != 4 or not 20 <= (pkt[0] & 15) * 4 <= int.from_bytes(pkt[2:4], "big") <= len(pkt):
@@ -276,13 +284,15 @@ class Server:
             for p in self.peers.values()]}
 
     def write_status(self) -> None:
-        d = run_dir()
-        os.makedirs(d, mode=0o755, exist_ok=True)
-        tmp = os.path.join(d, "status.json.tmp")
-        with open(tmp, "w") as f:
+        tmp = os.path.join(private_run_dir(), "status.json.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        os.fchmod(fd, 0o600)  # a stale 0644 temp file from an older version keeps its mode otherwise
+        with os.fdopen(fd, "w") as f:
             json.dump(self.status(), f)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, os.path.join(d, "status.json"))
+        user = invoking_user()
+        if user:  # peers/endpoints/paths: readable by root and by the operator who started the server only
+            _chown(tmp, user[0])
+        os.replace(tmp, os.path.join(os.path.dirname(tmp), "status.json"))
 
     def _drain(self, source: str) -> None:
         for _ in range(64):
@@ -352,8 +362,7 @@ def start_capture(cfg: dict, network_namespace=None):
     import sys
     user = invoking_user()
     uid, home = user if user else (os.geteuid(), os.path.expanduser("~"))
-    run = run_dir()
-    os.makedirs(run, mode=0o755, exist_ok=True)
+    run = private_run_dir()
     token = os.path.join(run, "capture.token")
     fd = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:

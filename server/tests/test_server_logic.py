@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import struct
@@ -277,3 +278,21 @@ def test_unauthenticated_flood_does_not_starve_a_known_peer(tmp_path, monkeypatc
     srv.on_udp(cli_sock.out[-1][0], ("1.2.3.4", 5555))
     assert srv.traffic["handshakesAccepted"] == 2
     assert len(srv.init_buckets) <= 4096
+
+
+def test_status_json_is_private_to_root_and_the_operator(tmp_path, monkeypatch):
+    from vpn4hound.tunnel import server as server_module
+    srv, *_ = setup(tmp_path, monkeypatch)
+    run = tmp_path / "run"
+    run.mkdir()
+    os.chmod(run, 0o755)  # directory left by an older version
+    (run / "status.json.tmp").write_text("{}")
+    os.chmod(run / "status.json.tmp", 0o644)
+    chowned = []
+    monkeypatch.setenv("VPN4HOUND_RUN", str(run))
+    monkeypatch.setattr(server_module, "invoking_user", lambda: (1234, "/home/operator"))
+    monkeypatch.setattr(server_module, "_chown", lambda path, uid: chowned.append((os.path.basename(path), uid)))
+    srv.write_status()
+    assert (run.stat().st_mode & 0o777, (run / "status.json").stat().st_mode & 0o777) == (0o711, 0o600)
+    assert chowned == [("status.json.tmp", 1234)]
+    assert json.loads((run / "status.json").read_text())["peers"][0]["name"] == "phone"

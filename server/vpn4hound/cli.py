@@ -331,7 +331,7 @@ def main(argv=None):
     try:
         a.fn(a)
     except PermissionError as exc:
-        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs"} or (a.cmd == "mitm" and a.action == "ca")
+        export_command = a.cmd in {"show-ca", "show-peer", "export-peer", "show-client", "list-peers", "suggest-endpoint", "web", "diagnostics", "logs", "status"} or (a.cmd == "mitm" and a.action == "ca")
         if export_command and os.geteuid() != 0:
             _retry_export_with_sudo(argv)
         sys.exit(f"error: {exc}")
