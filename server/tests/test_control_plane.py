@@ -34,6 +34,10 @@ def test_server_negotiates_control_plane_and_deduplicates(tmp_path, monkeypatch)
         sent = len(sock.out)
         server.on_udp(frame, ("1.2.3.4", 5555))
         assert len(sock.out) == sent
+        stats = contracts.encode("FlowStats", {"flow_id": "flow-1", "process": "curl", "confidence": 1.0}, 1)
+        server.on_udp(session.encrypt(stats, crypto.MSG_CTRL), ("1.2.3.4", 5555))
+        assert next(iter(server.peers.values())).flow_stats["flow-1"]["process"] == "curl"
+        assert server.status()["peers"][0]["attribution"]["flowCount"] == 1
     finally:
         os.close(read_fd)
         os.close(write_fd)

@@ -55,6 +55,7 @@ class Peer:
         self.protocol = 1
         self.control_seq = 0
         self.control_inbox = contracts.Inbox()
+        self.flow_stats = collections.OrderedDict()
 
 
 class Server:
@@ -221,6 +222,17 @@ class Server:
             self.traffic["decryptRejected"] += 1
             return
         peer.endpoint, peer.transport_route = addr, transport_route
+        if message["type"] == "FlowStats":
+            body = message["body"]
+            flow_id = body.get("flow_id")
+            if not isinstance(flow_id, str) or not 1 <= len(flow_id) <= 64:
+                return
+            # Keep only the latest bounded observation; never let attribution affect forwarding.
+            peer.flow_stats[flow_id] = dict(body)
+            peer.flow_stats.move_to_end(flow_id)
+            while len(peer.flow_stats) > 1024:
+                peer.flow_stats.popitem(last=False)
+            return
         if message["type"] != "ClientHello":
             return
         body = message["body"]
@@ -354,6 +366,7 @@ class Server:
                 "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
             {"name": p.name, "ip": p.ip, "endpoint": p.endpoint[0] if p.endpoint else None, "protocol": p.protocol,
              "last_handshake": p.last_handshake, "rx": p.rx, "tx": p.tx,
+             "attribution": {"flowCount": len(p.flow_stats)},
              "online": bool(p.last_handshake and now - p.last_handshake < ONLINE_SECS)}
             for p in self.peers.values()]}
 
