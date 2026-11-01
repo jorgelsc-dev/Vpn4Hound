@@ -30,6 +30,8 @@ Or supply it directly:
 
 The command requests sudo for TUN and temporary routes. A bare server IP does not provide authentication keys: use the downloaded JSON. An explicitly supplied HTTPS profile URL also works, with normal TLS validation; HTTP is allowed only on localhost for local tooling. No public remote peer-download server is created automatically.
 
+Local profile files must be regular files owned by you (or root) with mode `0600`; anything readable or writable by group/others is refused with a `chmod 600` hint, and the key is never printed. To avoid file permissions entirely, serve the profile over an HTTPS URL instead.
+
 The client validates the profile, performs a real authenticated handshake and prints `VPN connected` only after receiving the server response. It reconnects after link loss and keeps routing into the tunnel while disconnected rather than falling back to ordinary Internet access. Ctrl+C disconnects and removes its temporary configuration. Keep the process running while you use the VPN.
 
 Full IPv4 is always enabled, even for an old profile containing `full_tunnel: false`. Policy routing covers applications on this host, including LAN destinations; local destination addresses and the VPN server transport address are exempt. IPv6 from host applications is blocked while connected because this protocol carries IPv4 only. Forwarded traffic keeps its existing routing. Routing priorities 1–2 and table 51820 must be unused; conflicts abort before any route changes. Existing rules/routes are never replaced or flushed. During setup failure and normal signal shutdown, only entries added by this client are removed. SIGKILL/power loss cannot run cleanup.

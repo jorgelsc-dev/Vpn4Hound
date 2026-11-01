@@ -15,6 +15,7 @@ def profile(tmp_path):
              "address": "10.77.0.2/24", "mtu": 1380, "full_tunnel": False, "iface": "vpn4h1"}
     path = tmp_path / "peer.json"
     path.write_text(json.dumps(value))
+    path.chmod(0o600)
     return path, value, server_private, public
 
 
@@ -38,8 +39,39 @@ def test_invalid_imports_are_rejected_before_connect(profile, field, value):
 def test_large_profile_is_rejected(tmp_path):
     path = tmp_path / "large.json"
     path.write_bytes(b"x" * 65537)
+    path.chmod(0o600)
     with pytest.raises(ValueError, match="64 KiB"):
         config.load(str(path))
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o664, 0o640, 0o620, 0o601])
+def test_profile_with_group_or_other_access_is_rejected_without_leaking_key(profile, mode):
+    profile[0].chmod(mode)
+    with pytest.raises(ValueError, match="chmod 600") as error:
+        config.load(str(profile[0]))
+    assert profile[1]["private_key"] not in str(error.value)
+
+
+def test_profile_owned_by_someone_else_is_rejected(profile, monkeypatch):
+    monkeypatch.setattr(config, "_owners", lambda: {os.getuid() + 1})
+    with pytest.raises(ValueError, match="owned by you or root"):
+        config.load(str(profile[0]))
+
+
+def test_sudo_invoker_may_own_profile_only_while_root(profile, monkeypatch):
+    monkeypatch.setenv("SUDO_UID", "4242")
+    monkeypatch.setattr(config.os, "geteuid", lambda: 0)
+    assert 4242 in config._owners()
+    monkeypatch.setattr(config.os, "geteuid", lambda: 1000)
+    assert 4242 not in config._owners()
+
+
+def test_profile_must_be_a_regular_file(tmp_path):
+    fifo = tmp_path / "peer.fifo"
+    os.mkfifo(fifo, 0o600)
+    for path in (tmp_path, fifo):
+        with pytest.raises(ValueError, match="regular file"):
+            config.load(str(path))
 
 
 @pytest.mark.parametrize("url", ["http://192.0.2.44/profile", "https://user:password@example.com/profile", "file:///etc/passwd"])
@@ -54,6 +86,7 @@ def test_insecure_redirect_is_blocked_before_following():
 
 
 def test_cli_only_asks_for_profile_and_dispatches_full(profile, monkeypatch, capsys):
+    monkeypatch.setenv("SUDO_UID", str(os.getuid()))
     monkeypatch.setattr("builtins.input", lambda prompt: str(profile[0]) if prompt == "[peer file or URL] > " else pytest.fail(prompt))
     monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
     received = []
@@ -75,6 +108,7 @@ def test_sudo_uses_client_only_and_never_passes_keys(profile, monkeypatch):
 
 
 def test_socks_mode_never_restarts_server(profile, monkeypatch):
+    monkeypatch.setenv("SUDO_UID", str(os.getuid()))
     monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
     received = []
     monkeypatch.setattr(browser_client, "connect_browser", received.append)

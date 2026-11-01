@@ -1,8 +1,11 @@
 """Load a peer profile from a local file or explicitly supplied secure URL."""
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import shlex
+import stat
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -24,6 +27,34 @@ class _Redirects(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, newurl):
         _url(newurl)
         return super().redirect_request(request, response, code, message, headers, newurl)
+
+
+def _read_private_file(source):
+    path = Path(source).expanduser()
+    # O_NONBLOCK keeps a FIFO from hanging the open; checks run on the opened descriptor (no TOCTOU).
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Peer profile must be a regular file.")
+        if info.st_uid not in _owners():
+            raise ValueError("Peer profile must be owned by you or root.")
+        if info.st_mode & 0o077:
+            raise ValueError(f"Peer profile is accessible to other users; run: chmod 600 {shlex.quote(str(path))}")
+        stream = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with stream:
+        return stream.read(65537)
+
+
+def _owners():
+    owners = {0, os.geteuid()}
+    # Under sudo the invoking user still owns the file; SUDO_UID is only trusted when we are root.
+    if os.geteuid() == 0 and os.environ.get("SUDO_UID", "").isdigit():
+        owners.add(int(os.environ["SUDO_UID"]))
+    return owners
 
 
 def validate(client):
@@ -59,8 +90,7 @@ def load(source):
             _url(response.url)
             content = response.read(65537)
     else:
-        with Path(source).expanduser().open("rb") as stream:
-            content = stream.read(65537)
+        content = _read_private_file(source)
     try:
         if len(content) > 65536:
             raise ValueError
