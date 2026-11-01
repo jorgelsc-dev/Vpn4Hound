@@ -36,6 +36,11 @@ def public_from_private(priv_b64: str) -> str:
     return b64(X25519PrivateKey.from_private_bytes(unb64(priv_b64)).public_key().public_bytes_raw())
 
 
+def device_id(priv_b64: str) -> str:
+    """Stable non-secret identifier derived from the device transport public key."""
+    return hashlib.sha256(unb64(public_from_private(priv_b64))).hexdigest()[:32]
+
+
 def b64(raw: bytes) -> str:
     return base64.b64encode(raw).decode()
 

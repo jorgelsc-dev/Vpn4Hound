@@ -33,6 +33,7 @@ class Client:
 
     def __init__(self, cfg: dict, tun_fd: int, sock, on_state=None, on_health=None):
         self.tun_fd, self.sock = tun_fd, sock
+        self.cfg = cfg
         self.init = crypto.Initiator(crypto.unb64(cfg["private_key"]), crypto.unb64(cfg["server_public_key"]))
         self.session = self.pending = None
         self.protocol = int(cfg.get("_protocol", 2))
@@ -96,7 +97,8 @@ class Client:
     def _client_hello(self) -> None:
         try:
             self._send_control("ClientHello", {
-                "device_id": crypto.b64(self.init.pub),
+                "device_id": self.cfg.get("device_id", crypto.device_id(self.cfg["private_key"])),
+                "credential_version": self.cfg.get("credential_version", 1),
                 "versions": [1, 2],
                 "capabilities": ["control.v1", "health"],
             })

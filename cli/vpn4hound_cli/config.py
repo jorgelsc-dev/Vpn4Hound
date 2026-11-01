@@ -6,12 +6,15 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
 from . import crypto
 
-FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns"}
+FIELDS = {"server", "server_public_key", "private_key", "address", "mtu", "full_tunnel", "iface", "dns",
+          "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
+OPTIONAL_IDENTITY_FIELDS = {"device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason"}
 
 
 def _url(value, https_only=False):
@@ -66,7 +69,7 @@ def _owners():
 
 def validate(client):
     try:
-        if not isinstance(client, dict) or not FIELDS - {"dns", "full_tunnel"} <= client.keys() or client.keys() - FIELDS:
+        if not isinstance(client, dict) or not FIELDS - {"dns", "full_tunnel"} - OPTIONAL_IDENTITY_FIELDS <= client.keys() or client.keys() - FIELDS:
             raise ValueError
         host, port = client["server"].rsplit(":", 1)
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", host) or host == "0.0.0.0" or not port.isdigit() or not 1 <= int(port) <= 65535:
@@ -88,6 +91,24 @@ def validate(client):
             raise ValueError
         crypto.unb64(client["private_key"])
         crypto.unb64(client["server_public_key"])
+        expected_device = crypto.device_id(client["private_key"])
+        device_id = client.get("device_id", expected_device)
+        if not isinstance(device_id, str) or device_id != expected_device:
+            raise ValueError
+        version = client.get("credential_version", 1)
+        issued = client.get("issued_at", 0)
+        expires = client.get("expires_at", 0)
+        if type(version) is not int or version < 1 or type(issued) is not int or issued < 0 or type(expires) is not int or expires < 0:
+            raise ValueError
+        now = int(time.time())
+        if issued and issued > now + 120 or expires and expires <= now or expires and issued and expires <= issued:
+            raise ValueError
+        if "revoked" in client and type(client["revoked"]) is not bool:
+            raise ValueError
+        if client.get("revoked", False):
+            raise ValueError
+        if "revocation_reason" in client and not isinstance(client["revocation_reason"], str):
+            raise ValueError
         dns = client.get("dns", [])
         if isinstance(dns, str):
             dns = [dns]
@@ -99,7 +120,9 @@ def validate(client):
                 raise ValueError
     except (ValueError, TypeError, AttributeError, KeyError):
         raise ValueError("Invalid peer JSON. Download a client profile from the server; never use server.json.") from None
-    return {**client, "full_tunnel": True}
+    return {**client, "full_tunnel": True, "device_id": client.get("device_id", crypto.device_id(client["private_key"])),
+            "credential_version": client.get("credential_version", 1), "issued_at": client.get("issued_at", 0),
+            "expires_at": client.get("expires_at", 0)}
 
 
 def load(source):

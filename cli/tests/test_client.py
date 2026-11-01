@@ -90,6 +90,18 @@ def test_current_style_profiles_remain_valid(profile, address):
     assert config.validate({**profile[1], "dns": "1.1.1.1"})["dns"] == "1.1.1.1"
 
 
+@pytest.mark.parametrize("field,value", [("device_id", "wrong"), ("expires_at", 1), ("revoked", True)])
+def test_invalid_identity_lifecycle_is_rejected(profile, field, value):
+    with pytest.raises(ValueError, match="Invalid peer"):
+        config.validate({**profile[1], field: value})
+
+
+def test_identity_metadata_is_derived_for_legacy_profiles(profile):
+    loaded = config.validate(profile[1])
+    assert loaded["device_id"] == crypto.device_id(profile[1]["private_key"])
+    assert loaded["credential_version"] == 1
+
+
 def test_large_profile_is_rejected(tmp_path):
     path = tmp_path / "large.json"
     path.write_bytes(b"x" * 65537)
