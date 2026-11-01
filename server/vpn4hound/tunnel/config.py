@@ -41,6 +41,8 @@ def _write(path: Path, data: dict) -> None:
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -160,14 +162,26 @@ def add_peer(name: str, endpoint: str, full_tunnel: bool = True) -> dict:
         client["dns"] = cfg["client_dns"]
     validate_client(client)
     cfg["peers"].append({"name": name, "public_key": pub, "ip": ip})
-    _write(path, client)
-    _write(home() / "server.json", cfg)
+    # Profile first: a crash in between leaves an unregistered (harmless) orphan that the next
+    # add_peer overwrites; a registered peer without profile would be unexportable.
+    try:
+        _write(path, client)
+        _write(home() / "server.json", cfg)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
     return client
 
 
 def remove_peer(name: str) -> None:
     path = peer_path(name)
-    cfg = load()
-    cfg["peers"] = [p for p in cfg["peers"] if p["name"] != name]
+    original = load()
+    cfg = {**original, "peers": [p for p in original["peers"] if p["name"] != name]}
+    # Revoke first (server.json is authoritative); a crash before unlink leaves an orphan profile
+    # that calling remove_peer again (or add_peer with the same name) cleans up.
     _write(home() / "server.json", cfg)
-    path.unlink(missing_ok=True)
+    try:
+        path.unlink(missing_ok=True)
+    except BaseException:
+        _write(home() / "server.json", original)
+        raise
