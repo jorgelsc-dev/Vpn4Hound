@@ -1,4 +1,5 @@
 """Linux client TUN helpers. No server, TAP mirror or firewall management."""
+import errno
 import fcntl
 import ipaddress
 import os
@@ -20,7 +21,15 @@ def open_tun(name, address, mtu):
     ipaddress.IPv4Interface(address)
     descriptor = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK)
     try:
-        fcntl.ioctl(descriptor, 0x400454CA, struct.pack("16sH", name.encode(), 0x0001 | 0x1000))
+        # IFF_TUN_EXCL: the kernel refuses (EBUSY) any existing interface of this name,
+        # atomically, so we never attach to or reconfigure one we did not create. The TUN is
+        # not IFF_PERSIST: closing the descriptor destroys it, which reverts addr/MTU/state.
+        try:
+            fcntl.ioctl(descriptor, 0x400454CA, struct.pack("16sH", name.encode(), 0x0001 | 0x1000 | 0x8000))
+        except OSError as exc:
+            if exc.errno == errno.EBUSY:
+                raise RuntimeError(f"Interface {name} already exists; refusing to reuse it. Choose another iface in the peer profile.") from None
+            raise
         sh("ip", "addr", "add", address, "dev", name)
         sh("ip", "link", "set", "dev", name, "mtu", str(int(mtu)), "up")
         return descriptor

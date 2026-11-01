@@ -165,6 +165,33 @@ def test_full_tunnel_refuses_existing_policy_without_changing_routes(profile, mo
     assert all("add" not in command and "del" not in command for command in calls)
 
 
+def test_tun_collision_aborts_before_any_route_change(profile, monkeypatch):
+    calls, closed = [], []
+    monkeypatch.setattr(client.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
+    monkeypatch.setattr(client.tun, "sh", lambda *args, **_kwargs: calls.append(args) or "[]")
+
+    class Socket:
+        def connect(self, _address):
+            pass
+
+        def setblocking(self, _value):
+            pass
+
+        def close(self):
+            closed.append("socket")
+
+    def collide(*_args):
+        raise RuntimeError("Interface vpn4h1 already exists")
+
+    monkeypatch.setattr(client.socket, "socket", lambda *_args: Socket())
+    monkeypatch.setattr(client.tun, "open_tun", collide)
+    with pytest.raises(RuntimeError, match="already exists"):
+        client.connect(profile[1])
+    assert all("add" not in command and "del" not in command and "revert" not in command for command in calls)
+    assert closed == ["socket"]
+
+
 def test_isolated_dns_excludes_host_stubs():
     assert browser_client.dns_servers({"dns": ["127.0.0.53", "198.18.0.1", "::1"]}) == ["198.18.0.1"]
     assert browser_client.dns_servers({"dns": ["127.0.0.53"]}) == ["1.1.1.1", "9.9.9.9"]
