@@ -34,6 +34,8 @@ Local profile files must be regular files owned by you (or root) with mode `0600
 
 Profile validation mirrors the server: `address` must be an assignable IPv4 host (not network/broadcast, unspecified, loopback, multicast, link-local or reserved) in a `/8`–`/30` prefix; `dns` takes at most 4 IPv4 resolvers, none loopback, unspecified, multicast or reserved.
 
+If the server hostname has several A records, they are tried in DNS order: each must answer a probe handshake (3 s), so a dead record is skipped; if none answers, the first routable one is used and the client keeps retrying. This applies to both full-tunnel and `--socks` modes. A single address is not probed.
+
 The client validates the profile, performs a real authenticated handshake and prints `VPN connected` only after receiving the server response. It reconnects after link loss and keeps routing into the tunnel while disconnected rather than falling back to ordinary Internet access. Ctrl+C disconnects and removes its temporary configuration. Keep the process running while you use the VPN.
 
 Full IPv4 is always enabled, even for an old profile containing `full_tunnel: false`. Policy routing covers applications on this host, including LAN destinations; local destination addresses and the VPN server transport address are exempt. IPv6 from host applications is blocked while connected because this protocol carries IPv4 only. Forwarded traffic keeps its existing routing. Routing priorities 1–2 and table 51820 must be unused; conflicts abort before any route changes. Existing rules/routes are never replaced or flushed. During setup failure and normal signal shutdown, only entries added by this client are removed. SIGKILL/power loss cannot run cleanup.

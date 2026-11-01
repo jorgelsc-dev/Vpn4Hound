@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 
 from . import tun
-from .client import Client
+from .client import Client, open_transport
 
 
 def dns_servers(cfg):
@@ -142,16 +142,12 @@ def socks_connection(conn, resolvers, online, stopped):
 def connect_browser(cfg):
     if sys.platform != "linux" or os.geteuid() != 0:
         raise PermissionError("The isolated SOCKS client requires Linux and root for TUN setup.")
-    host, port = cfg["server"].rsplit(":", 1)
-    server_ip = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
     resolvers = dns_servers(cfg)
-    transport = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    transport, _server_ip = open_transport(cfg)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     tun_fd = None
     stopped = threading.Event()
     try:
-        transport.connect((server_ip, int(port)))
-        transport.setblocking(False)
         listener.bind(("127.0.0.1", 0))
         listener.listen(64)
         listener.settimeout(1)

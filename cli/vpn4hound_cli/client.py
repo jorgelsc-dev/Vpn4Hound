@@ -2,6 +2,7 @@
 import logging
 import json
 import os
+import select
 import selectors
 import shutil
 import signal
@@ -12,6 +13,7 @@ from . import crypto, tun
 
 log = logging.getLogger("vpn4hound.client")
 REKEY, KEEPALIVE, DEAD = 120, 25, 180
+PROBE_TIMEOUT = 3
 
 
 class Client:
@@ -87,11 +89,59 @@ class Client:
             self.tick()
 
 
+def _answers(sock, cfg, timeout) -> bool:
+    """Probe handshake: True only if this endpoint replies validly within `timeout`."""
+    probe = crypto.Initiator(crypto.unb64(cfg["private_key"]), crypto.unb64(cfg["server_public_key"]))
+    deadline = time.monotonic() + timeout
+    try:
+        sock.send(probe.create())
+        while (left := deadline - time.monotonic()) > 0:
+            if select.select([sock], [], [], left)[0]:
+                try:
+                    probe.consume(sock.recv(65535))
+                    return True
+                except crypto.HandshakeError:
+                    pass  # stray datagram; keep waiting
+    except OSError:  # e.g. ICMP port unreachable: this address is down
+        pass
+    return False
+
+
+def open_transport(cfg: dict):
+    """Connected non-blocking UDP socket and IPv4 of the first usable endpoint address.
+
+    Unique A records are tried in DNS order. With several, each must answer a probe handshake so a dead
+    record is skipped; if none answers, the first routable one is used and the normal retry loop applies.
+    """
+    host, port = cfg["server"].rsplit(":", 1)
+    addresses = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_DGRAM)))
+    fallback, errors = None, []
+    for ip in addresses:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect((ip, int(port)))
+        except OSError as exc:
+            sock.close()
+            errors.append(f"{ip}: {exc.strerror or exc}")
+            continue
+        if len(addresses) == 1 or _answers(sock, cfg, PROBE_TIMEOUT):
+            if fallback:
+                fallback[0].close()
+            sock.setblocking(False)
+            return sock, ip
+        if fallback:
+            sock.close()
+        else:
+            fallback = sock, ip
+    if not fallback:
+        raise OSError(f"Cannot reach any IPv4 address of {host}: " + "; ".join(errors))
+    fallback[0].setblocking(False)
+    return fallback
+
+
 def connect(cfg: dict) -> None:
     if os.geteuid() != 0:
         raise PermissionError("VPN requires root for TUN and temporary routes.")
-    host, port = cfg["server"].rsplit(":", 1)
-    server_ip = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
     # Reserve only unused routing resources. Priority 0 keeps local sockets
     # reachable; our rules precede connected LAN routes and other defaults.
     for family in ("-4", "-6"):
@@ -102,9 +152,7 @@ def connect(cfg: dict) -> None:
             raise ValueError("Routing table 51820 is already in use.")
     if json.loads(tun.sh("ip", "-j", "-4", "route", "show", "table", "51820", check=False) or "[]"):
         raise ValueError("Routing table 51820 is already in use.")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.connect((server_ip, int(port)))
-    sock.setblocking(False)
+    sock, server_ip = open_transport(cfg)
     undo, tun_fd = [], None
     try:
         tun_fd = tun.open_tun(cfg["iface"], cfg["address"], cfg["mtu"])

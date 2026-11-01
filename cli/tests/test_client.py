@@ -1,6 +1,8 @@
+import errno
 import http.server
 import json
 import os
+import socket
 import threading
 import time
 import urllib.request
@@ -290,6 +292,80 @@ def test_tun_collision_aborts_before_any_route_change(profile, monkeypatch):
         client.connect(profile[1])
     assert all("add" not in command and "del" not in command and "revert" not in command for command in calls)
     assert closed == ["socket"]
+
+
+@pytest.fixture
+def endpoint(profile, monkeypatch):
+    """Loopback-only endpoints: 127.0.0.2 silent, 127.0.0.3 a real responder, 127.0.0.4 nothing bound (ICMP refused)."""
+    sockets = []
+
+    def start(addresses, answering=()):
+        free = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        free.bind(("127.0.0.2", 0))
+        port = free.getsockname()[1]
+        free.close()
+        for ip in {"127.0.0.2", *answering}:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind((ip, port))
+            sockets.append(sock)
+            if ip in answering:
+                def answer(sock=sock):
+                    data, peer = sock.recvfrom(65535)
+                    reply, *_ = crypto.respond(crypto.unb64(profile[2]), data, {crypto.unb64(profile[3]): 0})
+                    sock.sendto(reply, peer)
+                threading.Thread(target=answer, daemon=True).start()
+        monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, (ip, port)) for ip in addresses])
+        monkeypatch.setattr(client, "PROBE_TIMEOUT", 0.3)
+        return {**profile[1], "server": f"example.test:{port}"}, port
+
+    yield start
+    for sock in sockets:
+        sock.close()
+
+
+def test_dead_first_record_is_skipped_for_the_one_that_answers(endpoint):
+    cfg, port = endpoint(["127.0.0.4", "127.0.0.2", "127.0.0.3", "127.0.0.3"], answering=("127.0.0.3",))
+    sock, ip = client.open_transport(cfg)
+    with sock:
+        assert ip == "127.0.0.3" and sock.getpeername() == ("127.0.0.3", port) and not sock.getblocking()
+
+
+def test_first_routable_record_is_used_when_none_answers(endpoint):
+    cfg, _port = endpoint(["127.0.0.4", "127.0.0.2"])
+    sock, ip = client.open_transport(cfg)
+    with sock:
+        assert ip == "127.0.0.4"
+
+
+def test_single_record_is_not_probed(profile, monkeypatch):
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("127.0.0.2", 9))])
+    monkeypatch.setattr(client, "_answers", lambda *_args: pytest.fail("probe"))
+    sock, ip = client.open_transport(profile[1])
+    sock.close()
+    assert ip == "127.0.0.2"
+
+
+def test_error_lists_every_unreachable_record(profile, monkeypatch):
+    class Unreachable:
+        def connect(self, _address):
+            raise OSError(errno.ENETUNREACH, "Network is unreachable")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, (ip, 51821)) for ip in ("192.0.2.1", "192.0.2.2")])
+    monkeypatch.setattr(client.socket, "socket", lambda *_args: Unreachable())
+    with pytest.raises(OSError, match=r"192\.0\.2\.1: Network.*192\.0\.2\.2: Network"):
+        client.open_transport(profile[1])
+
+
+def test_browser_mode_uses_the_same_endpoint_policy(profile, monkeypatch):
+    calls = []
+    monkeypatch.setattr(browser_client.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(browser_client, "open_transport", lambda cfg: calls.append(cfg) or (_ for _ in ()).throw(OSError("stop")))
+    with pytest.raises(OSError, match="stop"):
+        browser_client.connect_browser(profile[1])
+    assert calls == [profile[1]]
 
 
 def test_isolated_dns_excludes_host_stubs():
