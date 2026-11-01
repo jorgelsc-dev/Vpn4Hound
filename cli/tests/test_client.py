@@ -39,6 +39,26 @@ def test_invalid_imports_are_rejected_before_connect(profile, field, value):
         config.validate({"private_key": profile[1]["private_key"], "peers": []})
 
 
+@pytest.mark.parametrize("address", [
+    "127.0.0.1/8", "0.0.0.0/0", "0.0.0.0/24", "224.0.0.5/8", "169.254.1.1/16", "240.0.0.1/8", "255.255.255.255/8",
+    "10.77.0.0/24", "10.77.0.255/24", "10.77.0.2/7", "10.77.0.2/31", "10.77.0.2/32", "10.77.0.2", "fd00::2/64"])
+def test_unusable_peer_addresses_are_rejected(profile, address):
+    with pytest.raises(ValueError, match="Invalid peer"):
+        config.validate({**profile[1], "address": address})
+
+
+@pytest.mark.parametrize("dns", [["0.0.0.0"], ["127.0.0.53"], ["224.0.0.251"], ["255.255.255.255"], ["1.1.1.1"] * 5, [16843009], ["::1"]])
+def test_unusable_dns_is_rejected(profile, dns):
+    with pytest.raises(ValueError, match="Invalid peer"):
+        config.validate({**profile[1], "dns": dns})
+
+
+@pytest.mark.parametrize("address", ["10.77.0.2/24", "10.0.0.2/8", "172.16.0.5/30", "192.168.1.1/16"])
+def test_current_style_profiles_remain_valid(profile, address):
+    assert config.validate({**profile[1], "address": address, "dns": ["1.1.1.1", "10.77.0.1", "9.9.9.9", "8.8.8.8"]})["address"] == address
+    assert config.validate({**profile[1], "dns": "1.1.1.1"})["dns"] == "1.1.1.1"
+
+
 def test_large_profile_is_rejected(tmp_path):
     path = tmp_path / "large.json"
     path.write_bytes(b"x" * 65537)

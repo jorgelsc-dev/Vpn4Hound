@@ -73,7 +73,13 @@ def validate(client):
             raise ValueError
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,14}", client["iface"]):
             raise ValueError
-        if not isinstance(ipaddress.ip_interface(client["address"]), ipaddress.IPv4Interface):
+        interface = ipaddress.ip_interface(client["address"])
+        network = interface.network
+        # Same /8-/30 range the server allows for its subnet; the host must be assignable inside it.
+        if (not isinstance(interface, ipaddress.IPv4Interface) or not 8 <= network.prefixlen <= 30
+                or interface.ip in (network.network_address, network.broadcast_address)
+                or interface.ip.is_unspecified or interface.ip.is_loopback or interface.ip.is_multicast
+                or interface.ip.is_link_local or interface.ip.is_reserved):
             raise ValueError
         if type(client["mtu"]) is not int or not 576 <= client["mtu"] <= 65535:
             raise ValueError
@@ -84,8 +90,12 @@ def validate(client):
         dns = client.get("dns", [])
         if isinstance(dns, str):
             dns = [dns]
-        if not isinstance(dns, list) or any(not isinstance(ipaddress.ip_address(item), ipaddress.IPv4Address) for item in dns):
+        # At most 4 resolvers, as the server allows; they must be reachable through the tunnel.
+        if not isinstance(dns, list) or len(dns) > 4 or any(type(item) is not str for item in dns):
             raise ValueError
+        for item in map(ipaddress.IPv4Address, dns):
+            if item.is_unspecified or item.is_loopback or item.is_multicast or item.is_reserved:
+                raise ValueError
     except (ValueError, TypeError, AttributeError, KeyError):
         raise ValueError("Invalid peer JSON. Download a client profile from the server; never use server.json.") from None
     return {**client, "full_tunnel": True}
