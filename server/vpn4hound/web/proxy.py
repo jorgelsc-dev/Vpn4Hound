@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from ..mitm.proxy import matches, Proxy
 from ..mitm.tls import peek_hello
 from .capture import Body, headers_preview
+from .http_cache import HTTPCache
 
 HOP_HEADERS = {"connection", "proxy-connection", "proxy-authorization", "proxy-authenticate", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade"}
 
@@ -57,8 +58,8 @@ def failure_fields(exc):
     elif stage == "upstream_connect":
         note = "Could not connect to the destination on any resolved address. Check the host's route, firewall and destination availability."
     elif isinstance(exc, ssl.SSLCertVerificationError):
-        note = ("The destination's certificate is not trusted by this host. If Vpn4HoundCli is connected on this same PC, this proxy's own traffic goes through your MITM "
-                "and arrives re-signed by your CA: trust the public CA in the system store, or add the domain to the never-decrypt list. No insecure retry was attempted.")
+        note = ("The destination's certificate is not trusted by this proxy. Check the origin certificate, hostname and configured upstream CA file. "
+                "This proxy already trusts its own public MITM CA within its application context. No insecure retry was attempted.")
     else:
         note = "Upstream TLS failed. Check the origin certificate and protocol support. No insecure retry was attempted."
     return {"error": type(exc).__name__, "errorStage": stage, "errorNumber": number, "note": note}
@@ -119,9 +120,15 @@ class ProxyServer(ThreadingHTTPServer):
 
     def __init__(self, address, ca, captures, connector, domains=(), all_domains=False, upstream_ctx=None):
         self.ca, self.captures, self.connector = ca, captures, connector
+        self.cache = HTTPCache()
         self.body_limit = 65536
         self.domains, self.all_domains = {domain.lower().strip(".") for domain in domains}, all_domains
         self.upstream_ctx = upstream_ctx or ssl.create_default_context()
+        # When this host also runs the CLI, our upstream connection can pass
+        # through this server's transparent MITM. Trust that owned authority
+        # in this proxy's context only; the transparent hop still verifies
+        # the origin using its normal upstream trust. No system store changes.
+        self.upstream_ctx.load_verify_locations(cadata=self.ca.pem.decode("ascii"))
         self.upstream_ctx.set_alpn_protocols(["http/1.1"])
         self.bypass = set()  # never-decrypt names: tunnelled even when every domain is in scope
         super().__init__(address, ProxyHandler)
@@ -255,6 +262,20 @@ class ProxyHandler(BaseHTTPRequestHandler):
             if self.rfile.read(2) != b"\r\n":
                 raise ValueError("Invalid chunk terminator.")
 
+    def _send_cached(self, entry, marker):
+        self.send_response(entry.status, entry.reason)
+        for name, value in entry.headers:
+            lowered = name.lower()
+            if lowered in HOP_HEADERS or lowered in {"content-length", "age"}:
+                continue
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(entry.body)))
+        self.send_header("Age", str(max(0, int(time.time() - entry.stored_at))))
+        self.send_header("X-Vpn4Hound-Cache", marker)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(entry.body)
+
     def _forward(self):
         if self.headers.get("Upgrade", "").lower() == "websocket":
             return self._upgrade_websocket()
@@ -264,6 +285,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
                "requestHeaders": headers_preview(self.headers.items()), "responseHeaders": []}
         upstream = None
         sent_headers = False
+        cache_key = None
+        stale_entry = None
+        cache_body = bytearray()
+        cache_overflow = False
         try:
             tls_target = getattr(self, "tls_target", None)
             url = self.path
@@ -275,10 +300,26 @@ class ProxyHandler(BaseHTTPRequestHandler):
             if not tls_target and parsed.scheme != "http":
                 raise ValueError("Use CONNECT for HTTPS.")
             row["url"] = urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", parsed.query, ""))
+            cacheable_request = HTTPCache.request_allowed(self.command, self.headers)
+            if cacheable_request:
+                cache_key = HTTPCache.make_key(parsed.scheme, host, port, parsed.path or "/", parsed.query)
+                cached, fresh = self.server.cache.lookup(cache_key)
+                if cached is not None and fresh:
+                    self._send_cached(cached, "HIT")
+                    row.update(status=cached.status, responseHeaders=headers_preview(cached.headers), mode="HTTP cache hit")
+                    resp_body.feed(cached.body)
+                    sent_headers = True
+                    return
+                stale_entry = cached
             body, chunked = self._body(req_body)
             connection_fields = {part.strip().lower() for part in self.headers.get("Connection", "").split(",")}
             headers = {name: value for name, value in self.headers.items()
                        if name.lower() not in HOP_HEADERS | connection_fields | {"host", "expect"}}
+            if stale_entry is not None:
+                if stale_entry.etag:
+                    headers["If-None-Match"] = stale_entry.etag
+                if stale_entry.last_modified:
+                    headers["If-Modified-Since"] = stale_entry.last_modified
             headers["Host"] = f"{host}:{port}" if port != (443 if tls_target else 80) else host
             headers["Connection"] = "close"
             upstream = http.client.HTTPConnection(host, port, timeout=self.timeout)
@@ -287,11 +328,20 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 upstream.sock = self.server.upstream_ctx.wrap_socket(upstream.sock, server_hostname=host)
             upstream.request(self.command, (parsed.path or "/") + ("?" + parsed.query if parsed.query else ""), body=body, headers=headers, encode_chunked=chunked)
             response = upstream.getresponse()
+            if response.status == 304 and stale_entry is not None:
+                response.read()
+                refreshed = self.server.cache.revalidated(stale_entry, response.getheaders())
+                self._send_cached(refreshed, "REVALIDATED")
+                row.update(status=refreshed.status, responseHeaders=headers_preview(refreshed.headers), mode="HTTP cache revalidated")
+                resp_body.feed(refreshed.body)
+                sent_headers = True
+                return
             row["status"] = response.status
-            row["responseHeaders"] = headers_preview(response.getheaders())
+            response_headers = response.getheaders()
+            row["responseHeaders"] = headers_preview(response_headers)
             self.send_response(response.status, response.reason)
             response_connection_fields = {part.strip().lower() for part in response.getheader("Connection", "").split(",")}
-            for name, value in response.getheaders():
+            for name, value in response_headers:
                 if name.lower() not in HOP_HEADERS | response_connection_fields:
                     self.send_header(name, value)
             self.send_header("Connection", "close")
@@ -299,7 +349,13 @@ class ProxyHandler(BaseHTTPRequestHandler):
             sent_headers = True
             while data := response.read(65536):
                 resp_body.feed(data)
+                if cacheable_request and not cache_overflow:
+                    cache_body.extend(data)
+                    if len(cache_body) > self.server.cache.object_limit:
+                        cache_overflow = True
                 self.wfile.write(data)
+            if cacheable_request and not cache_overflow:
+                self.server.cache.store(cache_key, response.status, response.reason, response_headers, bytes(cache_body))
         except (OSError, ValueError, http.client.HTTPException) as exc:
             row.update(failure_fields(exc) if isinstance(exc, OSError) else {"error": type(exc).__name__})
             if not sent_headers:
