@@ -368,6 +368,64 @@ def test_browser_mode_uses_the_same_endpoint_policy(profile, monkeypatch):
     assert calls == [profile[1]]
 
 
+@pytest.fixture
+def dns_calls(monkeypatch):
+    """Records resolvectl calls; `fail` names the subcommand that errors, as a stopped or refusing resolved would."""
+    state = {"calls": [], "fail": None}
+
+    def sh(*args, check=True):
+        state["calls"].append(args)
+        if args[0] == "resolvectl" and args[1] == state["fail"]:
+            raise RuntimeError(f"{' '.join(args)}: Unit dbus-org.freedesktop.resolve1.service not found.")
+        return "[]" if "-j" in args else ""
+
+    monkeypatch.setattr(client.tun, "sh", sh)
+    monkeypatch.setattr(client.shutil, "which", lambda *_args: "/bin/resolvectl")
+    return state
+
+
+def test_missing_resolvectl_falls_back_without_running_it(profile, dns_calls, monkeypatch, caplog):
+    monkeypatch.setattr(client.shutil, "which", lambda *_args: None)
+    undo = []
+    client._configure_dns(profile[1], undo)
+    assert dns_calls["calls"] == [] and undo == [] and "current resolver" in caplog.text
+
+
+def test_installed_but_stopped_resolved_falls_back_without_aborting(profile, dns_calls, caplog):
+    dns_calls["fail"] = "status"
+    undo = []
+    client._configure_dns(profile[1], undo)
+    assert [call[1] for call in dns_calls["calls"]] == ["status"] and undo == []
+    assert "systemd-resolved is not available" in caplog.text
+
+
+def test_working_resolved_is_configured_and_queued_for_revert(profile, dns_calls):
+    undo = []
+    client._configure_dns({**profile[1], "dns": "10.77.0.1"}, undo)
+    assert [call[1:] for call in dns_calls["calls"]] == [("status",), ("dns", "vpn4h1", "10.77.0.1"), ("domain", "vpn4h1", "~."), ("default-route", "vpn4h1", "yes")]
+    assert undo == [["resolvectl", "revert", "vpn4h1"]]
+
+
+@pytest.mark.parametrize("failing", ["dns", "domain", "default-route"])
+def test_partial_dns_failure_is_reported_as_dns_and_still_reverted(profile, dns_calls, monkeypatch, failing):
+    dns_calls["fail"] = failing
+    monkeypatch.setattr(client.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(client.socket, "getaddrinfo", lambda *_args: [(None, None, None, None, ("192.0.2.44", 51821))])
+    monkeypatch.setattr(client.signal, "signal", lambda *_args: None)
+
+    class Socket:
+        connect = setblocking = close = lambda *_args: None
+
+    monkeypatch.setattr(client.socket, "socket", lambda *_args: Socket())
+    monkeypatch.setattr(client.tun, "open_tun", lambda *_args: 123)
+    monkeypatch.setattr(client.os, "close", lambda _fd: None)
+    with pytest.raises(RuntimeError, match="DNS configuration through systemd-resolved failed"):
+        client.connect(profile[1])
+    calls = [call for call in dns_calls["calls"] if call[0] == "resolvectl"]
+    assert calls[-1] == ("resolvectl", "revert", "vpn4h1")
+    assert ("ip", "-4", "rule", "del", "pref", "2", "iif", "lo", "lookup", "51820") in dns_calls["calls"]
+
+
 def test_isolated_dns_excludes_host_stubs():
     assert browser_client.dns_servers({"dns": ["127.0.0.53", "198.18.0.1", "::1"]}) == ["198.18.0.1"]
     assert browser_client.dns_servers({"dns": ["127.0.0.53"]}) == ["1.1.1.1", "9.9.9.9"]

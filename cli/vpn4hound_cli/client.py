@@ -139,6 +139,29 @@ def open_transport(cfg: dict):
     return fallback
 
 
+def _configure_dns(cfg: dict, undo: list) -> None:
+    # Never rewrite resolv.conf. resolved's per-link settings disappear
+    # when this temporary TUN closes, with an explicit revert on exit.
+    if not shutil.which("resolvectl"):
+        log.warning("DNS uses your current resolver through the tunnel. If it is LAN-only, configure a reachable DNS server in your resolver.")
+        return
+    try:
+        tun.sh("resolvectl", "status")  # installed is not running: probe that resolved answers
+    except RuntimeError as exc:
+        log.warning("systemd-resolved is not available (%s). DNS uses your current resolver through the tunnel; configure a reachable DNS server there.", exc)
+        return
+    dns = cfg.get("dns") or ["1.1.1.1", "9.9.9.9"]
+    if isinstance(dns, str):
+        dns = [dns]
+    undo.append(["resolvectl", "revert", cfg["iface"]])  # queued first so a partial setup is always reverted
+    try:
+        tun.sh("resolvectl", "dns", cfg["iface"], *dns)
+        tun.sh("resolvectl", "domain", cfg["iface"], "~.")
+        tun.sh("resolvectl", "default-route", cfg["iface"], "yes")
+    except RuntimeError as exc:
+        raise RuntimeError(f"DNS configuration through systemd-resolved failed (the tunnel itself was not at fault): {exc}") from exc
+
+
 def connect(cfg: dict) -> None:
     if os.geteuid() != 0:
         raise PermissionError("VPN requires root for TUN and temporary routes.")
@@ -169,18 +192,7 @@ def connect(cfg: dict) -> None:
         for args in commands:
             tun.sh(*args)
             undo.append(["del" if arg == "add" else arg for arg in args])
-        # Never rewrite resolv.conf. resolved's per-link settings disappear
-        # when this temporary TUN closes, with an explicit revert on exit.
-        dns = cfg.get("dns") or ["1.1.1.1", "9.9.9.9"]
-        if isinstance(dns, str):
-            dns = [dns]
-        if shutil.which("resolvectl"):
-            undo.append(["resolvectl", "revert", cfg["iface"]])
-            tun.sh("resolvectl", "dns", cfg["iface"], *dns)
-            tun.sh("resolvectl", "domain", cfg["iface"], "~.")
-            tun.sh("resolvectl", "default-route", cfg["iface"], "yes")
-        else:
-            log.warning("DNS uses your current resolver through the tunnel. If it is LAN-only, configure a reachable DNS server in your resolver.")
+        _configure_dns(cfg, undo)
         done = []
         for s in (signal.SIGINT, signal.SIGTERM):
             signal.signal(s, lambda *_: done.append(1))
