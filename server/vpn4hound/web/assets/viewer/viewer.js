@@ -25477,7 +25477,15 @@ var NP = 1920, PP = [
 				fields: ["listen", "subnet"],
 				title: "Listener"
 			},
-			{ t: "peerstatus" }
+			{ t: "peerstatus" },
+			{
+				t: "doc",
+				kind: "policy"
+			},
+			{
+				t: "ops",
+				kind: "changes"
+			}
 		]
 	},
 	{
@@ -25489,20 +25497,27 @@ var NP = 1920, PP = [
 		host: "server",
 		x: 950,
 		y: 215,
-		panels: [{
-			t: "info",
-			title: "Isolated network",
-			rows: ({ state: e }) => [
-				["Namespace", e?.services?.vpn?.networkNamespace || "starts with the listener"],
-				["Server IP", e?.server?.server_ip || "—"],
-				["Host routing", "unchanged"]
-			]
-		}, {
-			t: "form",
-			group: "server",
-			fields: ["iface", "mtu"],
-			title: "Tunnel interface"
-		}]
+		panels: [
+			{
+				t: "info",
+				title: "Isolated network",
+				rows: ({ state: e }) => [
+					["Namespace", e?.services?.vpn?.networkNamespace || "starts with the listener"],
+					["Server IP", e?.server?.server_ip || "—"],
+					["Host routing", "unchanged"]
+				]
+			},
+			{
+				t: "form",
+				group: "server",
+				fields: ["iface", "mtu"],
+				title: "Tunnel interface"
+			},
+			{
+				t: "doc",
+				kind: "dns"
+			}
+		]
 	},
 	{
 		id: "05",
@@ -25531,6 +25546,10 @@ var NP = 1920, PP = [
 					"upstream_cafile"
 				],
 				title: "TLS scope"
+			},
+			{
+				t: "ops",
+				kind: "ca"
 			},
 			{
 				t: "open",
@@ -25609,19 +25628,26 @@ var NP = 1920, PP = [
 		host: "server",
 		x: 790,
 		y: 510,
-		panels: [{
-			t: "info",
-			title: "Capture",
-			rows: ({ diag: e }) => [
-				["Running", e?.capture?.running ? "yes" : "no"],
-				["Paused", e?.capture?.paused ? "yes" : "no"],
-				["Writer database", e?.capture?.database || "—"]
-			]
-		}, {
-			t: "open",
-			label: "Open packets",
-			source: "packets"
-		}]
+		panels: [
+			{
+				t: "info",
+				title: "Capture",
+				rows: ({ diag: e }) => [
+					["Running", e?.capture?.running ? "yes" : "no"],
+					["Paused", e?.capture?.paused ? "yes" : "no"],
+					["Writer database", e?.capture?.database || "—"]
+				]
+			},
+			{
+				t: "ops",
+				kind: "evidence"
+			},
+			{
+				t: "open",
+				label: "Open packets",
+				source: "packets"
+			}
+		]
 	},
 	{
 		id: "10",
@@ -25638,6 +25664,22 @@ var NP = 1920, PP = [
 				group: "web",
 				fields: ["packets_db"],
 				title: "Packet database"
+			},
+			{
+				t: "info",
+				title: "Storage quotas",
+				rows: ({ diag: e }) => {
+					let t = e?.storage;
+					if (!t) return [["Storage", "waiting for diagnostics"]];
+					let n = (e, t) => [e, t ? `${zP(t.bytes)}${t.quotaBytes ? " / " + zP(t.quotaBytes) + ` (${t.percent}%)` : ""}` : "—"];
+					return [
+						n("Total traffic data", t.total),
+						n("Packets SQLite", t.packetDb),
+						n("MITM SQLite", t.mitmDb),
+						n("Evidence", t.evidence),
+						["HTTP cache (memory)", t.httpCache ? `${zP(t.httpCache.bytes)} / ${zP(t.httpCache.quotaBytes)}` : "—"]
+					];
+				}
 			},
 			{ t: "datastore" },
 			{
@@ -25663,7 +25705,8 @@ var NP = 1920, PP = [
 				fields: [
 					"retain_bodies",
 					"body_limit",
-					"record_limit"
+					"record_limit",
+					"db_quota_mb"
 				],
 				title: "Retention"
 			},
@@ -25700,16 +25743,27 @@ var NP = 1920, PP = [
 		host: "server",
 		x: 950,
 		y: 800,
-		panels: [{
-			t: "form",
-			group: "web",
-			fields: ["port"],
-			title: "This panel"
-		}, {
-			t: "open",
-			label: "Open traffic table",
-			source: "all"
-		}]
+		panels: [
+			{
+				t: "form",
+				group: "web",
+				fields: ["port"],
+				title: "This panel"
+			},
+			{
+				t: "ops",
+				kind: "sessions"
+			},
+			{
+				t: "ops",
+				kind: "audit"
+			},
+			{
+				t: "open",
+				label: "Open traffic table",
+				source: "all"
+			}
+		]
 	},
 	{
 		id: "14",
@@ -25723,7 +25777,15 @@ var NP = 1920, PP = [
 		panels: [
 			{ t: "init" },
 			{ t: "peers" },
-			{ t: "ca" }
+			{ t: "ca" },
+			{
+				t: "ops",
+				kind: "snapshots"
+			},
+			{
+				t: "ops",
+				kind: "changes"
+			}
 		]
 	},
 	{
@@ -26026,6 +26088,14 @@ var WP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), G
 				min: 1,
 				max: 256,
 				...qP
+			},
+			db_quota_mb: {
+				label: "MITM database quota (MiB)",
+				type: "number",
+				min: 16,
+				max: 1048576,
+				hint: "Oldest metadata, then oldest bodies, are evicted above this size",
+				...JP
 			},
 			record_limit: {
 				label: "Records retained",
@@ -27097,28 +27167,461 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			]);
 		};
 	}
-}, lI = { class: "v4h-drawer" }, uI = { class: "v4h-drawer-head" }, dI = { class: "v4h-badge" }, fI = { class: "v4h-grow" }, pI = { class: "v4h-muted" }, mI = { class: "v4h-statusline" }, hI = { class: "v4h-muted v4h-mono" }, gI = {
-	key: 0,
-	class: "v4h-alert-line"
-}, _I = {
-	key: 4,
-	class: "v4h-panel"
-}, vI = { class: "v4h-panel-head" }, yI = { class: "v4h-actions" }, bI = { class: "v4h-muted v4h-note" }, xI = {
-	key: 5,
-	class: "v4h-panel"
-}, SI = { class: "v4h-panel-head" }, CI = { class: "v4h-kv" }, wI = {
-	key: 6,
-	class: "v4h-panel"
-}, TI = {
+}, lI = { class: "v4h-panel" }, uI = { class: "v4h-panel-head" }, dI = { class: "v4h-muted" }, fI = { class: "v4h-actions" }, pI = { class: "v4h-pre" }, mI = { class: "v4h-pre" }, hI = {
+	__name: "DocPanel",
+	props: { kind: String },
+	setup(e) {
+		let t = e, n = {
+			policy: {
+				path: "/api/manage/policy",
+				file: "policy.json",
+				title: "Security policy",
+				note: "Per-device rules enforced on peer egress within 3 s. New rules apply to new flows; terminate: true also cuts existing ones. Invalid documents never replace the active policy.",
+				example: {
+					default: "allow",
+					groups: { kids: ["phone"] },
+					rules: [{
+						id: "no-smb",
+						priority: 100,
+						action: "drop",
+						peers: ["@kids"],
+						proto: ["tcp"],
+						ports: [[445, 445]],
+						reason: "block SMB"
+					}, {
+						id: "lan-ok",
+						priority: 90,
+						action: "allow",
+						peers: ["phone"],
+						dst: ["192.168.0.0/16"]
+					}]
+				}
+			},
+			dns: {
+				path: "/api/manage/dns",
+				file: "dns.json",
+				title: "Server DNS",
+				note: "Answers UDP 53 on the server VPN address. Peers get <peer>.<suffix> records automatically; the private zone never goes upstream. Set Default client DNS to the server IP so new peers use it.",
+				example: {
+					enabled: !0,
+					suffix: "vpn4hound.internal",
+					upstreams: ["1.1.1.1", "9.9.9.9"],
+					timeout: 2,
+					block_rebinding: !0,
+					records: [{
+						name: "nas.vpn4hound.internal",
+						type: "A",
+						value: "10.77.0.50",
+						ttl: 300
+					}],
+					rules: [{
+						suffix: "ads.example",
+						action: "deny",
+						priority: 100
+					}, {
+						suffix: "corp.example",
+						action: "upstream",
+						upstream: "10.0.0.53"
+					}]
+				}
+			}
+		}, r = X(() => n[t.kind]), i = /* @__PURE__ */ F(""), a = /* @__PURE__ */ F(null), o = /* @__PURE__ */ F(""), s = /* @__PURE__ */ F(null), c = /* @__PURE__ */ F(!1), l = /* @__PURE__ */ F("");
+		function u() {
+			try {
+				return l.value = "", JSON.parse(i.value || "{}");
+			} catch (e) {
+				return l.value = "Invalid JSON: " + e.message, null;
+			}
+		}
+		async function d() {
+			try {
+				let e = await qD(r.value.path);
+				i.value = JSON.stringify(e.document || {}, null, 2), a.value = e.active ?? null;
+			} catch (e) {
+				YD(e.message, "error");
+			}
+		}
+		async function f(e) {
+			let t = u();
+			if (t) {
+				c.value = !0;
+				try {
+					e === "apply" ? (s.value = await qD(r.value.path, { document: t }), YD(s.value.message || "Saved.", "success")) : e === "simulate" ? s.value = await qD("/api/manage/policy/simulate", { document: t }) : (s.value = await qD("/api/manage/changes", {
+						file: r.value.file,
+						document: t,
+						reason: o.value
+					}), YD(`Staged ${s.value.id}. Activate it in Staged changes.`, "success"));
+				} catch (e) {
+					YD(e.message, "error");
+				}
+				c.value = !1, e === "apply" && d();
+			}
+		}
+		let p = () => {
+			i.value = JSON.stringify(r.value.example, null, 2);
+		};
+		return Xi(d), (t, n) => {
+			let m = H("v-btn"), h = H("v-textarea"), g = H("v-text-field");
+			return W(), G("section", lI, [
+				K("div", uI, [K("h3", null, P(r.value.title), 1), q(m, {
+					size: "x-small",
+					variant: "text",
+					onClick: d
+				}, {
+					default: B(() => [...n[5] ||= [J("Reload", -1)]]),
+					_: 1
+				})]),
+				K("p", dI, P(r.value.note), 1),
+				q(h, {
+					modelValue: i.value,
+					"onUpdate:modelValue": n[0] ||= (e) => i.value = e,
+					label: r.value.file,
+					rows: "10",
+					"auto-grow": "",
+					class: "v4h-mono",
+					spellcheck: "false",
+					"error-messages": l.value,
+					onBlur: u
+				}, null, 8, [
+					"modelValue",
+					"label",
+					"error-messages"
+				]),
+				q(g, {
+					modelValue: o.value,
+					"onUpdate:modelValue": n[1] ||= (e) => o.value = e,
+					label: "Reason (recorded with staged changes)",
+					density: "compact"
+				}, null, 8, ["modelValue"]),
+				K("div", fI, [
+					q(m, {
+						color: "primary",
+						loading: c.value,
+						onClick: n[2] ||= (e) => f("stage")
+					}, {
+						default: B(() => [...n[6] ||= [J("Stage + watchdog", -1)]]),
+						_: 1
+					}, 8, ["loading"]),
+					q(m, {
+						loading: c.value,
+						onClick: n[3] ||= (e) => f("apply")
+					}, {
+						default: B(() => [...n[7] ||= [J("Apply now", -1)]]),
+						_: 1
+					}, 8, ["loading"]),
+					e.kind === "policy" ? (W(), hs(m, {
+						key: 0,
+						loading: c.value,
+						onClick: n[4] ||= (e) => f("simulate")
+					}, {
+						default: B(() => [...n[8] ||= [J("Simulate", -1)]]),
+						_: 1
+					}, 8, ["loading"])) : Ts("", !0),
+					q(m, {
+						variant: "text",
+						onClick: p
+					}, {
+						default: B(() => [...n[9] ||= [J("Insert example", -1)]]),
+						_: 1
+					})
+				]),
+				n[12] ||= K("p", { class: "v4h-muted v4h-note" }, "Stage + watchdog: validated, then activated manually with a 30 s health window that rolls back automatically. Apply now: snapshot only.", -1),
+				s.value ? (W(), G(U, { key: 0 }, [n[10] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Result")], -1), K("pre", pI, P(JSON.stringify(s.value, null, 2)), 1)], 64)) : Ts("", !0),
+				a.value ? (W(), G(U, { key: 1 }, [n[11] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Running server")], -1), K("pre", mI, P(JSON.stringify(a.value, null, 2)), 1)], 64)) : Ts("", !0)
+			]);
+		};
+	}
+}, gI = { class: "v4h-panel" }, _I = { class: "v4h-panel-head" }, vI = {
+	key: 1,
+	class: "v4h-muted"
+}, yI = { class: "v4h-kv" }, bI = { class: "v4h-muted" }, xI = { class: "v4h-pre" }, SI = { class: "v4h-fields" }, CI = { class: "v4h-actions" }, wI = {
 	key: 0,
 	class: "v4h-muted"
-}, EI = { class: "v4h-kv" }, DI = { class: "v4h-fields" }, OI = { class: "v4h-actions" }, kI = {
-	key: 11,
+}, TI = { class: "v4h-kv" }, EI = {
+	key: 0,
+	class: "v4h-muted"
+}, DI = { class: "v4h-kv" }, OI = { class: "v4h-fields" }, kI = { class: "v4h-actions" }, AI = { class: "v4h-kv" }, jI = {
+	key: 4,
+	class: "v4h-pre"
+}, MI = { class: "v4h-pre" }, NI = { class: "v4h-actions" }, PI = {
+	__name: "OpsPanel",
+	props: { kind: String },
+	setup(e) {
+		let t = e, n = {
+			changes: "Staged changes & watchdog",
+			evidence: "Evidence (PCAP)",
+			snapshots: "Configuration snapshots",
+			sessions: "Sessions & invites",
+			audit: "Audit log",
+			ca: "CA rotation"
+		}, r = /* @__PURE__ */ F(null), i = /* @__PURE__ */ F(!1), a = /* @__PURE__ */ F(""), o = /* @__PURE__ */ F("analyst"), s = /* @__PURE__ */ Yt({
+			reason: "",
+			peer: "",
+			format: "pcapng",
+			redaction: "payload",
+			alert_id: ""
+		}), c = (e) => e ? new Date(typeof e == "number" ? e * 1e3 : Date.parse(e)).toLocaleString() : "—", l = (e) => e >= 1048576 ? (e / 1048576).toFixed(1) + " MiB" : ((e || 0) / 1024).toFixed(1) + " KiB", u = {
+			changes: "/api/manage/changes",
+			evidence: "/api/manage/evidence",
+			snapshots: "/api/manage/snapshots",
+			sessions: "/api/manage/sessions",
+			audit: "/api/manage/audit?limit=100",
+			ca: "/api/manage/ca"
+		};
+		async function d() {
+			try {
+				r.value = await qD(u[t.kind]);
+			} catch (e) {
+				r.value = null, YD(e.message, "error");
+			}
+		}
+		async function f(e, t, n) {
+			if (n && !window.confirm(n)) return null;
+			i.value = !0;
+			try {
+				let n = await qD(e, t);
+				return YD(n.message || "Done.", "success"), await d(), lO("state"), n;
+			} catch (e) {
+				return YD(e.message, "error"), null;
+			} finally {
+				i.value = !1;
+			}
+		}
+		let p = (e) => f("/api/manage/changes/activate", {
+			id: e,
+			confirm: "activate"
+		}, `Activate ${e}? The watchdog rolls it back if health checks fail within 30 s.`), m = (e) => f("/api/manage/snapshots/restore", {
+			id: e,
+			confirm: "restore"
+		}, `Restore snapshot ${e}? The current state is snapshotted first; restart services afterwards.`), h = (e) => f("/api/manage/evidence/delete", {
+			id: e,
+			confirm: "delete"
+		}, `Delete evidence ${e}? This cannot be undone.`), g = (e) => f("/api/manage/sessions/revoke", {
+			id: e,
+			confirm: "revoke"
+		}, e === "others" ? "Revoke every other session and pending invite?" : "Revoke this session?"), _ = (e) => f("/api/manage/ca", {
+			step: e,
+			confirm: "rotate"
+		}, `CA rotation: ${e}? Clients must trust the new CA before activation.`);
+		async function v() {
+			let e = {
+				reason: s.reason,
+				format: s.format,
+				redaction: s.redaction
+			};
+			s.peer && (e.peer = s.peer), s.alert_id && (e.alert_id = s.alert_id), await f("/api/manage/evidence", e);
+		}
+		async function y() {
+			let e = await f("/api/manage/sessions", { role: o.value });
+			e && (a.value = location.origin + e.path);
+		}
+		return Xi(d), (t, u) => {
+			let f = H("v-btn"), b = H("v-alert"), x = H("v-text-field"), S = H("v-select");
+			return W(), G("section", gI, [K("div", _I, [K("h3", null, P(n[e.kind]), 1), q(f, {
+				size: "x-small",
+				variant: "text",
+				onClick: d
+			}, {
+				default: B(() => [...u[10] ||= [J("Refresh", -1)]]),
+				_: 1
+			})]), e.kind === "changes" ? (W(), G(U, { key: 0 }, [
+				r.value?.window ? (W(), hs(b, {
+					key: 0,
+					type: r.value.window.state === "rolled_back" ? "error" : r.value.window.state === "passed" ? "success" : "info",
+					variant: "tonal",
+					density: "compact",
+					class: "mb-3"
+				}, {
+					default: B(() => [J(P(r.value.window.file) + " · " + P(r.value.window.state) + P(r.value.window.reason_failed ? " — " + r.value.window.reason_failed : "") + " · snapshot " + P(r.value.window.snapshot), 1)]),
+					_: 1
+				}, 8, ["type"])) : Ts("", !0),
+				r.value?.staged?.length ? Ts("", !0) : (W(), G("p", vI, "Nothing staged. Use “Stage + watchdog” in the Security policy or Server DNS cards.")),
+				K("dl", yI, [(W(!0), G(U, null, fa(r.value?.staged, (e) => (W(), G(U, { key: e.id }, [K("dt", null, P(e.file), 1), K("dd", null, [J(P(e.id) + " · " + P(e.reason || "no reason") + " ", 1), q(f, {
+					size: "x-small",
+					color: "primary",
+					loading: i.value,
+					onClick: (t) => p(e.id)
+				}, {
+					default: B(() => [...u[11] ||= [J("Activate", -1)]]),
+					_: 1
+				}, 8, ["loading", "onClick"])])], 64))), 128))]),
+				K("details", null, [K("summary", bI, "History (" + P(r.value?.history?.length || 0) + ")", 1), K("pre", xI, P((r.value?.history || []).map((e) => `${c(e.time)}  ${e.event}  ${e.file || ""}  ${e.id || ""}  ${e.result || ""}`).join("\n")), 1)]),
+				u[12] ||= K("p", { class: "v4h-muted v4h-note" }, "Optional probes: watchdog.json in the configuration home, {\"tcp\": [\"host:port\"], \"https\": [\"https://host/\"]}. Only probes that passed before activation count.", -1)
+			], 64)) : e.kind === "evidence" ? (W(), G(U, { key: 1 }, [
+				K("div", SI, [
+					q(x, {
+						modelValue: s.reason,
+						"onUpdate:modelValue": u[0] ||= (e) => s.reason = e,
+						label: "Reason"
+					}, null, 8, ["modelValue"]),
+					q(S, {
+						modelValue: s.peer,
+						"onUpdate:modelValue": u[1] ||= (e) => s.peer = e,
+						items: ["", ...(L(oO).state?.peers || []).map((e) => e.name)],
+						label: "Peer (blank = all)"
+					}, null, 8, ["modelValue", "items"]),
+					q(S, {
+						modelValue: s.format,
+						"onUpdate:modelValue": u[2] ||= (e) => s.format = e,
+						items: ["pcapng", "pcap"],
+						label: "Format"
+					}, null, 8, ["modelValue"]),
+					q(S, {
+						modelValue: s.redaction,
+						"onUpdate:modelValue": u[3] ||= (e) => s.redaction = e,
+						items: ["payload", "none"],
+						label: "Redaction",
+						hint: "payload zeroes transport data, keeps headers",
+						"persistent-hint": ""
+					}, null, 8, ["modelValue"]),
+					q(x, {
+						modelValue: s.alert_id,
+						"onUpdate:modelValue": u[4] ||= (e) => s.alert_id = e,
+						label: "Alert id (optional)"
+					}, null, 8, ["modelValue"])
+				]),
+				K("div", CI, [q(f, {
+					color: "primary",
+					loading: i.value,
+					disabled: !L(oO).state?.services?.vpn?.running,
+					onClick: v
+				}, {
+					default: B(() => [...u[13] ||= [J("Seal 30 s before + 60 s after", -1)]]),
+					_: 1
+				}, 8, ["loading", "disabled"])]),
+				r.value?.evidence?.length ? Ts("", !0) : (W(), G("p", wI, "No evidence sealed yet.")),
+				K("dl", TI, [(W(!0), G(U, null, fa(r.value?.evidence, (e) => (W(), G(U, { key: e.id }, [K("dt", null, P(c(e.trigger)), 1), K("dd", null, [
+					J(P(e.packets) + " pkts · " + P(l(e.bytes)) + " · " + P(e.format || "pcap") + P(e.truncated ? " · truncated" : "") + " · " + P(e.reason) + " ", 1),
+					q(f, {
+						size: "x-small",
+						variant: "text",
+						href: `/api/manage/evidence/${e.id}.${e.format || "pcap"}`,
+						download: `${e.id}.${e.format || "pcap"}`
+					}, {
+						default: B(() => [...u[14] ||= [J("Download", -1)]]),
+						_: 1
+					}, 8, ["href", "download"]),
+					q(f, {
+						size: "x-small",
+						variant: "text",
+						color: "error",
+						onClick: (t) => h(e.id)
+					}, {
+						default: B(() => [...u[15] ||= [J("Delete", -1)]]),
+						_: 1
+					}, 8, ["onClick"])
+				])], 64))), 128))]),
+				u[16] ||= K("p", { class: "v4h-muted v4h-note" }, "Needs the listener running. Files are hashed (SHA-256 in the manifest); downloads are re-verified and audited. When the quota is full new captures are refused, never rotated.", -1)
+			], 64)) : e.kind === "snapshots" ? (W(), G(U, { key: 2 }, [
+				r.value?.snapshots?.length ? Ts("", !0) : (W(), G("p", EI, "No snapshots yet; one is taken before every configuration change.")),
+				K("dl", DI, [(W(!0), G(U, null, fa(r.value?.snapshots, (e) => (W(), G(U, { key: e.id }, [K("dt", null, P(c(e.created)), 1), K("dd", null, [J(P(e.reason) + " · " + P(e.author) + " · " + P(Object.keys(e.files || {}).length) + " files ", 1), q(f, {
+					size: "x-small",
+					variant: "text",
+					loading: i.value,
+					onClick: (t) => m(e.id)
+				}, {
+					default: B(() => [...u[17] ||= [J("Restore", -1)]]),
+					_: 1
+				}, 8, ["loading", "onClick"])])], 64))), 128))]),
+				u[18] ||= K("p", { class: "v4h-muted v4h-note" }, "Without the panel: Vpn4HoundServer snapshots list | restore ID. The CA and the TLS key log are never snapshotted.", -1)
+			], 64)) : e.kind === "sessions" ? (W(), G(U, { key: 3 }, [
+				K("div", OI, [q(S, {
+					modelValue: o.value,
+					"onUpdate:modelValue": u[5] ||= (e) => o.value = e,
+					items: [
+						"analyst",
+						"operator",
+						"auditor",
+						"admin"
+					],
+					label: "Invite role"
+				}, null, 8, ["modelValue"])]),
+				K("div", kI, [q(f, {
+					color: "primary",
+					loading: i.value,
+					onClick: y
+				}, {
+					default: B(() => [...u[19] ||= [J("Create one-time invite (10 min)", -1)]]),
+					_: 1
+				}, 8, ["loading"]), q(f, { onClick: u[6] ||= (e) => g("others") }, {
+					default: B(() => [...u[20] ||= [J("Revoke all others", -1)]]),
+					_: 1
+				})]),
+				a.value ? (W(), hs(x, {
+					key: 0,
+					"model-value": a.value,
+					label: "Invite URL (shown once)",
+					readonly: "",
+					class: "v4h-mono"
+				}, null, 8, ["model-value"])) : Ts("", !0),
+				K("dl", AI, [(W(!0), G(U, null, fa(r.value?.sessions, (e) => (W(), G(U, { key: e.id }, [K("dt", null, P(e.role) + P(e.current ? " (you)" : ""), 1), K("dd", null, [J(P(e.id) + " · seen " + P(c(e.seen)) + " ", 1), e.current ? Ts("", !0) : (W(), hs(f, {
+					key: 0,
+					size: "x-small",
+					variant: "text",
+					onClick: (t) => g(e.id)
+				}, {
+					default: B(() => [...u[21] ||= [J("Revoke", -1)]]),
+					_: 1
+				}, 8, ["onClick"]))])], 64))), 128))]),
+				u[22] ||= K("p", { class: "v4h-muted v4h-note" }, "operator: telemetry, evidence, start/stop · analyst: telemetry, evidence · auditor: telemetry, audit log. Optional MFA: set VPN4HOUND_MFA_SECRET before launching.", -1)
+			], 64)) : e.kind === "audit" ? (W(), G("pre", jI, P((r.value?.events || []).slice().reverse().map((e) => `${e.ts}  ${e.role || "-"}  ${e.result}  ${e.action}${e.reason ? "  " + e.reason : ""}`).join("\n") || "No audit events."), 1)) : e.kind === "ca" ? (W(), G(U, { key: 5 }, [
+				K("pre", MI, P(r.value ? JSON.stringify(r.value, null, 2) : "Loading…"), 1),
+				K("div", NI, [
+					q(f, {
+						loading: i.value,
+						onClick: u[7] ||= (e) => _("prepare")
+					}, {
+						default: B(() => [...u[23] ||= [J("1 · Prepare next CA", -1)]]),
+						_: 1
+					}, 8, ["loading"]),
+					q(f, {
+						href: "/ca-next.pem",
+						download: "Vpn4HoundServer-ca-next.pem"
+					}, {
+						default: B(() => [...u[24] ||= [J("Download next CA", -1)]]),
+						_: 1
+					}),
+					q(f, {
+						loading: i.value,
+						onClick: u[8] ||= (e) => _("activate")
+					}, {
+						default: B(() => [...u[25] ||= [J("2 · Activate", -1)]]),
+						_: 1
+					}, 8, ["loading"]),
+					q(f, {
+						loading: i.value,
+						onClick: u[9] ||= (e) => _("retire")
+					}, {
+						default: B(() => [...u[26] ||= [J("3 · Retire previous", -1)]]),
+						_: 1
+					}, 8, ["loading"])
+				]),
+				u[27] ||= K("p", { class: "v4h-muted v4h-note" }, "Install the next CA on clients before activating it. Restart MITM and this panel after each step. Expired or mismatched CAs fail closed.", -1)
+			], 64)) : Ts("", !0)]);
+		};
+	}
+}, FI = { class: "v4h-drawer" }, II = { class: "v4h-drawer-head" }, LI = { class: "v4h-badge" }, RI = { class: "v4h-grow" }, zI = { class: "v4h-muted" }, BI = { class: "v4h-statusline" }, VI = { class: "v4h-muted v4h-mono" }, HI = {
+	key: 0,
+	class: "v4h-alert-line"
+}, UI = {
+	key: 4,
 	class: "v4h-panel"
-}, AI = { class: "v4h-panel-head" }, jI = { class: "v4h-pre" }, MI = { class: "v4h-actions" }, NI = { class: "v4h-actions" }, PI = {
+}, WI = { class: "v4h-panel-head" }, GI = { class: "v4h-actions" }, KI = { class: "v4h-muted v4h-note" }, qI = {
+	key: 5,
+	class: "v4h-panel"
+}, JI = { class: "v4h-panel-head" }, YI = { class: "v4h-kv" }, XI = {
+	key: 6,
+	class: "v4h-panel"
+}, ZI = {
+	key: 0,
+	class: "v4h-muted"
+}, QI = { class: "v4h-kv" }, $I = { class: "v4h-fields" }, eL = { class: "v4h-actions" }, tL = {
 	key: 13,
+	class: "v4h-panel"
+}, nL = { class: "v4h-panel-head" }, rL = { class: "v4h-pre" }, iL = { class: "v4h-actions" }, aL = { class: "v4h-actions" }, oL = {
+	key: 15,
 	class: "v4h-panel v4h-open"
-}, FI = {
+}, sL = {
 	__name: "NodeDrawer",
 	props: { node: Object },
 	emits: ["close"],
@@ -27136,7 +27639,8 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			idle: "Idle"
 		}, a = /* @__PURE__ */ Yt({
 			listen: "0.0.0.0:51821",
-			subnet: "10.77.0.0/24"
+			subnet: "10.77.0.0/24",
+			subnet6: ""
 		}), o = /* @__PURE__ */ F(""), s = /* @__PURE__ */ F(!1), c = /* @__PURE__ */ F(null);
 		function l(e) {
 			return oO.state?.services?.[e];
@@ -27150,7 +27654,8 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			return t ? t.running ? "Running" : t.external ? "External process" : t.exitCode ? `Exit ${t.exitCode}` : "Stopped" : "Loading…";
 		}, f = (e, t) => pO(`/api/manage/services/${e}/${t}`), p = () => pO("/api/manage/init", {
 			listen: a.listen.trim(),
-			subnet: a.subnet.trim()
+			subnet: a.subnet.trim(),
+			...a.subnet6.trim() ? { subnet6: a.subnet6.trim() } : {}
 		});
 		async function m() {
 			try {
@@ -27178,10 +27683,10 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			t.node.panels.some((e) => e.t === "datastore") && m(), lO("state");
 		}, { immediate: !0 }), (t, l) => {
 			let _ = H("v-icon"), v = H("v-btn"), y = H("v-chip"), b = H("v-alert"), x = H("v-text-field");
-			return W(), G("div", lI, [
-				K("header", uI, [
-					K("span", dI, P(e.node.id), 1),
-					K("div", fI, [K("h2", null, P(e.node.title), 1), K("div", pI, P(e.node.sub), 1)]),
+			return W(), G("div", FI, [
+				K("header", II, [
+					K("span", LI, P(e.node.id), 1),
+					K("div", RI, [K("h2", null, P(e.node.title), 1), K("div", zI, P(e.node.sub), 1)]),
 					q(v, {
 						icon: "",
 						variant: "text",
@@ -27192,7 +27697,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						_: 1
 					})
 				]),
-				K("div", mI, [
+				K("div", BI, [
 					q(y, {
 						size: "small",
 						variant: "tonal",
@@ -27208,9 +27713,9 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						default: B(() => [J(P(L(VP)[e.node.host]), 1)]),
 						_: 1
 					}),
-					K("span", hI, P(r.value.metric), 1)
+					K("span", VI, P(r.value.metric), 1)
 				]),
-				L(oO).error ? (W(), G("div", gI, [q(b, {
+				L(oO).error ? (W(), G("div", HI, [q(b, {
 					type: "error",
 					variant: "tonal",
 					density: "compact"
@@ -27233,110 +27738,127 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 				})) : t.t === "checks" ? (W(), hs(YF, {
 					key: 3,
 					mode: "checks"
-				})) : t.t === "service" ? (W(), G("section", _I, [
-					K("div", vI, [K("h3", null, P(t.name === "vpn" ? "Server listener" : "Transparent MITM"), 1), q(y, {
+				})) : t.t === "service" ? (W(), G("section", UI, [
+					K("div", WI, [K("h3", null, P(t.name === "vpn" ? "Server listener" : "Transparent MITM"), 1), q(y, {
 						size: "x-small",
 						variant: "tonal"
 					}, {
 						default: B(() => [J(P(d(t.name)), 1)]),
 						_: 2
 					}, 1024)]),
-					K("div", yI, [
+					K("div", GI, [
 						q(v, {
 							color: "primary",
 							disabled: u(t.name, "start"),
 							onClick: (e) => f(t.name, "start")
 						}, {
-							default: B(() => [...l[4] ||= [J("Start", -1)]]),
+							default: B(() => [...l[5] ||= [J("Start", -1)]]),
 							_: 1
 						}, 8, ["disabled", "onClick"]),
 						q(v, {
 							disabled: u(t.name, "stop"),
 							onClick: (e) => f(t.name, "stop")
 						}, {
-							default: B(() => [...l[5] ||= [J("Stop", -1)]]),
+							default: B(() => [...l[6] ||= [J("Stop", -1)]]),
 							_: 1
 						}, 8, ["disabled", "onClick"]),
 						q(v, {
 							disabled: u(t.name, "restart"),
 							onClick: (e) => f(t.name, "restart")
 						}, {
-							default: B(() => [...l[6] ||= [J("Restart", -1)]]),
+							default: B(() => [...l[7] ||= [J("Restart", -1)]]),
 							_: 1
 						}, 8, ["disabled", "onClick"])
 					]),
-					K("p", bI, P(t.name === "vpn" ? "Accepts Vpn4HoundCli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
-				])) : t.t === "info" ? (W(), G("section", xI, [K("div", SI, [K("h3", null, P(t.title), 1)]), K("dl", CI, [(W(!0), G(U, null, fa(t.rows(n.value), ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (W(), G("section", wI, [
-					l[7] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Connected peers")], -1),
-					L(oO).state?.services?.vpn?.peers?.length ? Ts("", !0) : (W(), G("p", TI, "No peer connection status yet. Start the listener and connect a client.")),
-					K("dl", EI, [(W(!0), G(U, null, fa(L(oO).state?.services?.vpn?.peers, (e) => (W(), G(U, { key: e.name }, [K("dt", null, P(e.online ? "● " : "○ ") + P(e.name), 1), K("dd", null, P(e.ip) + " · " + P(e.endpoint || "—"), 1)], 64))), 128))])
-				])) : t.t === "ca" ? (W(), hs(rI, { key: 7 })) : t.t === "preset" ? (W(), hs(eI, { key: 8 })) : t.t === "keylog" ? (W(), hs(cI, { key: 9 })) : t.t === "init" && L(oO).state && !L(oO).state.initialized ? (W(), G("form", {
+					K("p", KI, P(t.name === "vpn" ? "Accepts Vpn4HoundCli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
+				])) : t.t === "info" ? (W(), G("section", qI, [K("div", JI, [K("h3", null, P(t.title), 1)]), K("dl", YI, [(W(!0), G(U, null, fa(t.rows(n.value), ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (W(), G("section", XI, [
+					l[8] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Connected peers")], -1),
+					L(oO).state?.services?.vpn?.peers?.length ? Ts("", !0) : (W(), G("p", ZI, "No peer connection status yet. Start the listener and connect a client.")),
+					K("dl", QI, [(W(!0), G(U, null, fa(L(oO).state?.services?.vpn?.peers, (e) => (W(), G(U, { key: e.name }, [K("dt", null, P(e.online ? "● " : "○ ") + P(e.name), 1), K("dd", null, P(e.ip) + " · " + P(e.endpoint || "—"), 1)], 64))), 128))])
+				])) : t.t === "ca" ? (W(), hs(rI, { key: 7 })) : t.t === "preset" ? (W(), hs(eI, { key: 8 })) : t.t === "keylog" ? (W(), hs(cI, { key: 9 })) : t.t === "doc" ? (W(), hs(hI, {
 					key: 10,
+					kind: t.kind
+				}, null, 8, ["kind"])) : t.t === "ops" ? (W(), hs(PI, {
+					key: 11,
+					kind: t.kind
+				}, null, 8, ["kind"])) : t.t === "init" && L(oO).state && !L(oO).state.initialized ? (W(), G("form", {
+					key: 12,
 					class: "v4h-panel",
 					onSubmit: du(p, ["prevent"])
 				}, [
-					l[9] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Initialize server")], -1),
-					K("div", DI, [q(x, {
-						modelValue: a.listen,
-						"onUpdate:modelValue": l[1] ||= (e) => a.listen = e,
-						label: "UDP listen"
-					}, null, 8, ["modelValue"]), q(x, {
-						modelValue: a.subnet,
-						"onUpdate:modelValue": l[2] ||= (e) => a.subnet = e,
-						label: "VPN subnet"
-					}, null, 8, ["modelValue"])]),
-					K("div", OI, [q(v, {
+					l[10] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Initialize server")], -1),
+					K("div", $I, [
+						q(x, {
+							modelValue: a.listen,
+							"onUpdate:modelValue": l[1] ||= (e) => a.listen = e,
+							label: "UDP listen"
+						}, null, 8, ["modelValue"]),
+						q(x, {
+							modelValue: a.subnet,
+							"onUpdate:modelValue": l[2] ||= (e) => a.subnet = e,
+							label: "VPN subnet"
+						}, null, 8, ["modelValue"]),
+						q(x, {
+							modelValue: a.subnet6,
+							"onUpdate:modelValue": l[3] ||= (e) => a.subnet6 = e,
+							label: "IPv6 subnet (optional)",
+							placeholder: "fd00:77::/64",
+							hint: "Gives peers dual-stack addresses",
+							"persistent-hint": ""
+						}, null, 8, ["modelValue"])
+					]),
+					K("div", eL, [q(v, {
 						color: "primary",
 						type: "submit"
 					}, {
-						default: B(() => [...l[8] ||= [J("Initialize", -1)]]),
+						default: B(() => [...l[9] ||= [J("Initialize", -1)]]),
 						_: 1
 					})]),
-					l[10] ||= K("p", { class: "v4h-muted v4h-note" }, "Creates keys only when no configuration exists.", -1)
-				], 32)) : t.t === "datastore" ? (W(), G("section", kI, [
-					K("div", AI, [l[12] ||= K("h3", null, "Datastore", -1), q(v, {
+					l[11] ||= K("p", { class: "v4h-muted v4h-note" }, "Creates keys only when no configuration exists.", -1)
+				], 32)) : t.t === "datastore" ? (W(), G("section", tL, [
+					K("div", nL, [l[13] ||= K("h3", null, "Datastore", -1), q(v, {
 						size: "x-small",
 						variant: "text",
 						onClick: m
 					}, {
-						default: B(() => [...l[11] ||= [J("Refresh", -1)]]),
+						default: B(() => [...l[12] ||= [J("Refresh", -1)]]),
 						_: 1
 					})]),
-					K("pre", jI, P(c.value ? JSON.stringify(c.value, null, 2) : "Loading…"), 1),
-					K("div", MI, [q(v, {
+					K("pre", rL, P(c.value ? JSON.stringify(c.value, null, 2) : "Loading…"), 1),
+					K("div", iL, [q(v, {
 						href: "/api/manage/export",
 						download: "http-captures.json"
 					}, {
-						default: B(() => [...l[13] ||= [J("Download proxy JSON", -1)]]),
+						default: B(() => [...l[14] ||= [J("Download proxy JSON", -1)]]),
 						_: 1
 					}), q(v, { onClick: h }, {
-						default: B(() => [...l[14] ||= [J("Clear proxy memory", -1)]]),
+						default: B(() => [...l[15] ||= [J("Clear proxy memory", -1)]]),
 						_: 1
 					})]),
-					l[15] ||= K("p", { class: "v4h-muted v4h-note" }, "Proxy captures live in memory. Packet history is read-only here; nothing on disk is deleted.", -1)
+					l[16] ||= K("p", { class: "v4h-muted v4h-note" }, "Proxy captures live in memory. Packet history is read-only here; nothing on disk is deleted.", -1)
 				])) : t.t === "fetch" ? (W(), G("form", {
-					key: 12,
+					key: 14,
 					class: "v4h-panel",
 					onSubmit: du(g, ["prevent"])
 				}, [
-					l[17] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Sample fetch")], -1),
+					l[18] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Sample fetch")], -1),
 					q(x, {
 						modelValue: o.value,
-						"onUpdate:modelValue": l[3] ||= (e) => o.value = e,
+						"onUpdate:modelValue": l[4] ||= (e) => o.value = e,
 						label: "URL to fetch through the proxy",
 						type: "url",
 						placeholder: "https://example.com"
 					}, null, 8, ["modelValue"]),
-					K("div", NI, [q(v, {
+					K("div", aL, [q(v, {
 						color: "primary",
 						type: "submit",
 						loading: s.value,
 						disabled: !o.value
 					}, {
-						default: B(() => [...l[16] ||= [J("Fetch & inspect", -1)]]),
+						default: B(() => [...l[17] ||= [J("Fetch & inspect", -1)]]),
 						_: 1
 					}, 8, ["loading", "disabled"])])
-				], 32)) : t.t === "open" ? (W(), G("div", PI, [q(v, {
+				], 32)) : t.t === "open" ? (W(), G("div", oL, [q(v, {
 					block: "",
 					variant: "tonal",
 					color: "secondary",
@@ -27349,14 +27871,14 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			]);
 		};
 	}
-}, II = { class: "v4h-map" }, LI = { class: "v4h-map-bar" }, RI = { class: "v4h-chips" }, zI = { class: "v4h-canvas" }, BI = { class: "v4h-zoom" }, VI = {
+}, cL = { class: "v4h-map" }, lL = { class: "v4h-map-bar" }, uL = { class: "v4h-chips" }, dL = { class: "v4h-canvas" }, fL = { class: "v4h-zoom" }, pL = {
 	class: "v4h-legend",
 	role: "group",
 	"aria-label": "Flow types"
-}, HI = ["onClick"], UI = {
+}, mL = ["onClick"], hL = {
 	key: 1,
 	class: "v4h-drawer"
-}, WI = { class: "v4h-drawer-head" }, GI = { class: "v4h-panel" }, KI = { class: "v4h-panel" }, qI = { class: "v4h-actions" }, JI = { class: "v4h-panel" }, YI = { class: "v4h-chips v4h-wrap" }, XI = { class: "v4h-chips v4h-wrap mt-2" }, ZI = {
+}, gL = { class: "v4h-drawer-head" }, _L = { class: "v4h-panel" }, vL = { class: "v4h-panel" }, yL = { class: "v4h-actions" }, bL = { class: "v4h-panel" }, xL = { class: "v4h-chips v4h-wrap" }, SL = { class: "v4h-chips v4h-wrap mt-2" }, CL = {
 	__name: "MapView",
 	setup(e) {
 		let t = /* @__PURE__ */ F(null), n = /* @__PURE__ */ F(""), r = /* @__PURE__ */ F(!1), i = /* @__PURE__ */ F("node"), a = /* @__PURE__ */ F(null), o = X(() => BP.find((e) => e.id === a.value)), s = iO.map, c, l, u, d, f, p, m, h, g, _ = (e, t) => Math.max(-t, Math.min(t, e)), v = (e) => s.layers.includes(e.layer), y = (e) => s.kinds.includes(e.kind) && v(e.source) && v(e.target), b = (e, t) => e.length > t ? e.slice(0, t - 1) + "…" : e;
@@ -27516,8 +28038,8 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 		})), le = (e, t) => e.includes(t) ? e.splice(e.indexOf(t), 1) : e.push(t);
 		return (e, a) => {
 			let c = H("v-text-field"), l = H("v-chip"), u = H("v-spacer"), d = H("v-btn"), f = H("v-icon"), p = H("v-switch"), m = H("v-slider"), h = H("v-navigation-drawer");
-			return W(), G("div", II, [
-				K("div", LI, [
+			return W(), G("div", cL, [
+				K("div", lL, [
 					q(c, {
 						modelValue: n.value,
 						"onUpdate:modelValue": a[0] ||= (e) => n.value = e,
@@ -27527,7 +28049,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						clearable: "",
 						"hide-details": ""
 					}, null, 8, ["modelValue", "prepend-inner-icon"]),
-					K("div", RI, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
+					K("div", uL, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
 						key: e.value,
 						size: "small",
 						variant: L(s).layers.includes(e.value) ? "flat" : "tonal",
@@ -27565,7 +28087,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])
 				]),
-				K("div", zI, [
+				K("div", dL, [
 					(W(), G("svg", {
 						ref_key: "svgEl",
 						ref: t,
@@ -27573,7 +28095,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						role: "group",
 						"aria-label": "Vpn4Hound component map"
 					}, null, 512)),
-					K("div", BI, [q(d, {
+					K("div", fL, [q(d, {
 						icon: "",
 						size: "small",
 						"aria-label": "Zoom in",
@@ -27590,12 +28112,12 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						default: B(() => [q(f, { icon: L(OD) }, null, 8, ["icon"])]),
 						_: 1
 					})]),
-					K("div", VI, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), G("button", {
+					K("div", pL, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), G("button", {
 						key: e.value,
 						type: "button",
 						class: N({ off: !L(s).kinds.includes(e.value) }),
 						onClick: (t) => le(L(s).kinds, e.value)
-					}, [K("i", { style: M({ background: e.color }) }, null, 4), J(P(e.title), 1)], 10, HI))), 128))]),
+					}, [K("i", { style: M({ background: e.color }) }, null, 4), J(P(e.title), 1)], 10, mL))), 128))]),
 					a[18] ||= K("div", { class: "v4h-hint" }, "Click a node to configure it · drag to rearrange · scroll to zoom", -1)
 				]),
 				q(h, {
@@ -27606,19 +28128,19 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					width: "520",
 					class: "v4h-side"
 				}, {
-					default: B(() => [i.value === "node" && o.value ? (W(), hs(FI, {
+					default: B(() => [i.value === "node" && o.value ? (W(), hs(sL, {
 						key: 0,
 						node: o.value,
 						onClose: a[4] ||= (e) => r.value = !1
-					}, null, 8, ["node"])) : (W(), G("div", UI, [
-						K("header", WI, [a[20] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure map"), K("div", { class: "v4h-muted" }, "Saved in this browser")], -1), q(d, {
+					}, null, 8, ["node"])) : (W(), G("div", hL, [
+						K("header", gL, [a[20] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure map"), K("div", { class: "v4h-muted" }, "Saved in this browser")], -1), q(d, {
 							variant: "text",
 							onClick: a[5] ||= (e) => r.value = !1
 						}, {
 							default: B(() => [...a[19] ||= [J("Close", -1)]]),
 							_: 1
 						})]),
-						K("section", GI, [
+						K("section", _L, [
 							a[21] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Display")], -1),
 							q(p, {
 								modelValue: L(s).labels,
@@ -27665,7 +28187,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								class: "mt-3"
 							}, null, 8, ["modelValue"])
 						]),
-						K("section", KI, [
+						K("section", vL, [
 							a[24] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Layout")], -1),
 							q(p, {
 								modelValue: L(s).pin,
@@ -27687,7 +28209,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								color: "primary",
 								class: "mt-3"
 							}, null, 8, ["modelValue"]),
-							K("div", qI, [q(d, { onClick: ae }, {
+							K("div", yL, [q(d, { onClick: ae }, {
 								default: B(() => [...a[22] ||= [J("Reset layout", -1)]]),
 								_: 1
 							}), q(d, {
@@ -27702,9 +28224,9 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								_: 1
 							})])
 						]),
-						K("section", JI, [
+						K("section", bL, [
 							a[25] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Layers & flows")], -1),
-							K("div", YI, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
+							K("div", xL, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
 								key: e.value,
 								variant: L(s).layers.includes(e.value) ? "flat" : "tonal",
 								color: L(s).layers.includes(e.value) ? "primary" : void 0,
@@ -27717,7 +28239,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								"color",
 								"onClick"
 							]))), 128))]),
-							K("div", XI, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), hs(l, {
+							K("div", SL, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), hs(l, {
 								key: e.value,
 								variant: L(s).kinds.includes(e.value) ? "flat" : "tonal",
 								color: L(s).kinds.includes(e.value) ? "primary" : void 0,
@@ -27737,34 +28259,34 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			]);
 		};
 	}
-}, QI = ["aria-busy"], $I = { class: "v4h-detail-top" }, eL = { class: "v4h-eyebrow" }, tL = { class: "v4h-actions" }, nL = { class: "v4h-muted" }, rL = { class: "v4h-statusline" }, iL = { class: "v4h-muted" }, aL = { class: "v4h-detail-title" }, oL = { class: "v4h-muted" }, sL = {
+}, wL = ["aria-busy"], TL = { class: "v4h-detail-top" }, EL = { class: "v4h-eyebrow" }, DL = { class: "v4h-actions" }, OL = { class: "v4h-muted" }, kL = { class: "v4h-statusline" }, AL = { class: "v4h-muted" }, jL = { class: "v4h-detail-title" }, ML = { class: "v4h-muted" }, NL = {
 	key: 0,
 	class: "v4h-muted"
-}, cL = {
+}, PL = {
 	key: 2,
 	class: "v4h-panel"
-}, lL = { class: "v4h-panel-head" }, uL = { class: "v4h-statusline" }, dL = { class: "v4h-muted" }, fL = { class: "v4h-mono" }, pL = { class: "v4h-pre" }, mL = { class: "v4h-pre" }, hL = {
+}, FL = { class: "v4h-panel-head" }, IL = { class: "v4h-statusline" }, LL = { class: "v4h-muted" }, RL = { class: "v4h-mono" }, zL = { class: "v4h-pre" }, BL = { class: "v4h-pre" }, VL = {
 	key: 1,
 	class: "v4h-pre"
-}, gL = {
+}, HL = {
 	key: 1,
 	class: "v4h-pre"
-}, _L = { class: "v4h-kv" }, vL = {
+}, UL = { class: "v4h-kv" }, WL = {
 	key: 4,
 	class: "v4h-headers"
-}, yL = {
+}, GL = {
 	key: 0,
 	class: "v4h-kv"
-}, bL = {
+}, KL = {
 	key: 1,
 	class: "v4h-muted"
-}, xL = { class: "v4h-body-bar" }, SL = {
+}, qL = { class: "v4h-body-bar" }, JL = {
 	key: 5,
 	class: "v4h-muted"
-}, CL = {
+}, YL = {
 	key: 6,
 	class: "v4h-pre v4h-payload"
-}, wL = { class: "v4h-actions mt-3" }, TL = {
+}, XL = { class: "v4h-actions mt-3" }, ZL = {
 	__name: "RecordDetail",
 	props: {
 		record: Object,
@@ -27853,7 +28375,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 				"aria-busy": e.busy,
 				"aria-label": "Traffic record detail"
 			}, [
-				K("div", $I, [K("span", eL, "RECORD " + P(e.record?.id ?? "…"), 1), K("div", tL, [
+				K("div", TL, [K("span", EL, "RECORD " + P(e.record?.id ?? "…"), 1), K("div", DL, [
 					q(C, {
 						icon: "",
 						size: "small",
@@ -27866,7 +28388,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						default: B(() => [q(p, { icon: L(fD) }, null, 8, ["icon"])]),
 						_: 1
 					}, 8, ["disabled"]),
-					K("span", nL, P(e.position), 1),
+					K("span", OL, P(e.position), 1),
 					q(C, {
 						icon: "",
 						size: "small",
@@ -27907,7 +28429,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					color: "primary"
 				})) : Ts("", !0),
 				e.record ? (W(), G(U, { key: 1 }, [
-					K("div", rL, [
+					K("div", kL, [
 						q(T, {
 							size: "small",
 							color: i.value ? x(e.record.proto) : x(g.value.state),
@@ -27925,17 +28447,17 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 							default: B(() => [J("HTTP " + P(g.value.status), 1)]),
 							_: 1
 						}, 8, ["color"])) : Ts("", !0),
-						K("span", iL, P(L(_F)(g.value.length)), 1)
+						K("span", AL, P(L(_F)(g.value.length)), 1)
 					]),
-					K("h2", aL, P(i.value ? g.value.source + " → " + g.value.destination : e.record.url), 1),
-					K("p", oL, P(i.value ? e.record.summary : e.record.mode), 1),
+					K("h2", jL, P(i.value ? g.value.source + " → " + g.value.destination : e.record.url), 1),
+					K("p", ML, P(i.value ? e.record.summary : e.record.mode), 1),
 					e.record.error ? (W(), hs(E, {
 						key: 0,
 						type: "warning",
 						variant: "tonal",
 						density: "compact"
 					}, {
-						default: B(() => [J(P(e.record.errorStage || "Connection failure") + " · " + P(e.record.error) + P(e.record.errorNumber ? " · code " + e.record.errorNumber : ""), 1), e.record.note ? (W(), G("div", sL, P(e.record.note), 1)) : Ts("", !0)]),
+						default: B(() => [J(P(e.record.errorStage || "Connection failure") + " · " + P(e.record.error) + P(e.record.errorNumber ? " · code " + e.record.errorNumber : ""), 1), e.record.note ? (W(), G("div", NL, P(e.record.note), 1)) : Ts("", !0)]),
 						_: 1
 					})) : e.record.closeReason ? (W(), hs(E, {
 						key: 1,
@@ -27946,8 +28468,8 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						default: B(() => [J("Closed (" + P(e.record.closeReason) + ") · not a failure", 1)]),
 						_: 1
 					})) : Ts("", !0),
-					l.value ? (W(), G("section", cL, [
-						K("div", lL, [n[8] ||= K("h3", null, "Encrypted · open with key log", -1), q(C, {
+					l.value ? (W(), G("section", PL, [
+						K("div", FL, [n[8] ||= K("h3", null, "Encrypted · open with key log", -1), q(C, {
 							color: "primary",
 							loading: c.value,
 							onClick: u
@@ -27965,7 +28487,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 							_: 1
 						})) : Ts("", !0),
 						s.value && !s.value.error ? (W(), G(U, { key: 1 }, [
-							K("div", uL, [
+							K("div", IL, [
 								q(T, {
 									size: "small",
 									color: "success",
@@ -27981,7 +28503,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 									default: B(() => [J(P(s.value.suite), 1)]),
 									_: 1
 								}),
-								K("span", dL, P(L(_F)(s.value.clientBytes)) + " sent · " + P(L(_F)(s.value.serverBytes)) + " received" + P(s.value.truncated ? " · retained prefix only" : ""), 1)
+								K("span", LL, P(L(_F)(s.value.clientBytes)) + " sent · " + P(L(_F)(s.value.serverBytes)) + " received" + P(s.value.truncated ? " · retained prefix only" : ""), 1)
 							]),
 							s.value.decoderNote ? (W(), hs(E, {
 								key: 0,
@@ -27996,7 +28518,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								key: t,
 								class: "v4h-exchange"
 							}, [
-								K("strong", fL, P(e.method) + " " + P(e.url), 1),
+								K("strong", RL, P(e.method) + " " + P(e.url), 1),
 								e.status ? (W(), hs(T, {
 									key: 0,
 									size: "x-small",
@@ -28006,11 +28528,11 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 									default: B(() => [J(P(e.status), 1)]),
 									_: 2
 								}, 1032, ["color"])) : Ts("", !0),
-								K("pre", pL, P(d(e.requestHeaders)), 1),
-								K("pre", mL, P(d(e.responseHeaders)), 1),
-								e.responseBody?.text ? (W(), G("pre", hL, P(e.responseBody.text), 1)) : Ts("", !0)
+								K("pre", zL, P(d(e.requestHeaders)), 1),
+								K("pre", BL, P(d(e.responseHeaders)), 1),
+								e.responseBody?.text ? (W(), G("pre", VL, P(e.responseBody.text), 1)) : Ts("", !0)
 							]))), 128)),
-							!s.value.exchanges.length && s.value.preview ? (W(), G("pre", gL, P(s.value.preview), 1)) : Ts("", !0)
+							!s.value.exchanges.length && s.value.preview ? (W(), G("pre", HL, P(s.value.preview), 1)) : Ts("", !0)
 						], 64)) : Ts("", !0)
 					])) : Ts("", !0),
 					q(O, {
@@ -28018,7 +28540,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						class: "mt-3"
 					}, {
 						default: B(() => [q(D, { title: "Metadata" }, {
-							text: B(() => [K("dl", _L, [(W(!0), G(U, null, fa(y.value, ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])]),
+							text: B(() => [K("dl", UL, [(W(!0), G(U, null, fa(y.value, ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])]),
 							_: 1
 						})]),
 						_: 1
@@ -28040,8 +28562,8 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						})]),
 						_: 1
 					}, 8, ["modelValue"])),
-					i.value ? Ts("", !0) : (W(), G("div", vL, [n[11] ||= K("h3", null, "Headers", -1), h.value.length ? (W(), G("dl", yL, [(W(!0), G(U, null, fa(h.value, ([e, t], n) => (W(), G(U, { key: n }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])) : (W(), G("p", bL, "No headers retained."))])),
-					K("div", xL, [
+					i.value ? Ts("", !0) : (W(), G("div", WL, [n[11] ||= K("h3", null, "Headers", -1), h.value.length ? (W(), G("dl", GL, [(W(!0), G(U, null, fa(h.value, ([e, t], n) => (W(), G(U, { key: n }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])) : (W(), G("p", KL, "No headers retained."))])),
+					K("div", qL, [
 						K("h3", null, P(i.value ? "Packet payload" : "Body"), 1),
 						q(A, {
 							modelValue: o.value,
@@ -28091,8 +28613,8 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 							_: 1
 						}, 8, ["disabled"])
 					]),
-					i.value ? Ts("", !0) : (W(), G("p", SL, P(L(_F)(f.value.capturedBytes)) + " retained / " + P(L(_F)(f.value.bytes)) + " transferred" + P(f.value.truncated ? " · truncated" : ""), 1)),
-					v.value ? (W(), G("pre", CL, P(v.value), 1)) : (W(), hs(E, {
+					i.value ? Ts("", !0) : (W(), G("p", JL, P(L(_F)(f.value.capturedBytes)) + " retained / " + P(L(_F)(f.value.bytes)) + " transferred" + P(f.value.truncated ? " · truncated" : ""), 1)),
+					v.value ? (W(), G("pre", YL, P(v.value), 1)) : (W(), hs(E, {
 						key: 7,
 						type: "info",
 						variant: "tonal",
@@ -28101,7 +28623,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						default: B(() => [J(P(b.value), 1)]),
 						_: 1
 					})),
-					K("div", wL, [q(C, {
+					K("div", XL, [q(C, {
 						size: "small",
 						"prepend-icon": L(bD),
 						onClick: n[6] ||= (e) => r("download")
@@ -28110,23 +28632,23 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])])
 				], 64)) : Ts("", !0)
-			], 8, QI);
+			], 8, wL);
 		};
 	}
-}, EL = { class: "v4h-traffic" }, DL = {
+}, QL = { class: "v4h-traffic" }, $L = {
 	key: 0,
 	class: "v4h-cards"
-}, OL = ["onClick"], kL = { class: "v4h-stat-title" }, AL = { class: "v4h-muted" }, jL = { class: "v4h-toolbar" }, ML = { class: "v4h-kv" }, NL = { class: "v4h-mono" }, PL = {
+}, eR = ["onClick"], tR = { class: "v4h-stat-title" }, nR = { class: "v4h-muted" }, rR = { class: "v4h-toolbar" }, iR = { class: "v4h-kv" }, aR = { class: "v4h-mono" }, oR = {
 	class: "v4h-chips v4h-quick",
 	role: "group",
 	"aria-label": "Quick filters"
-}, FL = { class: "v4h-resultbar" }, IL = { class: "v4h-muted" }, LL = { class: "v4h-tablewrap" }, RL = ["title"], zL = { class: "v4h-day" }, BL = ["title"], VL = ["title", "onClick"], HL = ["title", "onClick"], UL = { class: "v4h-mono" }, WL = {
+}, sR = { class: "v4h-resultbar" }, cR = { class: "v4h-muted" }, lR = { class: "v4h-tablewrap" }, uR = ["title"], dR = { class: "v4h-day" }, fR = ["title"], pR = ["title", "onClick"], mR = ["title", "onClick"], hR = { class: "v4h-mono" }, gR = {
 	key: 1,
 	class: "v4h-muted"
-}, GL = {
+}, _R = {
 	key: 1,
 	class: "v4h-muted"
-}, KL = ["title"], qL = { class: "v4h-empty" }, JL = { class: "v4h-drawer" }, YL = { class: "v4h-drawer-head" }, XL = { class: "v4h-panel" }, ZL = { class: "v4h-fields v4h-row2" }, QL = { class: "v4h-panel" }, $L = { class: "v4h-chips v4h-wrap" }, eR = { class: "v4h-panel" }, tR = { class: "v4h-chips v4h-wrap" }, nR = { class: "v4h-actions" }, rR = {
+}, vR = ["title"], yR = { class: "v4h-empty" }, bR = { class: "v4h-drawer" }, xR = { class: "v4h-drawer-head" }, SR = { class: "v4h-panel" }, CR = { class: "v4h-fields v4h-row2" }, wR = { class: "v4h-panel" }, TR = { class: "v4h-chips v4h-wrap" }, ER = { class: "v4h-panel" }, DR = { class: "v4h-chips v4h-wrap" }, OR = { class: "v4h-actions" }, kR = {
 	__name: "TrafficView",
 	setup(e) {
 		let t = iO.traffic, n = /* @__PURE__ */ F(t.query), r = /* @__PURE__ */ F(1), i = /* @__PURE__ */ F([{
@@ -28489,18 +29011,18 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			clearInterval(b), clearTimeout(x), S?.abort(), C?.abort(), window.removeEventListener("keydown", Ae), document.removeEventListener("visibilitychange", Me);
 		}), (e, y) => {
 			let b = H("v-text-field"), S = H("v-icon"), C = H("v-btn"), w = H("v-card-text"), T = H("v-card"), E = H("v-menu"), k = H("v-btn-toggle"), j = H("v-checkbox-btn"), ce = H("v-list-item"), pe = H("v-list"), Ee = H("v-chip"), ke = H("v-alert"), Ae = H("v-data-table-server"), je = H("v-select"), Me = H("v-switch"), Ne = H("v-navigation-drawer");
-			return W(), G("div", EL, [
-				L(t).cards.length ? (W(), G("div", DL, [(W(!0), G(U, null, fa(le.filter((e) => L(t).cards.includes(e.id)), (e) => (W(), G("button", {
+			return W(), G("div", QL, [
+				L(t).cards.length ? (W(), G("div", $L, [(W(!0), G(U, null, fa(le.filter((e) => L(t).cards.includes(e.id)), (e) => (W(), G("button", {
 					key: e.id,
 					type: "button",
 					class: N(["v4h-stat", "tone-" + e.color]),
 					onClick: (t) => Ce(e)
 				}, [
-					K("span", kL, P(e.title), 1),
+					K("span", tR, P(e.title), 1),
 					K("strong", null, P(e.value()), 1),
-					K("span", AL, P(e.sub()), 1)
-				], 10, OL))), 128))])) : Ts("", !0),
-				K("div", jL, [
+					K("span", nR, P(e.sub()), 1)
+				], 10, eR))), 128))])) : Ts("", !0),
+				K("div", rR, [
 					q(b, {
 						modelValue: n.value,
 						"onUpdate:modelValue": y[0] ||= (e) => n.value = e,
@@ -28532,7 +29054,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 							title: "Query syntax"
 						}, {
 							default: B(() => [q(w, null, {
-								default: B(() => [K("dl", ML, [(W(), G(U, null, fa(de, ([e, t]) => (W(), G(U, { key: e }, [K("dt", NL, P(e), 1), K("dd", null, P(t), 1)], 64))), 64))]), y[23] ||= K("p", { class: "v4h-muted" }, "Tokens combine with AND. Click cells, cards and quick filters to write them for you.", -1)]),
+								default: B(() => [K("dl", iR, [(W(), G(U, null, fa(de, ([e, t]) => (W(), G(U, { key: e }, [K("dt", aR, P(e), 1), K("dd", null, P(t), 1)], 64))), 64))]), y[23] ||= K("p", { class: "v4h-muted" }, "Tokens combine with AND. Click cells, cards and quick filters to write them for you.", -1)]),
 								_: 1
 							})]),
 							_: 1
@@ -28633,7 +29155,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])
 				]),
-				K("div", PL, [
+				K("div", oR, [
 					O.value === "all" ? (W(), hs(C, {
 						key: 0,
 						size: "x-small",
@@ -28708,18 +29230,18 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					default: B(() => [J(P(d.value), 1)]),
 					_: 1
 				})) : Ts("", !0),
-				K("div", FL, [
+				K("div", sR, [
 					K("span", { class: N(["v4h-live", { paused: l.value }]) }, null, 2),
 					K("strong", null, P(o.value.toLocaleString()), 1),
 					y[27] ||= J(" records", -1),
 					y[28] ||= K("span", { class: "v4h-sep" }, "/", -1),
 					K("strong", null, P(L(_F)(s.value)), 1),
-					K("span", IL, P(ee.value.hint) + " " + P(f.value ? `Updated ${f.value} · ${p.value} ms` : "") + P(l.value ? " · paused (capture continues)" : ""), 1)
+					K("span", cR, P(ee.value.hint) + " " + P(f.value ? `Updated ${f.value} · ${p.value} ms` : "") + P(l.value ? " · paused (capture continues)" : ""), 1)
 				]),
 				K("div", { class: N(["v4h-split", {
 					"with-detail": h.value || _.value,
 					wide: L(t).wide && (h.value || _.value)
-				}]) }, [K("div", LL, [q(Ae, {
+				}]) }, [K("div", lR, [q(Ae, {
 					modelValue: m.value,
 					"onUpdate:modelValue": y[9] ||= (e) => m.value = e,
 					page: r.value,
@@ -28751,7 +29273,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					"item.created_at": B(({ item: e }) => [K("span", {
 						class: "v4h-time",
 						title: e.dateLabel
-					}, P(e.clock), 9, RL), K("span", zL, P(e.day), 1)]),
+					}, P(e.clock), 9, uR), K("span", dR, P(e.day), 1)]),
 					"item.kind": B(({ item: e }) => [q(Ee, {
 						size: "x-small",
 						color: te[e.src],
@@ -28771,20 +29293,20 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					"item.host": B(({ item: e }) => [K("span", {
 						class: "v4h-mono",
 						title: e.host
-					}, P(e.host || "—"), 9, BL)]),
+					}, P(e.host || "—"), 9, fR)]),
 					"item.source": B(({ item: e }) => [K("button", {
 						type: "button",
 						class: "v4h-link v4h-mono",
 						title: "Filter " + e.source,
 						onClick: du((t) => Se(e, "source"), ["stop"])
-					}, P(e.source), 9, VL)]),
+					}, P(e.source), 9, pR)]),
 					"item.destination": B(({ item: e }) => [K("button", {
 						type: "button",
 						class: "v4h-link v4h-mono",
 						title: "Filter " + e.destination,
 						onClick: du((t) => Se(e, "destination"), ["stop"])
-					}, P(e.destination), 9, HL)]),
-					"item.length": B(({ item: e }) => [K("span", UL, P(L(_F)(e.length)), 1)]),
+					}, P(e.destination), 9, mR)]),
+					"item.length": B(({ item: e }) => [K("span", hR, P(L(_F)(e.length)), 1)]),
 					"item.status": B(({ item: e }) => [e.status ? (W(), hs(Ee, {
 						key: 0,
 						size: "x-small",
@@ -28793,7 +29315,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					}, {
 						default: B(() => [J(P(e.status), 1)]),
 						_: 2
-					}, 1032, ["color"])) : (W(), G("span", WL, "—"))]),
+					}, 1032, ["color"])) : (W(), G("span", gR, "—"))]),
 					"item.state": B(({ item: e }) => [e.state ? (W(), hs(Ee, {
 						key: 0,
 						size: "x-small",
@@ -28802,12 +29324,12 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					}, {
 						default: B(() => [J(P(e.state), 1)]),
 						_: 2
-					}, 1032, ["color"])) : (W(), G("span", GL, "—"))]),
+					}, 1032, ["color"])) : (W(), G("span", _R, "—"))]),
 					"item.summary": B(({ item: e }) => [K("span", {
 						class: "v4h-summary",
 						title: e.summary
-					}, P(e.summary), 9, KL)]),
-					"no-data": B(() => [K("div", qL, [
+					}, P(e.summary), 9, vR)]),
+					"no-data": B(() => [K("div", yR, [
 						K("strong", null, P(n.value ? "No traffic matches this query." : "No traffic records yet."), 1),
 						y[30] ||= K("p", null, "Start the listener on the map and connect a client. Raw packets appear as soon as capture writes them; decoded HTTP needs the MITM scope.", -1),
 						n.value ? (W(), hs(C, {
@@ -28830,7 +29352,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					"items-length",
 					"loading",
 					"density"
-				])]), h.value || _.value ? (W(), hs(TL, {
+				])]), h.value || _.value ? (W(), hs(ZL, {
 					key: 0,
 					record: h.value,
 					busy: _.value,
@@ -28860,17 +29382,17 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 					width: "520",
 					class: "v4h-side"
 				}, {
-					default: B(() => [K("div", JL, [
-						K("header", YL, [y[32] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure traffic"), K("div", { class: "v4h-muted" }, "Table settings stay in this browser · server settings apply immediately")], -1), q(C, {
+					default: B(() => [K("div", bR, [
+						K("header", xR, [y[32] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure traffic"), K("div", { class: "v4h-muted" }, "Table settings stay in this browser · server settings apply immediately")], -1), q(C, {
 							variant: "text",
 							onClick: y[15] ||= (e) => v.value = !1
 						}, {
 							default: B(() => [...y[31] ||= [J("Close", -1)]]),
 							_: 1
 						})]),
-						K("section", XL, [
+						K("section", SR, [
 							y[33] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Table")], -1),
-							K("div", ZL, [
+							K("div", CR, [
 								q(je, {
 									modelValue: L(t).density,
 									"onUpdate:modelValue": y[16] ||= (e) => L(t).density = e,
@@ -28947,7 +29469,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								"hide-details": ""
 							}, null, 8, ["modelValue"])
 						]),
-						K("section", QL, [y[34] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Columns")], -1), K("div", $L, [(W(), G(U, null, fa(ne, (e) => q(Ee, {
+						K("section", wR, [y[34] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Columns")], -1), K("div", TR, [(W(), G(U, null, fa(ne, (e) => q(Ee, {
 							key: e.key,
 							variant: L(t).columns.includes(e.key) ? "flat" : "tonal",
 							color: L(t).columns.includes(e.key) ? "primary" : void 0,
@@ -28960,7 +29482,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 							"color",
 							"onClick"
 						])), 64))])]),
-						K("section", eR, [y[35] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Summary cards")], -1), K("div", tR, [(W(), G(U, null, fa(le, (e) => q(Ee, {
+						K("section", ER, [y[35] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Summary cards")], -1), K("div", DR, [(W(), G(U, null, fa(le, (e) => q(Ee, {
 							key: e.id,
 							variant: L(t).cards.includes(e.id) ? "flat" : "tonal",
 							color: L(t).cards.includes(e.id) ? "primary" : void 0,
@@ -28996,7 +29518,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 							],
 							title: "Proxy retention & packet database"
 						}),
-						K("div", nR, [q(C, {
+						K("div", OR, [q(C, {
 							variant: "text",
 							onClick: y[21] ||= (e) => {
 								L(aO)("traffic"), n.value = "";
@@ -29011,19 +29533,19 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			]);
 		};
 	}
-}, iR = {
+}, AR = {
 	class: "v4h-path",
 	"aria-label": "Live traffic path"
-}, aR = { class: "v4h-path-stages" }, oR = ["title"], sR = { class: "v4h-path-message" }, cR = {
+}, jR = { class: "v4h-path-stages" }, MR = ["title"], NR = { class: "v4h-path-message" }, PR = {
 	__name: "TrafficHealth",
 	setup(e) {
 		let t = X(() => MP(oO, oO.now));
 		return (e, n) => {
 			let r = H("v-btn");
-			return W(), G("section", iR, [K("div", aR, [(W(!0), G(U, null, fa(t.value.stages, (e) => (W(), G("span", {
+			return W(), G("section", AR, [K("div", jR, [(W(!0), G(U, null, fa(t.value.stages, (e) => (W(), G("span", {
 				key: e.label,
 				title: e.note
-			}, [K("i", { class: N(["v4h-dot", e.status]) }, null, 2), J(P(e.label), 1)], 8, oR))), 128))]), K("div", sR, [K("span", null, P(t.value.message), 1), q(r, {
+			}, [K("i", { class: N(["v4h-dot", e.status]) }, null, 2), J(P(e.label), 1)], 8, MR))), 128))]), K("div", NR, [K("span", null, P(t.value.message), 1), q(r, {
 				size: "x-small",
 				variant: "text",
 				onClick: n[0] ||= (e) => L($D)(t.value.node)
@@ -29033,7 +29555,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			})])]);
 		};
 	}
-}, lR = { class: "v4h-pills" }, uR = { class: "v4h-pill" }, dR = { class: "v4h-pill" }, fR = { class: "v4h-pill" }, pR = ["title"], mR = {
+}, FR = { class: "v4h-pills" }, IR = { class: "v4h-pill" }, LR = { class: "v4h-pill" }, RR = { class: "v4h-pill" }, zR = ["title"], BR = {
 	__name: "App",
 	setup(e) {
 		let t = X(() => oO.state?.services?.vpn), n = X(() => oO.state?.services?.mitm), r = X(() => (t.value?.peers || []).filter((e) => e.online).length), i = X(() => oO.state ? oO.state.initialized ? t.value.running || t.value.external ? ["Listener running", "on"] : ["Listener stopped", "off"] : ["Not initialized", "warn"] : ["Connecting…", "idle"]);
@@ -29074,23 +29596,23 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 								_: 1
 							}, 8, ["modelValue"]),
 							q(s),
-							K("div", lR, [
-								K("span", uR, [K("i", { class: N(["v4h-dot", i.value[1]]) }, null, 2), J(P(i.value[0]), 1)]),
-								K("span", dR, [K("i", { class: N(["v4h-dot", n.value?.running ? "on" : "off"]) }, null, 2), J("MITM " + P(n.value?.running ? "on" : "off"), 1)]),
-								K("span", fR, [K("i", { class: N(["v4h-dot", r.value ? "on" : "idle"]) }, null, 2), J(P(r.value) + " peer" + P(r.value === 1 ? "" : "s") + " online", 1)]),
+							K("div", FR, [
+								K("span", IR, [K("i", { class: N(["v4h-dot", i.value[1]]) }, null, 2), J(P(i.value[0]), 1)]),
+								K("span", LR, [K("i", { class: N(["v4h-dot", n.value?.running ? "on" : "off"]) }, null, 2), J("MITM " + P(n.value?.running ? "on" : "off"), 1)]),
+								K("span", RR, [K("i", { class: N(["v4h-dot", r.value ? "on" : "idle"]) }, null, 2), J(P(r.value) + " peer" + P(r.value === 1 ? "" : "s") + " online", 1)]),
 								K("span", {
 									class: "v4h-pill v4h-pill-wide",
 									title: L(oO).state?.web?.limits
-								}, P(L(oO).state?.web?.transport || "—"), 9, pR)
+								}, P(L(oO).state?.web?.transport || "—"), 9, zR)
 							])
 						]),
 						_: 1
 					}),
 					q(l, { class: "v4h-main" }, {
 						default: B(() => [
-							q(cR),
-							hr(q(ZI, null, null, 512), [[Hc, L(XD) === "map"]]),
-							L(XD) === "traffic" ? (W(), hs(rR, { key: 0 })) : Ts("", !0)
+							q(PR),
+							hr(q(CL, null, null, 512), [[Hc, L(XD) === "map"]]),
+							L(XD) === "traffic" ? (W(), hs(kR, { key: 0 })) : Ts("", !0)
 						]),
 						_: 1
 					}),
@@ -29117,7 +29639,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			});
 		};
 	}
-}, hR = A_({
+}, VR = A_({
 	components: {
 		VApp: N_,
 		VAppBar: Lv,
@@ -29196,4 +29718,4 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 		}
 	}
 });
-xu(mR).use(hR).mount("#app");
+xu(BR).use(VR).mount("#app");

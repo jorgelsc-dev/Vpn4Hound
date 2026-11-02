@@ -9,13 +9,15 @@ import LogsPanel from './LogsPanel.vue';
 import OpenAllPanel from './OpenAllPanel.vue';
 import CaPanel from './CaPanel.vue';
 import KeylogPanel from './KeylogPanel.vue';
+import DocPanel from './DocPanel.vue';
+import OpsPanel from './OpsPanel.vue';
 
 const props = defineProps({node: Object});
 defineEmits(['close']);
 const ctx = computed(() => ({state: live.state, diag: live.diag, inspection: live.inspection, packets: live.packets}));
 const info = computed(() => statusOf(props.node.id, ctx.value));
 const LABEL = {on: 'Active', off: 'Stopped', warn: 'Attention', error: 'Error', idle: 'Idle'};
-const init = reactive({listen: '0.0.0.0:51821', subnet: '10.77.0.0/24'}), fetchUrl = ref(''), fetching = ref(false), store = ref(null);
+const init = reactive({listen: '0.0.0.0:51821', subnet: '10.77.0.0/24', subnet6: ''}), fetchUrl = ref(''), fetching = ref(false), store = ref(null);
 
 function serviceState(name) { return live.state?.services?.[name]; }
 function disabled(name, action) {
@@ -27,7 +29,7 @@ function disabled(name, action) {
 }
 const stateText = name => { const service = serviceState(name); return !service ? 'Loading…' : service.running ? 'Running' : service.external ? 'External process' : service.exitCode ? `Exit ${service.exitCode}` : 'Stopped'; };
 const service = (name, action) => act(`/api/manage/services/${name}/${action}`);
-const initialize = () => act('/api/manage/init', {listen: init.listen.trim(), subnet: init.subnet.trim()});
+const initialize = () => act('/api/manage/init', {listen: init.listen.trim(), subnet: init.subnet.trim(), ...(init.subnet6.trim() ? {subnet6: init.subnet6.trim()} : {})});
 async function loadStore() { try { store.value = await api('/api/manage/datastore'); } catch (error) { notify(error.message, 'error'); } }
 async function clearMemory() {
   if (!window.confirm('Clear all in-memory HTTP proxy captures? Packet history on disk is unchanged.')) return;
@@ -92,10 +94,12 @@ watch(() => props.node.id, () => { if (props.node.panels.some(panel => panel.t =
       <CaPanel v-else-if="panel.t === 'ca'" />
       <OpenAllPanel v-else-if="panel.t === 'preset'" />
       <KeylogPanel v-else-if="panel.t === 'keylog'" />
+      <DocPanel v-else-if="panel.t === 'doc'" :kind="panel.kind" />
+      <OpsPanel v-else-if="panel.t === 'ops'" :kind="panel.kind" />
 
       <form v-else-if="panel.t === 'init' && live.state && !live.state.initialized" class="v4h-panel" @submit.prevent="initialize">
         <div class="v4h-panel-head"><h3>Initialize server</h3></div>
-        <div class="v4h-fields"><v-text-field v-model="init.listen" label="UDP listen" /><v-text-field v-model="init.subnet" label="VPN subnet" /></div>
+        <div class="v4h-fields"><v-text-field v-model="init.listen" label="UDP listen" /><v-text-field v-model="init.subnet" label="VPN subnet" /><v-text-field v-model="init.subnet6" label="IPv6 subnet (optional)" placeholder="fd00:77::/64" hint="Gives peers dual-stack addresses" persistent-hint /></div>
         <div class="v4h-actions"><v-btn color="primary" type="submit">Initialize</v-btn></div>
         <p class="v4h-muted v4h-note">Creates keys only when no configuration exists.</p>
       </form>

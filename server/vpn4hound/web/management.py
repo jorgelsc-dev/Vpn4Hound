@@ -88,13 +88,13 @@ class Manager:
                     "web": {**self.inspector.state, "packetsDb": str(self.inspector.packets.path),
                             "nextPort": saved.get("port", self.inspector.server_port),
                             "nextProxyPort": saved.get("proxy_port", self.inspector.proxy.server_port)},
-                    "capabilities": {"ipv4FullTunnel": True, "ipv6Transport": False, "clientRepository": "Vpn4houndCli"}}
+                    "capabilities": {"ipv4FullTunnel": True, "ipv6Transport": True, "clientRepository": "Vpn4houndCli"}}
 
     def initialize(self, data):
-        if data.keys() - {"listen", "subnet"}:
-            raise ValueError("Only listen and subnet are accepted during initialization.")
+        if data.keys() - {"listen", "subnet", "subnet6"}:
+            raise ValueError("Only listen, subnet and subnet6 are accepted during initialization.")
         with self.lock:
-            config.init_server(data.get("listen", "0.0.0.0:51821"), data.get("subnet", "10.77.0.0/24"))
+            config.init_server(data.get("listen", "0.0.0.0:51821"), data.get("subnet", "10.77.0.0/24"), subnet6=data.get("subnet6") or None)
         return {"ok": True}
 
     def inspection(self):

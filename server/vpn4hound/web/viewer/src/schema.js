@@ -31,6 +31,7 @@ export const GROUPS = {
       all_tcp: {label: 'Inspect all VPN TCP ports', type: 'switch', hint: 'Off = ports 80 and 443 only'},
       retain_bodies: {label: 'Retain bounded bodies in SQLite', type: 'switch', hint: 'Bodies may contain secrets'},
       body_limit: {label: 'MITM body limit (KiB)', type: 'number', min: 1, max: 256, ...kib},
+      db_quota_mb: {label: 'MITM database quota (MiB)', type: 'number', min: 16, max: 1048576, hint: 'Oldest metadata, then oldest bodies, are evicted above this size', ...integer},
       record_limit: {label: 'Records retained', type: 'number', min: 200, max: 5000, hint: '200–5000 decoded HTTP + connection records kept in SQLite', ...integer},
       block_quic: {label: 'Block QUIC (UDP 443) and DoT (TCP 853)', type: 'switch', hint: 'Apps fall back to TCP+TLS so MITM can open them. Restart MITM to apply.'},
       port: {label: 'Transparent MITM port', type: 'number', min: 1024, max: 65535, ...integer},

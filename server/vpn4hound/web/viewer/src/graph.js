@@ -24,6 +24,14 @@ const on = service => !!(service?.running || service?.external);
 const num = value => (value ?? 0).toLocaleString();
 const sizeText = value => value >= 1048576 ? (value / 1048576).toFixed(1) + ' MiB' : value >= 1024 ? (value / 1024).toFixed(1) + ' KiB' : (value || 0) + ' B';
 
+const storageRows = ({diag}) => {
+  const s = diag?.storage;
+  if (!s) return [['Storage', 'waiting for diagnostics']];
+  const row = (label, item) => [label, item ? `${sizeText(item.bytes)}${item.quotaBytes ? ' / ' + sizeText(item.quotaBytes) + ` (${item.percent}%)` : ''}` : '—'];
+  return [row('Total traffic data', s.total), row('Packets SQLite', s.packetDb), row('MITM SQLite', s.mitmDb), row('Evidence', s.evidence),
+    ['HTTP cache (memory)', s.httpCache ? `${sizeText(s.httpCache.bytes)} / ${sizeText(s.httpCache.quotaBytes)}` : '—']];
+};
+
 // Panels render inside the node's configuration card (see NodeDrawer.vue). `rows` are read-only facts.
 export const NODES = [
   {id: '01', title: 'Apps / browser', sub: 'Normal system applications', icon: mdiLaptop, layer: 1, host: 'client', x: 110, y: 215,
@@ -31,11 +39,11 @@ export const NODES = [
   {id: '02', title: 'Vpn4HoundCli', sub: 'Full IPv4 TUN · IPv6 blocked', icon: mdiConsole, layer: 1, host: 'client', x: 390, y: 215,
     panels: [{t: 'peers'}, {t: 'form', group: 'server', fields: ['client_dns'], title: 'Default client DNS'}]},
   {id: '03', title: 'VPN UDP listener', sub: 'Authenticates and opens the tunnel', icon: mdiServerNetwork, layer: 1, host: 'server', x: 670, y: 215,
-    panels: [{t: 'service', name: 'vpn'}, {t: 'form', group: 'server', fields: ['listen', 'subnet'], title: 'Listener'}, {t: 'peerstatus'}]},
+    panels: [{t: 'service', name: 'vpn'}, {t: 'form', group: 'server', fields: ['listen', 'subnet'], title: 'Listener'}, {t: 'peerstatus'}, {t: 'doc', kind: 'policy'}, {t: 'ops', kind: 'changes'}]},
   {id: '04', title: 'Server TUN', sub: 'IPv4/IPv6 interface · private network', icon: mdiSitemap, layer: 1, host: 'server', x: 950, y: 215,
-    panels: [{t: 'info', title: 'Isolated network', rows: ({state}) => [['Namespace', state?.services?.vpn?.networkNamespace || 'starts with the listener'], ['Server IP', state?.server?.server_ip || '—'], ['Host routing', 'unchanged']]}, {t: 'form', group: 'server', fields: ['iface', 'mtu'], title: 'Tunnel interface'}]},
+    panels: [{t: 'info', title: 'Isolated network', rows: ({state}) => [['Namespace', state?.services?.vpn?.networkNamespace || 'starts with the listener'], ['Server IP', state?.server?.server_ip || '—'], ['Host routing', 'unchanged']]}, {t: 'form', group: 'server', fields: ['iface', 'mtu'], title: 'Tunnel interface'}, {t: 'doc', kind: 'dns'}]},
   {id: '05', title: 'Transparent MITM', sub: 'HTTP/TLS inspection · optional', icon: mdiMagnify, layer: 1, host: 'server', x: 1240, y: 140,
-    panels: [{t: 'service', name: 'mitm'}, {t: 'preset'}, {t: 'form', group: 'mitm', fields: ['domains', 'all_domains', 'bypass_domains', 'all_tcp', 'port', 'upstream_cafile'], title: 'TLS scope'}, {t: 'open', label: 'Open decoded HTTP', source: 'mitm'}]},
+    panels: [{t: 'service', name: 'mitm'}, {t: 'preset'}, {t: 'form', group: 'mitm', fields: ['domains', 'all_domains', 'bypass_domains', 'all_tcp', 'port', 'upstream_cafile'], title: 'TLS scope'}, {t: 'ops', kind: 'ca'}, {t: 'open', label: 'Open decoded HTTP', source: 'mitm'}]},
   {id: '06', title: 'Gateway / NAT', sub: 'Private NAT + host egress NAT', icon: mdiSwapHorizontal, layer: 1, host: 'server', x: 1530, y: 240,
     panels: [{t: 'info', title: 'Egress', rows: ({state, diag}) => [['Subnet', state?.server?.subnet || '—'], ['Uplink', diag?.server?.network?.wan || '—'], ['DNS queries / replies', `${num(diag?.server?.counters?.dnsQueries)} / ${num(diag?.server?.counters?.dnsReplies)}`], ['TCP SYN / SYN-ACK', `${num(diag?.server?.counters?.tcpSyn)} / ${num(diag?.server?.counters?.tcpSynAck)}`]]}, {t: 'form', group: 'mitm', fields: ['block_quic'], title: 'Force TCP + TLS'}]},
   {id: '07', title: 'Internet / destination', sub: 'Verified real TLS', icon: mdiWeb, layer: 1, host: 'internet', x: 1820, y: 215,
@@ -43,17 +51,17 @@ export const NODES = [
   {id: '08', title: 'TAP mirror', sub: 'Traffic copy in the private network', icon: mdiLan, layer: 2, host: 'server', x: 500, y: 510,
     panels: [{t: 'form', group: 'server', fields: ['mirror'], title: 'Mirror interface'}]},
   {id: '09', title: 'Packet capture', sub: 'TCP, UDP, DNS, ICMP…', icon: mdiPackageVariantClosed, layer: 2, host: 'server', x: 790, y: 510,
-    panels: [{t: 'info', title: 'Capture', rows: ({diag}) => [['Running', diag?.capture?.running ? 'yes' : 'no'], ['Paused', diag?.capture?.paused ? 'yes' : 'no'], ['Writer database', diag?.capture?.database || '—']]}, {t: 'open', label: 'Open packets', source: 'packets'}]},
+    panels: [{t: 'info', title: 'Capture', rows: ({diag}) => [['Running', diag?.capture?.running ? 'yes' : 'no'], ['Paused', diag?.capture?.paused ? 'yes' : 'no'], ['Writer database', diag?.capture?.database || '—']]}, {t: 'ops', kind: 'evidence'}, {t: 'open', label: 'Open packets', source: 'packets'}]},
   {id: '10', title: 'SQLite · packets', sub: 'Metadata + payload when available', icon: mdiDatabase, layer: 2, host: 'server', x: 1080, y: 510,
-    panels: [{t: 'form', group: 'web', fields: ['packets_db'], title: 'Packet database'}, {t: 'datastore'}, {t: 'open', label: 'Open packets', source: 'packets'}]},
+    panels: [{t: 'form', group: 'web', fields: ['packets_db'], title: 'Packet database'}, {t: 'info', title: 'Storage quotas', rows: storageRows}, {t: 'datastore'}, {t: 'open', label: 'Open packets', source: 'packets'}]},
   {id: '11', title: 'SQLite · MITM / flows', sub: 'Decoded HTTP, connections, errors', icon: mdiDatabaseLock, layer: 2, host: 'server', x: 1370, y: 510,
-    panels: [{t: 'form', group: 'mitm', fields: ['retain_bodies', 'body_limit', 'record_limit'], title: 'Retention'}, {t: 'keylog'}, {t: 'open', label: 'Open decoded HTTP', source: 'mitm'}, {t: 'open', label: 'Open TCP / TLS connections', source: 'flows'}]},
+    panels: [{t: 'form', group: 'mitm', fields: ['retain_bodies', 'body_limit', 'record_limit', 'db_quota_mb'], title: 'Retention'}, {t: 'keylog'}, {t: 'open', label: 'Open decoded HTTP', source: 'mitm'}, {t: 'open', label: 'Open TCP / TLS connections', source: 'flows'}]},
   {id: '12', title: 'NDJSON logs / state', sub: 'Counters and failures, no secrets', icon: mdiTextBoxOutline, layer: 2, host: 'server', x: 1660, y: 510,
     panels: [{t: 'checks'}, {t: 'logs'}]},
   {id: '13', title: 'Web panel + viewer', sub: 'Shows captures and state', icon: mdiMonitorDashboard, layer: 3, host: 'server', x: 950, y: 800,
-    panels: [{t: 'form', group: 'web', fields: ['port'], title: 'This panel'}, {t: 'open', label: 'Open traffic table', source: 'all'}]},
+    panels: [{t: 'form', group: 'web', fields: ['port'], title: 'This panel'}, {t: 'ops', kind: 'sessions'}, {t: 'ops', kind: 'audit'}, {t: 'open', label: 'Open traffic table', source: 'all'}]},
   {id: '14', title: 'Config / peers / CA', sub: 'Services and configuration', icon: mdiCogOutline, layer: 3, host: 'server', x: 110, y: 800,
-    panels: [{t: 'init'}, {t: 'peers'}, {t: 'ca'}]},
+    panels: [{t: 'init'}, {t: 'peers'}, {t: 'ca'}, {t: 'ops', kind: 'snapshots'}, {t: 'ops', kind: 'changes'}]},
   {id: '15', title: 'Explicit HTTP(S) proxy', sub: '127.0.0.1 · optional', icon: mdiEye, layer: 3, host: 'server', x: 330, y: 900,
     panels: [{t: 'form', group: 'web', fields: ['proxy_port', 'request_limit', 'body_limit'], title: 'Proxy capture'}, {t: 'fetch'}, {t: 'open', label: 'Open proxy requests', source: 'http'}]},
 ];
