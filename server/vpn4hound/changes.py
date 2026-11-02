@@ -235,7 +235,10 @@ def run_window(*, sleep=time.sleep, clock=time.time, check=health) -> dict:
     if not window or window.get("state") != "validating":
         return {"state": "idle"}
     while clock() < window["deadline"]:
-        failure = check(window["baseline"])
+        try:
+            failure = check(window["baseline"])
+        except Exception as exc:  # fail closed: a crashing check is a failed check, never a silent pass
+            failure = f"health check error: {type(exc).__name__}"
         if failure:
             # Only the changed file goes back: peers revoked or other settings saved during the window stay as they are.
             snapshots.restore_file(window["snapshot"], window["file"], "watchdog")

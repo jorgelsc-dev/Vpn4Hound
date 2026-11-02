@@ -66,6 +66,15 @@ def test_failed_health_window_rolls_back_and_records_it(staged):
     assert "document" not in json.dumps(changes.history())
 
 
+def test_crashing_health_check_rolls_back(staged):
+    item = changes.prepare("policy.json", {"default": "drop", "rules": []}, "admin")
+    changes.activate(item["id"], "admin", "activate")
+    _now, clock, sleep = fake_clock(time.time())
+    result = changes.run_window(sleep=sleep, clock=clock, check=lambda _b: 1 / 0)
+    assert result["state"] == "rolled_back" and "ZeroDivisionError" in result["reason_failed"]
+    assert json.loads((config.home() / "policy.json").read_text()) == GOOD
+
+
 def test_healthy_window_passes_and_a_second_activation_waits(staged):
     first = changes.prepare("policy.json", {"default": "drop", "rules": []}, "admin")
     second = changes.prepare("dns.json", {"enabled": False}, "admin")
