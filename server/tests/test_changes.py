@@ -89,6 +89,22 @@ def test_health_only_flags_regressions(tmp_path, monkeypatch):
     assert "panel" in changes.health({"panelPort": 1})
 
 
+def test_probes_flag_only_targets_that_worked_before(monkeypatch):
+    import socket
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    config._write(config.home() / "watchdog.json", {"tcp": [f"127.0.0.1:{port}"]})
+    baseline = {"probes": [name for name, ok in changes.probes({}).items() if ok]}
+    assert baseline["probes"] == [f"tcp 127.0.0.1:{port}"] and changes.health(baseline) is None
+    listener.close()
+    assert "probe failed" in changes.health(baseline)
+    config._write(config.home() / "watchdog.json", {"https": ["http://plain"]})
+    with pytest.raises(ValueError):
+        changes.probe_targets()
+
+
 def test_panel_stages_simulates_and_activates_with_roles(lab, monkeypatch):
     monkeypatch.setattr(changes, "launch_watchdog", lambda: None)
     with lab() as (ui, _proxy, _origin):

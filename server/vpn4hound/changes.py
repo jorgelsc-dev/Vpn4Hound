@@ -92,10 +92,65 @@ def _load_staged(ident: str) -> dict:
     return staged
 
 
+def probe_targets() -> dict:
+    """Optional watchdog.json: {"tcp": ["host:port"], "https": ["https://host/path"]}; probed from the server namespace."""
+    path = config.home() / "watchdog.json"
+    data = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
+    if not isinstance(data, dict) or data.keys() - {"tcp", "https"}:
+        raise ValueError("watchdog.json accepts tcp and https lists.")
+    tcp, https = data.get("tcp", []), data.get("https", [])
+    if not all(isinstance(t, str) and t.rpartition(":")[2].isdigit() for t in tcp) or \
+            not all(isinstance(u, str) and u.startswith("https://") for u in https) or len(tcp) + len(https) > 8:
+        raise ValueError("tcp entries are host:port, https entries start with https:// (at most 8 probes).")
+    return {"tcp": tcp, "https": https}
+
+
+def probes(status: dict | None = None) -> dict:
+    """name -> ok. Runs inside the server namespace when possible (root), so it tests the VPN egress path."""
+    import contextlib
+    import http.client
+    import ssl
+    from urllib.parse import urlsplit
+    from .tunnel.network import namespace
+    status = _status() if status is None else status
+    targets = probe_targets()
+    results = {}
+    ns = status.get("network_namespace") if _fresh(status) else None
+    scope = namespace(ns) if ns and os.geteuid() == 0 else contextlib.nullcontext()
+    with scope:
+        if (status.get("dns") or {}).get("enabled"):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.settimeout(2)
+                    name = dns_service.encode_name((status["dns"].get("suffix") or "vpn4hound.internal"))
+                    sock.sendto(b"\x77\x77\x01\x00\x00\x01" + bytes(6) + name + b"\x00\x06\x00\x01", (config.load()["server_ip"], 53))
+                    results["dns"] = sock.recv(512)[:2] == b"\x77\x77"
+            except (OSError, ValueError, KeyError):
+                results["dns"] = False
+        for target in targets["tcp"]:
+            host, _, port = target.rpartition(":")
+            try:
+                with socket.create_connection((host.strip("[]"), int(port)), timeout=3):
+                    results[f"tcp {target}"] = True
+            except OSError:
+                results[f"tcp {target}"] = False
+        for url in targets["https"]:
+            parts = urlsplit(url)
+            try:  # verified TLS only: a probe never disables certificate checks
+                conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=5, context=ssl.create_default_context())
+                conn.request("HEAD", parts.path or "/")
+                results[f"https {url}"] = conn.getresponse().status < 500
+                conn.close()
+            except (OSError, ssl.SSLError, http.client.HTTPException):
+                results[f"https {url}"] = False
+    return results
+
+
 def _baseline(panel_port: int | None) -> dict:
     status = _status()
     return {"serverFresh": _fresh(status), "policyError": bool((status.get("policy") or {}).get("error")),
-            "dnsError": bool((status.get("dns") or {}).get("error")), "panelPort": panel_port if _panel_up(panel_port) else None}
+            "dnsError": bool((status.get("dns") or {}).get("error")), "panelPort": panel_port if _panel_up(panel_port) else None,
+            "probes": [name for name, ok in probes(status).items() if ok]}
 
 
 def activate(ident: str, author: str, confirm: str, *, panel_port: int | None = None) -> dict:
@@ -167,6 +222,11 @@ def health(baseline: dict) -> str | None:
         return "DNS configuration rejected by the running server"
     if baseline.get("panelPort") and not _panel_up(baseline["panelPort"]):
         return "administrative panel stopped answering"
+    if baseline.get("probes"):
+        now = probes(status)
+        failed = [name for name in baseline["probes"] if not now.get(name)]
+        if failed:
+            return "probe failed: " + ", ".join(failed)
     return None
 
 
