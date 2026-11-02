@@ -81,10 +81,14 @@ def test_server_enforces_reloads_and_keeps_policy_on_invalid_file(tmp_path, monk
     srv.load_policy()
     send(packet(proto=17, dport=53))
     assert srv.traffic["policyDropped"] == 1
+    assert srv.status()["peers"][0]["policyDecision"] == {
+        "allowed": False, "reason": "no-dns", "version": srv.policy.policy.version}
     with pytest.raises(BlockingIOError):
         os.read(r, 100)  # never reached the TUN
     send(packet(proto=6, dport=443))
     assert os.read(r, 100)
+    assert srv.status()["peers"][0]["policyDecision"] == {
+        "allowed": True, "reason": "default", "version": srv.policy.policy.version}
     version = srv.policy.policy.version
     time.sleep(0.01)
     (config.home() / "policy.json").write_text("{ not json")

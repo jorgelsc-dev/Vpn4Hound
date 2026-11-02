@@ -63,6 +63,7 @@ class Peer:
         self.control_seq = 0
         self.control_inbox = contracts.Inbox()
         self.flow_stats = collections.OrderedDict()
+        self.policy_decision = None
         self.device_id = metadata.get("device_id") or crypto.device_id_from_public(crypto.b64(pub))
         self.credential_version = metadata.get("credential_version", 1)
         self.issued_at = metadata.get("issued_at", 0)
@@ -335,7 +336,8 @@ class Server:
             self.traffic["spoofRejected"] += 1
             log.warning("origen falsificado de %s: %s", peer.name, info.src)
             return
-        allowed, _why = self.policy.decide(peer.name, pkt)
+        allowed, why = self.policy.decide(peer.name, pkt)
+        peer.policy_decision = {"allowed": allowed, "reason": why, "version": self.policy.policy.version}
         if not allowed:
             self.traffic["policyDropped"] += 1
             return
@@ -436,7 +438,7 @@ class Server:
              "transportFamily": 6 if p.endpoint and ":" in p.endpoint[0] else 4 if p.endpoint else None,
              "protocol": p.protocol,
              "last_handshake": p.last_handshake, "rx": p.rx, "tx": p.tx,
-             "attribution": {"flowCount": len(p.flow_stats)},
+             "attribution": {"flowCount": len(p.flow_stats)}, "policyDecision": p.policy_decision,
              "online": bool(p.last_handshake and now - p.last_handshake < ONLINE_SECS)}
             for p in self.peers.values()]}
 
