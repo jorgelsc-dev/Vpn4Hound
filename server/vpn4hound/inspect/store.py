@@ -6315,28 +6315,32 @@ class SniffStore(HistoryStoreMixin):
         return page_size * max(0, page_count - free)
 
     def _enforce_byte_quota(self, quota: int) -> int:
-        """Evict the oldest packets until live data fits: unflagged first, high/critical-tagged rows last.
-
-        Each batch is one transaction (packets plus their tags/payloads), so a crash leaves a consistent file."""
+        """Evict the oldest unflagged packets until live data fits. High/critical-tagged packets are evidence:
+        the byte quota never deletes them (their age limit is retention_alert_days). Each batch is one
+        transaction (packets plus their tags/payloads), so a crash leaves a consistent file."""
         if quota <= 0 or self.live_bytes() <= quota:
             return 0
         evicted = 0
-        for flagged in (False, True):
-            while self.live_bytes() > quota:
-                with self._lock:
-                    total = int(self._conn.execute("SELECT COUNT(*) FROM packets").fetchone()[0] or 0)
-                    batch = max(100, total // 10)
-                    where = "" if flagged else "WHERE id NOT IN (SELECT packet_id FROM tags WHERE severity IN ('high', 'critical'))"
-                    ids = [row[0] for row in self._conn.execute(f"SELECT id FROM packets {where} ORDER BY id ASC LIMIT ?", (batch,))]
-                    if not ids:
-                        break
-                    marks = ",".join("?" * len(ids))
-                    self._conn.execute(f"DELETE FROM tags WHERE packet_id IN ({marks})", ids)
-                    self._conn.execute(f"DELETE FROM payloads WHERE packet_id IN ({marks})", ids)
-                    evicted += max(0, self._conn.execute(f"DELETE FROM packets WHERE id IN ({marks})", ids).rowcount)
-                    self._conn.commit()
+        while self.live_bytes() > quota:
+            before = self.live_bytes()
+            with self._lock:
+                total = int(self._conn.execute("SELECT COUNT(*) FROM packets").fetchone()[0] or 0)
+                ids = [row[0] for row in self._conn.execute(
+                    "SELECT id FROM packets WHERE id NOT IN (SELECT packet_id FROM tags WHERE severity IN ('high', 'critical'))"
+                    " ORDER BY id ASC LIMIT ?", (max(100, total // 10),))]
+                if not ids:
+                    break
+                marks = ",".join("?" * len(ids))
+                self._conn.execute(f"DELETE FROM tags WHERE packet_id IN ({marks})", ids)
+                self._conn.execute(f"DELETE FROM payloads WHERE packet_id IN ({marks})", ids)
+                evicted += max(0, self._conn.execute(f"DELETE FROM packets WHERE id IN ({marks})", ids).rowcount)
+                self._conn.commit()
+            if self.live_bytes() >= before:
+                break  # the space is held elsewhere: deleting more packets would not help
         if evicted:
-            LOGGER.warning("packet store over its %d MiB quota: evicted %d oldest packets (unflagged first)", quota >> 20, evicted)
+            LOGGER.warning("packet store over its %d MiB quota: evicted %d oldest unflagged packets", quota >> 20, evicted)
+        if self.live_bytes() > quota:
+            LOGGER.error("packet store still exceeds its %d MiB quota without deleting flagged evidence; lower other retention or raise retention_max_mb", quota >> 20)
         return evicted
 
     def _trim_table(self, table: str, limit: int) -> int:

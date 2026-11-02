@@ -287,5 +287,7 @@ def test_packet_store_byte_quota_evicts_oldest_unflagged_first(isolated):
         assert store._conn.execute("SELECT COUNT(*) FROM tags WHERE packet_id NOT IN (SELECT id FROM packets)").fetchone()[0] == 0
         assert store.get_retention_config()["retention_max_mb"] == 512
         assert store._enforce_byte_quota(0) == 0  # 0 disables the quota
+        store._enforce_byte_quota(1)  # impossible quota: everything unflagged goes, flagged evidence stays
+        assert [row[0] for row in store._conn.execute("SELECT id FROM packets")] == [1]
     finally:
         store.close()
