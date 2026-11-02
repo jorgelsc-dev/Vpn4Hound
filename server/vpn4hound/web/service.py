@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives import serialization
 
 from ..mitm.ca import CA, ca_info, public_pem
 from ..mitm.proxy import DEFAULT_BYPASS, record_limit
-from ..tunnel import config
+from ..tunnel import config, dns_service
 from .. import evidence, policy, snapshots
 from ..paths import packet_db as default_packet_db
 from ..diagnostics import diagnose, events, emit, session_coverage
@@ -169,6 +169,11 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, {"snapshots": snapshots.list_snapshots()})
                 if path == "/api/manage/evidence":
                     return self._reply(200, {"evidence": evidence.list_evidence()})
+                if path == "/api/manage/dns":
+                    document = dns_service.read_document(config.home() / "dns.json")
+                    status_path = Path(os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")) / "status.json"
+                    running = json.loads(status_path.read_text()).get("dns") if status_path.exists() else None
+                    return self._reply(200, {"document": document, "active": running})
                 if path == "/api/manage/policy":
                     saved = config.home() / "policy.json"
                     document = json.loads(saved.read_text()) if saved.exists() else {"default": "allow", "rules": []}
@@ -279,6 +284,13 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     compiled = policy.compile_policy(data.get("document"))  # invalid policies never reach disk
                     config._write(config.home() / "policy.json", data["document"])
                     return self._reply(200, {"ok": True, "version": compiled.version, "message": "Saved; the running server applies it within 3 s to new flows."})
+                if self.path == "/api/manage/dns":
+                    if data.keys() - {"document"}:
+                        raise ValueError('Send {"document": {...dns...}}.')
+                    _manager, options = dns_service.load_document(data.get("document"))  # invalid documents never reach disk
+                    config._write(config.home() / "dns.json", data["document"])
+                    return self._reply(200, {"ok": True, "enabled": options["enabled"],
+                                             "message": "Saved; the running server applies it within 3 s. Point client_dns at the server address so peers use it."})
                 if self.path == "/api/manage/evidence/delete":
                     if data.keys() - {"id", "confirm"} or data.get("confirm") != "delete":
                         raise ValueError('Confirm with {"id": "<evidence id>", "confirm": "delete"}.')

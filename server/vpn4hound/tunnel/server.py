@@ -12,8 +12,8 @@ import sys
 import threading
 import time
 
-from . import config, contracts, crypto, tun
-from .network import ServerNetwork
+from . import config, contracts, crypto, dns_service, tun
+from .network import ServerNetwork, namespace as enter_namespace
 from .packet import parse_packet
 from ..diagnostics import emit
 from .. import evidence, policy
@@ -103,6 +103,9 @@ class Server:
         self.evidence = evidence.Recorder()
         self.policy, self.policy_mtime = policy.Enforcer(), None
         self.load_policy()
+        self.server_ip6 = cfg.get("server_ip6")
+        self.dns, self.dns_mtime, self.dns_error = None, None, ""
+        self.load_dns()
 
     def reload_peers(self, cfg):
         if cfg["public_key"] != self.public_key or cfg["server_ip"] != self.server_ip:
@@ -138,6 +141,48 @@ class Server:
         self.by_idx = {idx: (peer, session) for idx, (peer, session) in self.by_idx.items()
                        if updated.get(peer.pub) is peer}
         self._refresh_known()
+        self._sync_dns()
+
+    def _sync_dns(self) -> None:
+        if self.dns is not None:
+            self.dns.sync_peers([(p.name, p.ip, p.ip6) for p in self.peers.values() if not p.revoked])
+
+    def load_dns(self) -> None:
+        """dns.json: validated off the data path; an invalid file keeps the active resolver."""
+        path = config.home() / "dns.json"
+        try:
+            mtime = path.stat().st_mtime_ns if path.is_file() and not path.is_symlink() else None
+        except OSError:
+            mtime = None
+        if mtime == self.dns_mtime:
+            return
+        self.dns_mtime = mtime
+        try:
+            manager, options = dns_service.load_document(dns_service.read_document(path))
+            if not options["enabled"]:
+                if self.dns is not None:
+                    self.dns.close()
+                    self.dns = None
+                    emit("vpn", "dns.stopped")
+            elif self.dns is None:
+                service = dns_service.DNSService(manager, options)
+                addresses = [self.server_ip] + ([self.server_ip6] if self.server_ip6 else [])
+                if self.network_namespace:
+                    with enter_namespace(self.network_namespace):  # sockets keep the namespace they were created in
+                        service.start(addresses)
+                else:
+                    service.start(addresses)
+                self.dns = service
+                emit("vpn", "dns.started")
+            else:
+                self.dns.replace(manager, options)
+                emit("vpn", "dns.reloaded")
+            self.dns_error = ""
+            self._sync_dns()
+        except (OSError, ValueError) as exc:
+            self.dns_error = str(exc)[:200]
+            emit("vpn", "dns.rejected", "ERROR", errorType=type(exc).__name__)
+            log.error("dns.json rejected, previous resolver stays active: %s", exc)
 
     def _rebuild_auth_peers(self, cfg):
         now = int(time.time())
@@ -431,7 +476,8 @@ class Server:
     def status(self) -> dict:
         now = time.time()
         return {"updated": now, "started": self.started, "pid": os.getpid(), "role": "server", "network_namespace": self.network_namespace, "network": dict(self.network_info),
-                "traffic": dict(self.traffic), "policy": self.policy.status(), "capture": {"pid": self.capture.pid if self.capture else None,
+                "traffic": dict(self.traffic), "policy": self.policy.status(),
+                "dns": {"enabled": self.dns is not None, "error": self.dns_error, **(self.dns.status() if self.dns else {})}, "capture": {"pid": self.capture.pid if self.capture else None,
                 "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
             {"name": p.name, "ip": p.ip, "ip6": p.ip6, "families": [4] + ([6] if p.ip6 else []),
              "endpoint": p.endpoint[0] if p.endpoint else None,
@@ -482,6 +528,7 @@ class Server:
                     self.write_status()
                     self.evidence.tick()
                     self.load_policy()
+                    self.load_dns()
                     if time.monotonic() >= next_event:
                         next_event = time.monotonic() + 15
                         emit("vpn", "traffic.summary", rx=sum(p.rx for p in self.peers.values()), tx=sum(p.tx for p in self.peers.values()), **self.traffic)
@@ -606,7 +653,11 @@ def serve(cfg: dict) -> None:
             threading.Thread(target=watch_desktop_parent, name="vpn4hound-desktop-lifetime", daemon=True).start()
         log.info("Server listening on %s; isolated backend %s. Connect from Vpn4HoundCli. Host default route, policy rules and DNS unchanged.", cfg["listen"], network.name)
         from .config import load
-        srv.loop(lambda: bool(done), reload_config=load)
+        try:
+            srv.loop(lambda: bool(done), reload_config=load)
+        finally:
+            if srv.dns is not None:
+                srv.dns.close()
     finally:
         emit("vpn", "service.stopping")
         if capture is not None:

@@ -105,6 +105,8 @@ def main():
             env.pop(key, None)
         config.init_server(listen="192.0.2.1:51821")
         config.add_peer("fixture", "192.0.2.1:51821")
+        # Server DNS: private zone answered locally, everything else forwarded to the disposable origin resolver.
+        config._write(config.home() / "dns.json", {"enabled": True, "upstreams": ["198.18.0.2"], "timeout": 2})
         peer = config.peer_path("fixture")
         if options.mixed_clients:
             config.add_peer("remote", "192.0.2.1:51821")
@@ -254,6 +256,17 @@ def main():
             wait(lambda: status().get("traffic", {}).get("dnsReplies", 0) > 0, "server did not count the DNS return path")
             assert status()["traffic"]["dnsQueries"] >= 1 and status()["traffic"]["tcpSynAck"] >= 1
             print("PASS DNS query/reply and TCP SYN/SYN-ACK cross the tunnel; NAT uses the physical test uplink", flush=True)
+            server_dns = ("import socket,struct; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5)\n"
+                          "def ask(name):\n"
+                          "    q=b'\\x55\\x66\\x01\\x00\\x00\\x01'+bytes(6)+b''.join(bytes([len(l)])+l.encode() for l in name.split('.'))+b'\\x00\\x00\\x01\\x00\\x01'\n"
+                          "    s.sendto(q,('" + config.load()["server_ip"] + "',53)); return s.recv(512)\n"
+                          "r=ask('fixture.vpn4hound.internal'); assert r[:2]==b'\\x55\\x66' and r[3]&15==0 and socket.inet_aton('" + config.load()["peers"][0]["ip"] + "') in r, r\n"
+                          "r=ask('ghost.vpn4hound.internal'); assert r[3]&15==3, r\n"
+                          "r=ask('fixture.test'); assert r[:2]==b'\\x55\\x66' and r[3]&15==0, r\n")
+            subprocess.run([*client_prefix, sys.executable, "-c", server_dns], env=env, check=True, timeout=15)
+            wait(lambda: status().get("dns", {}).get("upstream", 0) >= 1, "server DNS did not forward to its upstream")
+            assert status()["dns"]["local"] >= 1 and status()["dns"]["nxdomain"] >= 1
+            print("PASS server DNS answers the private zone in its namespace and forwards other names upstream", flush=True)
             udp_query = ("import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(5); "
                          "s.connect(('198.18.0.2'," + str(udp_echo.getsockname()[1]) + ")); "
                          "payload=bytes(range(256))*192; s.send(payload); assert s.recv(65535)==payload; s.close()")
