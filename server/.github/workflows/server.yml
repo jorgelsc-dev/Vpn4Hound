@@ -26,6 +26,12 @@ jobs:
         run: pytest -q
       - name: Check whitespace
         run: git diff --check
+      - name: Gateway data-path baseline
+        run: python scripts/bench_gateway.py --packets 20000 | tee gateway-baseline.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-baseline
+          path: gateway-baseline.json
 
   viewer:
     runs-on: ubuntu-24.04
