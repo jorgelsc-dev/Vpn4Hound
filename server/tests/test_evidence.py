@@ -75,6 +75,25 @@ def test_replay_never_opens_a_network_path(monkeypatch):
     assert [r["dst"] for r in rows] == ["8.8.8.8"] * 3
 
 
+def test_pcapng_filter_redaction_and_alert_chain_are_verified():
+    mixed = frames(2) + [(1003.0, b"\x02" * 12 + b"\x08\x00" + ip_packet("10.77.0.9", "1.1.1.1", b"secret!!"))]
+    manifest = evidence.seal(mixed, 1000.0, {"format": "pcapng", "peer": "phone", "peer_ip": "10.77.0.2",
+                                                       "redaction": "payload", "alert_id": "alert-42",
+                                                       "policy_version": "p1"}, False)
+    assert manifest["format"] == "pcapng" and manifest["packets"] == 2
+    assert manifest["alertId"] == "alert-42" and manifest["policyVersion"] == "p1" and manifest["filter"]["peer"] == "phone"
+    checked, data = evidence.verify(manifest["id"])
+    assert checked == manifest and len(evidence.read_pcapng(data)) == 2
+    assert b"secret!!" not in data and (evidence.directory() / f"{manifest['id']}.pcapng").is_file()
+    assert len(evidence.replay(manifest["id"])) == 2
+
+
+def test_flow_filter_keeps_only_matching_addresses():
+    selected = frames(2) + [(1003.0, b"\x02" * 12 + b"\x08\x00" + ip_packet("10.77.0.9", "1.1.1.1"))]
+    manifest = evidence.seal(selected, 1000.0, {"flow": {"src": "10.77.0.2", "dst": "8.8.8.8"}}, False)
+    assert manifest["packets"] == 2 and manifest["filter"]["flow"]["src"] == "10.77.0.2"
+
+
 def test_quota_refuses_new_captures_instead_of_deleting_old_ones(monkeypatch):
     monkeypatch.setattr(evidence, "KEEP", 2)
     kept = [evidence.seal(frames(2, start=1000.0 + i * 100), 1000.0 + i * 100, {}, False)["id"] for i in range(2)]

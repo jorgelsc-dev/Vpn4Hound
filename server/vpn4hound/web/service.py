@@ -175,9 +175,12 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     status_path = Path(os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")) / "status.json"
                     running = json.loads(status_path.read_text()).get("policy") if status_path.exists() else None
                     return self._reply(200, {"document": document, "version": policy.compile_policy(document).version, "active": running})
-                if path.startswith("/api/manage/evidence/") and path.endswith(".pcap"):
-                    _manifest, pcap = evidence.verify(path[len("/api/manage/evidence/"):-len(".pcap")])
-                    return self._reply(200, pcap, "application/vnd.tcpdump.pcap")
+                if path.startswith("/api/manage/evidence/") and path.endswith((".pcap", ".pcapng")):
+                    ident = path[len("/api/manage/evidence/"):].rsplit(".", 1)[0]
+                    manifest, capture = evidence.verify(ident)
+                    if not path.endswith("." + manifest.get("format", "pcap")):
+                        raise ValueError("Evidence format does not match its manifest.")
+                    return self._reply(200, capture, "application/vnd.tcpdump.pcap")
                 if path == "/api/manage/diagnostics":
                     return self._reply(200, diagnose(self.server))
                 if path == "/api/manage/events":
@@ -281,9 +284,11 @@ class InspectorHandler(BaseHTTPRequestHandler):
                         raise ValueError('Confirm with {"id": "<evidence id>", "confirm": "delete"}.')
                     return self._reply(200, evidence.delete(data.get("id")))
                 if self.path == "/api/manage/evidence":
-                    if data.keys() - {"reason"}:
-                        raise ValueError('Only {"reason": "..."} is accepted.')
-                    return self._reply(200, evidence.request(data.get("reason", ""), self.session["id"], self.session["role"]))
+                    if data.keys() - {"reason", "peer", "flow", "redaction", "format", "alert_id"}:
+                        raise ValueError("Unknown evidence option.")
+                    return self._reply(200, evidence.request(data.get("reason", ""), self.session["id"], self.session["role"],
+                                      peer=data.get("peer"), flow=data.get("flow"), redaction=data.get("redaction", "none"),
+                                      format=data.get("format", "pcap"), alert_id=data.get("alert_id")))
                 if self.path == "/api/manage/snapshots/restore":
                     if data.keys() - {"id", "confirm"} or data.get("confirm") != "restore":
                         raise ValueError('Confirm with {"id": "<snapshot id>", "confirm": "restore"}.')

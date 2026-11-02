@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+from .tunnel.packet import parse_packet
+
 PRE, POST = 30, 60
 RING_FRAMES = 8192  # ~11 MiB at the default MTU; overflow is reported as truncation, never hidden
 SNAPLEN = 65535
@@ -58,6 +60,79 @@ def read_pcap(data: bytes) -> list[tuple[float, bytes]]:
         frames.append((seconds + micros / 1_000_000, data[offset:offset + caplen]))
         offset += caplen
     return frames
+
+
+def pcapng_bytes(frames) -> bytes:
+    """PCAPNG section/interface plus Enhanced Packet Blocks (microsecond timestamps)."""
+    blocks = [struct.pack("<IIIHHqI", 0x0A0D0D0A, 28, 0x1A2B3C4D, 1, 0, -1, 28),
+              struct.pack("<IIHHII", 1, 20, 1, 0, SNAPLEN, 20)]
+    for ts, frame in frames:
+        data = frame[:SNAPLEN]
+        stamp = int(ts * 1_000_000)
+        padding = bytes((-len(data)) % 4)
+        total = 32 + len(data) + len(padding)
+        blocks.append(struct.pack("<IIIIIII", 6, total, 0, stamp >> 32, stamp & 0xFFFFFFFF,
+                                  len(data), len(frame)) + data + padding + struct.pack("<I", total))
+    return b"".join(blocks)
+
+
+def read_pcapng(data: bytes) -> list[tuple[float, bytes]]:
+    if len(data) < 48 or struct.unpack_from("<III", data)[:3] != (0x0A0D0D0A, 28, 0x1A2B3C4D):
+        raise ValueError("Invalid little-endian PCAPNG section.")
+    frames, offset = [], 28
+    while offset < len(data):
+        if offset + 12 > len(data):
+            raise ValueError("Truncated PCAPNG block.")
+        kind, size = struct.unpack_from("<II", data, offset)
+        if size < 12 or size % 4 or offset + size > len(data) or struct.unpack_from("<I", data, offset + size - 4)[0] != size:
+            raise ValueError("Invalid PCAPNG block length.")
+        if kind == 6:
+            if size < 32:
+                raise ValueError("Truncated PCAPNG packet block.")
+            _iface, high, low, captured, _original = struct.unpack_from("<IIIII", data, offset + 8)
+            if captured > SNAPLEN or 28 + captured + 4 > size:
+                raise ValueError("Invalid PCAPNG captured length.")
+            frames.append((((high << 32) | low) / 1_000_000, data[offset + 28:offset + 28 + captured]))
+        offset += size
+    return frames
+
+
+def read_capture(data: bytes, fmt: str) -> list[tuple[float, bytes]]:
+    return read_pcapng(data) if fmt == "pcapng" else read_pcap(data)
+
+
+def _packet(frame: bytes):
+    if len(frame) < 15 or frame[12:14] not in (b"\x08\x00", b"\x86\xdd"):
+        return None
+    return parse_packet(frame[14:])
+
+
+def _select(frames, request):
+    peer_ip, flow = request.get("peer_ip"), request.get("flow") or {}
+    selected = []
+    for ts, frame in frames:
+        info = _packet(frame)
+        if peer_ip and (not info or peer_ip not in {str(info.src), str(info.dst)}):
+            continue
+        if flow:
+            if not info or any(flow.get(key) is not None and flow[key] != value for key, value in
+                               (("src", str(info.src)), ("dst", str(info.dst)), ("proto", info.protocol))):
+                continue
+            if flow.get("port") is not None:
+                offset = info.transport_offset
+                if offset is None or len(frame) < 14 + offset + 4 or flow["port"] not in {
+                        int.from_bytes(frame[14 + offset:16 + offset], "big"),
+                        int.from_bytes(frame[16 + offset:18 + offset], "big")}:
+                    continue
+        if request.get("redaction") == "payload" and info and info.transport_offset is not None:
+            start = 14 + info.transport_offset
+            if info.protocol == 6 and len(frame) >= start + 13:
+                header = max(20, (frame[start + 12] >> 4) * 4)
+            else:
+                header = 8
+            frame = frame[:start + header] + bytes(max(0, len(frame) - start - header))
+        selected.append((ts, frame))
+    return selected
 
 
 class Recorder:
@@ -117,7 +192,11 @@ def _usage() -> tuple[int, int]:
 
 
 def seal(frames, when: float, request: dict, truncated: bool) -> dict:
-    data = pcap_bytes(frames)
+    fmt = request.get("format", "pcap")
+    if fmt not in {"pcap", "pcapng"} or request.get("redaction", "none") not in {"none", "payload"}:
+        raise ValueError("Evidence format/redaction is invalid.")
+    frames = _select(frames, request)
+    data = pcapng_bytes(frames) if fmt == "pcapng" else pcap_bytes(frames)
     _check_quota(request.get("role") == "admin", len(data))
     digest = hashlib.sha256(data).hexdigest()
     ident = time.strftime("%Y%m%dT%H%M%S", time.gmtime(when)) + "-" + digest[:8]
@@ -127,8 +206,11 @@ def seal(frames, when: float, request: dict, truncated: bool) -> dict:
                 "window": [when - PRE, when + POST], "first": frames[0][0] if frames else None,
                 "last": frames[-1][0] if frames else None, "truncated": truncated, "source": "server mirror (all peers)",
                 "linktype": "ETHERNET", "reason": str(request.get("reason", ""))[:200],
-                "operator": str(request.get("operator", ""))[:64], "redaction": "none: raw frames may contain secrets"}
-    for name, payload in ((f"{ident}.pcap", data), (f"{ident}.json", json.dumps(manifest, indent=2).encode())):
+                "operator": str(request.get("operator", ""))[:64], "format": fmt,
+                "filter": {key: request[key] for key in ("peer", "peer_ip", "flow") if request.get(key)},
+                "alertId": request.get("alert_id"), "policyVersion": request.get("policy_version"),
+                "redaction": "payload zeroed" if request.get("redaction") == "payload" else "none: raw frames may contain secrets"}
+    for name, payload in ((f"{ident}.{fmt}", data), (f"{ident}.json", json.dumps(manifest, indent=2).encode())):
         fd = os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(payload)
@@ -141,7 +223,8 @@ def delete(ident: str) -> dict:
     """Admin-only (destructive, audited by the panel). The manifest goes last so a crash never orphans a capture."""
     if not isinstance(ident, str) or not _ID.fullmatch(ident) or not (directory() / f"{ident}.json").is_file():
         raise ValueError("Unknown evidence id.")
-    (directory() / f"{ident}.pcap").unlink(missing_ok=True)
+    manifest = json.loads((directory() / f"{ident}.json").read_text())
+    (directory() / f"{ident}.{manifest.get('format', 'pcap')}").unlink(missing_ok=True)
     (directory() / f"{ident}.json").unlink()
     return {"ok": True, "deleted": ident}
 
@@ -163,8 +246,9 @@ def verify(ident: str) -> tuple[dict, bytes]:
     if not isinstance(ident, str) or not _ID.fullmatch(ident):
         raise ValueError("Invalid evidence id.")
     manifest = json.loads((directory() / f"{ident}.json").read_text())
-    data = (directory() / f"{ident}.pcap").read_bytes()
-    if hashlib.sha256(data).hexdigest() != manifest["sha256"] or len(read_pcap(data)) != manifest["packets"]:
+    fmt = manifest.get("format", "pcap")
+    data = (directory() / f"{ident}.{fmt}").read_bytes()
+    if hashlib.sha256(data).hexdigest() != manifest["sha256"] or len(read_capture(data, fmt)) != manifest["packets"]:
         raise ValueError("Evidence file does not match its manifest (altered or truncated).")
     return manifest, data
 
@@ -173,7 +257,7 @@ def replay(ident: str) -> list[dict]:
     """Isolated replay: re-decodes the sealed frames in memory. It has no output path (no socket, no TUN)."""
     _manifest, data = verify(ident)
     rows = []
-    for ts, frame in read_pcap(data):
+    for ts, frame in read_capture(data, _manifest.get("format", "pcap")):
         packet = frame[14:]
         row = {"time": ts, "bytes": len(frame)}
         if len(packet) >= 20 and packet[0] >> 4 == 4:
@@ -182,7 +266,8 @@ def replay(ident: str) -> list[dict]:
     return rows
 
 
-def request(reason: str, operator: str, role: str = "admin") -> dict:
+def request(reason: str, operator: str, role: str = "admin", *, peer=None, flow=None, redaction="none",
+            format="pcap", alert_id=None) -> dict:
     """Ask the running server (fresh status.json) to seal evidence; returns when it will be ready."""
     try:
         status = json.loads((request_path().parent / "status.json").read_text())
@@ -195,9 +280,25 @@ def request(reason: str, operator: str, role: str = "admin") -> dict:
         raise ValueError(f"One capture request per {ACTOR_INTERVAL // 60} minutes for non-admin roles.")
     if request_path().exists():
         raise ValueError("A capture request is already pending.")
+    if redaction not in {"none", "payload"} or format not in {"pcap", "pcapng"}:
+        raise ValueError("Choose redaction none|payload and format pcap|pcapng.")
+    if alert_id is not None and (not isinstance(alert_id, str) or not 1 <= len(alert_id) <= 128):
+        raise ValueError("alert_id must contain 1-128 characters.")
+    peer_ip = None
+    if peer is not None:
+        from .tunnel import config
+        match = next((item for item in config.load()["peers"] if item["name"] == peer), None)
+        if match is None:
+            raise ValueError("Unknown evidence peer.")
+        peer_ip = match["ip"]
+    if flow is not None and (not isinstance(flow, dict) or flow.keys() - {"src", "dst", "proto", "port"}):
+        raise ValueError("flow accepts src, dst, proto and port.")
+    payload = {"reason": str(reason)[:200], "operator": str(operator)[:64], "role": role,
+               "peer": peer, "peer_ip": peer_ip, "flow": flow, "redaction": redaction,
+               "format": format, "alert_id": alert_id, "policy_version": (status.get("policy") or {}).get("version")}
     fd = os.open(request_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump({"reason": str(reason)[:200], "operator": str(operator)[:64], "role": role}, f)
+        json.dump(payload, f)
     _last_request[operator] = time.time()
     os.kill(int(status["pid"]), signal.SIGUSR1)
     return {"ok": True, "readyIn": POST, "message": f"Evidence covers {PRE} s before and {POST} s after now."}
