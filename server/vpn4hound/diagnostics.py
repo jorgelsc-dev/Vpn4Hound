@@ -255,6 +255,11 @@ def diagnose(inspector=None):
         if failed:
             check("proxy_dns", "warning", f"The explicit proxy could not resolve names {len(failed)} time(s) in the last 10 minutes (resolvers: {', '.join(resolvers()) or 'none'}). "
                   "This is the host's DNS, not the VPN: check the network, the nameserver reachability and /etc/resolv.conf.")
+    packet_bytes = Path(reader_path).stat().st_size if Path(reader_path).exists() else 0
+    storage = {"mitmDb": {"bytes": size, "quotaBytes": quota, "percent": size * 100 // quota},
+               "evidence": {"bytes": used, "quotaBytes": evidence.QUOTA, "percent": used * 100 // evidence.QUOTA, "objects": count},
+               "packetDb": {"bytes": packet_bytes, "quotaBytes": None, "percent": None},  # bounded by capture retention, not bytes
+               "httpCache": inspector.proxy.cache.stats() if inspector is not None and getattr(inspector, "proxy", None) else None}
     check("traffic_views", "info", "VPN packets = tunnel traffic; MITM = decoded transparent HTTP; TCP/TLS = completed connections; Proxy HTTP = explicit browser proxy or Fetch. Empty Proxy HTTP does not mean an empty VPN.")
     return {"time": datetime.now(timezone.utc).isoformat(), "checks": checks, "server": {"fresh": fresh, "ageSeconds": round(age, 1) if status else None,
             "networkNamespace": status.get("network_namespace"), "started": status.get("started"),
@@ -262,4 +267,4 @@ def diagnose(inspector=None):
             "rx": rx, "tx": tx, "counters": status.get("traffic", {})},
             "capture": capture, "packetDatabase": {"reader": str(reader_path), "writer": capture.get("database"), "available": packets.get("available", False), "recentRows": len(packets.get("rows", [])),
             "latestPacketAt": packets.get("rows", [{}])[0].get("created_at") if packets.get("rows") else None},
-            "packetHealth": health, "coverage": coverage, "events": events(limit=60)}
+            "packetHealth": health, "coverage": coverage, "storage": storage, "events": events(limit=60)}

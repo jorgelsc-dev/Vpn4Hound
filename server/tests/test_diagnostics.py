@@ -72,6 +72,7 @@ def test_diagnosis_identifies_idle_capture_and_empty_tls_scope(isolated, monkeyp
     assert checks["capture"]["level"] == "error"
     assert checks["tls_scope"]["level"] == checks["persistence"]["level"] == "warning"
     assert "fake-server-secret" not in json.dumps(report)
+    assert report["storage"]["evidence"]["percent"] == 0 and report["storage"]["mitmDb"]["quotaBytes"] == 1024 << 20
     cli.main(["diagnostics", "--json"])
     assert json.loads(capsys.readouterr().out)["server"]["rx"] == 100
 
