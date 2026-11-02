@@ -15,7 +15,7 @@ import time
 
 DEFAULT_QUOTA = 64 * 1024 * 1024
 DEFAULT_OBJECT_LIMIT = 2 * 1024 * 1024
-DEFAULT_STATUSES = frozenset({200, 203, 204, 206, 300, 301, 404, 405, 410, 414, 501})
+DEFAULT_STATUSES = frozenset({200, 203, 204, 300, 301, 404, 405, 410, 414, 501})
 
 
 def _headers(headers):
@@ -48,7 +48,11 @@ def _seconds(value, default=0) -> int:
 
 def _freshness(headers, now: float) -> tuple[int, int] | None:
     directives = cache_control(_get(headers, "Cache-Control"))
-    if "max-age" in directives:
+    if "no-cache" in directives:
+        ttl = 0  # may be retained, but every use requires validation
+    elif "s-maxage" in directives:
+        ttl = _seconds(directives["s-maxage"])
+    elif "max-age" in directives:
         ttl = _seconds(directives["max-age"])
     else:
         expires = _get(headers, "Expires")
@@ -83,7 +87,9 @@ class HTTPCache:
         self._entries: OrderedDict[str, Entry] = OrderedDict()
         self._bytes = 0
         self._lock = threading.RLock()
-        self._stats = {"hits": 0, "misses": 0, "stale": 0, "stores": 0, "bypasses": 0, "evictions": 0}
+        self._inflight: dict[str, threading.Event] = {}
+        self._stats = {"hits": 0, "misses": 0, "stale": 0, "stores": 0, "bypasses": 0,
+                       "evictions": 0, "coalesced": 0}
 
     @staticmethod
     def _bounded(value, low, high):
@@ -101,7 +107,9 @@ class HTTPCache:
         if method.upper() != "GET":
             return False
         names = {str(key).lower() for key, _value in request_headers.items()}
-        return not names.intersection({"authorization", "cookie"})
+        directives = cache_control(request_headers.get("Cache-Control", ""))
+        return not names.intersection({"authorization", "cookie", "range"}) and not set(directives).intersection(
+            {"no-cache", "no-store"}) and directives.get("max-age") != "0"
 
     @staticmethod
     def _response_allowed(status: int, response_headers) -> bool:
@@ -109,7 +117,7 @@ class HTTPCache:
         directives = cache_control(_get(headers, "Cache-Control"))
         if status not in DEFAULT_STATUSES or "no-store" in directives or "private" in directives:
             return False
-        if _get(headers, "Set-Cookie") or _get(headers, "Vary").strip() not in {"", "*"}:
+        if _get(headers, "Set-Cookie") or _get(headers, "Vary").strip():
             # Variant-aware keys are intentionally not guessed. A future rule
             # editor can opt into explicit Vary dimensions safely.
             return False
@@ -126,7 +134,7 @@ class HTTPCache:
                 self._stats["misses"] += 1
                 return None, False
             self._entries.move_to_end(key)
-            if now <= entry.expires_at:
+            if now < entry.expires_at:
                 self._stats["hits"] += 1
                 return entry, True
             if now <= entry.stale_until and (entry.etag or entry.last_modified):
@@ -135,6 +143,27 @@ class HTTPCache:
             self._remove(key)
             self._stats["misses"] += 1
             return None, False
+
+    def reserve(self, key: str, timeout: float = 10.0) -> bool:
+        """Become the single upstream fetcher for a key, or wait for it.
+
+        False means another request completed (or timed out) and the caller
+        should retry lookup before deciding whether to fetch independently.
+        """
+        with self._lock:
+            event = self._inflight.get(key)
+            if event is None:
+                self._inflight[key] = threading.Event()
+                return True
+            self._stats["coalesced"] += 1
+        event.wait(max(0.0, min(float(timeout), 30.0)))
+        return False
+
+    def release(self, key: str) -> None:
+        with self._lock:
+            event = self._inflight.pop(key, None)
+        if event is not None:
+            event.set()
 
     def store(self, key: str, status: int, reason: str, response_headers, body: bytes,
               now: float | None = None) -> Entry | None:

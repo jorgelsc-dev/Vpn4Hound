@@ -1,4 +1,5 @@
 import pytest
+import threading
 
 from vpn4hound.web.http_cache import HTTPCache, cache_control
 
@@ -15,7 +16,14 @@ def test_cache_control_and_public_get_rules():
     assert cache.request_allowed("GET", {"Accept": "*/*"})
     assert not cache.request_allowed("POST", {})
     assert not cache.request_allowed("GET", {"Cookie": "sid=secret"})
+    assert not cache.request_allowed("GET", {"Authorization": "Bearer secret"})
+    assert not cache.request_allowed("GET", {"Range": "bytes=0-99"})
+    assert not cache.request_allowed("GET", {"Cache-Control": "no-cache"})
     assert not cache.can_store(200, headers(**{"Cache-Control": "public, max-age=60", "Vary": "Accept-Encoding"}))
+    assert not cache.can_store(200, headers(**{"Cache-Control": "public, max-age=60", "Vary": "*"}))
+    assert not cache.can_store(200, headers(**{"Cache-Control": "private, max-age=60"}))
+    assert not cache.can_store(200, headers(**{"Cache-Control": "public, max-age=60", "Set-Cookie": "sid=x"}))
+    assert not cache.can_store(206, headers(**{"Cache-Control": "public, max-age=60"}))
 
 
 def test_fresh_stale_revalidation_and_age():
@@ -46,3 +54,38 @@ def test_quota_evicts_lru_and_rejects_large_objects():
 def test_invalid_limits_are_rejected():
     with pytest.raises(ValueError):
         HTTPCache(quota_bytes=100, object_limit=1024)
+
+
+def test_no_cache_revalidates_and_s_maxage_wins():
+    cache = HTTPCache(quota_bytes=1024 * 1024, object_limit=1024)
+    entry = cache.store("no-cache", 200, "OK", headers(**{
+        "Cache-Control": "public, no-cache, max-age=999, stale-if-error=30", "ETag": '"v1"'}), b"body", 100)
+    assert entry is not None
+    stale, fresh = cache.lookup("no-cache", 101)
+    assert stale == entry and not fresh
+    shared = cache.store("shared", 200, "OK", headers(**{
+        "Cache-Control": "public, max-age=100, s-maxage=5"}), b"body", 100)
+    assert cache.lookup(shared.key, 104)[1]
+    assert cache.lookup(shared.key, 106)[0] is None
+
+
+def test_concurrent_cache_fill_is_coalesced():
+    cache = HTTPCache(quota_bytes=1024 * 1024, object_limit=1024)
+    assert cache.reserve("same") is True
+    result = []
+    waiter = threading.Thread(target=lambda: result.append(cache.reserve("same", 2)))
+    waiter.start()
+    cache.store("same", 200, "OK", headers(**{"Cache-Control": "public, max-age=60"}), b"one", 100)
+    cache.release("same")
+    waiter.join(2)
+    assert result == [False] and cache.lookup("same", 101)[0].body == b"one"
+    assert cache.stats()["coalesced"] == 1
+
+
+def test_keys_separate_hosts_paths_and_queries():
+    assert len({
+        HTTPCache.make_key("http", "a.example", 80, "/x", "a=1"),
+        HTTPCache.make_key("http", "b.example", 80, "/x", "a=1"),
+        HTTPCache.make_key("http", "a.example", 80, "/y", "a=1"),
+        HTTPCache.make_key("http", "a.example", 80, "/x", "a=2"),
+    }) == 4

@@ -289,6 +289,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         stale_entry = None
         cache_body = bytearray()
         cache_overflow = False
+        cache_reservation = False
         try:
             tls_target = getattr(self, "tls_target", None)
             url = self.path
@@ -311,6 +312,17 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     sent_headers = True
                     return
                 stale_entry = cached
+                cache_reservation = self.server.cache.reserve(cache_key, self.timeout)
+                if not cache_reservation:
+                    cached, fresh = self.server.cache.lookup(cache_key)
+                    if cached is not None and fresh:
+                        self._send_cached(cached, "COALESCED")
+                        row.update(status=cached.status, responseHeaders=headers_preview(cached.headers), mode="HTTP cache coalesced")
+                        resp_body.feed(cached.body)
+                        sent_headers = True
+                        return
+                    stale_entry = cached
+                    cache_reservation = self.server.cache.reserve(cache_key, 0)
             body, chunked = self._body(req_body)
             connection_fields = {part.strip().lower() for part in self.headers.get("Connection", "").split(",")}
             headers = {name: value for name, value in self.headers.items()
@@ -358,10 +370,18 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 self.server.cache.store(cache_key, response.status, response.reason, response_headers, bytes(cache_body))
         except (OSError, ValueError, http.client.HTTPException) as exc:
             row.update(failure_fields(exc) if isinstance(exc, OSError) else {"error": type(exc).__name__})
-            if not sent_headers:
+            if not sent_headers and stale_entry is not None and time.time() <= stale_entry.stale_until:
+                self._send_cached(stale_entry, "STALE-IF-ERROR")
+                row.update(status=stale_entry.status, responseHeaders=headers_preview(stale_entry.headers),
+                           mode="HTTP cache stale-if-error", upstreamError=type(exc).__name__)
+                resp_body.feed(stale_entry.body)
+                sent_headers = True
+            elif not sent_headers:
                 row["status"] = 400 if isinstance(exc, ValueError) and not isinstance(exc, OSError) else 502
                 self.send_error(row["status"], "Proxy request failed; check target, CA trust and upstream transport.")
         finally:
+            if cache_reservation and cache_key:
+                self.server.cache.release(cache_key)
             self.close_connection = True
             if upstream is not None:
                 upstream.close()
