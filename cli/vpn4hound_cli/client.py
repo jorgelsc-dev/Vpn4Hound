@@ -399,6 +399,24 @@ def _repair_orphans() -> None:
     log.warning("Removed routing left by a previous run that did not exit cleanly.")
 
 
+def _network_changes(cfg: dict, server_ip: str, transport_family: int) -> list[dict]:
+    """Return the fail-closed policy-routing changes for this peer profile."""
+    transport_prefix = 128 if transport_family == 6 else 32
+    transport_exception = {"kind": "rule", "family": transport_family, "priority": 1,
+                           "dst": f"{server_ip}/{transport_prefix}", "table": netlink.MAIN}
+    ipv4_route = {"kind": "route", "table": 51820, "dev": cfg["iface"]}
+    ipv4_policy = {"kind": "rule", "family": 4, "priority": 2, "table": 51820}
+    if not cfg.get("address6"):
+        # An IPv4-only profile must reject, rather than leak, host IPv6 traffic.
+        return [{"kind": "rule", "family": 6, "priority": 1}, ipv4_route,
+                transport_exception, ipv4_policy]
+    # Each family needs its own policy rule. The IPv4 route alone does not
+    # affect locally generated IPv4 traffic without ipv4_policy.
+    return [{**ipv4_route, "family": 4}, transport_exception,
+            {"kind": "route", "family": 6, "table": 51820, "dev": cfg["iface"]},
+            ipv4_policy, {"kind": "rule", "family": 6, "priority": 2, "table": 51820}]
+
+
 def connect(cfg: dict) -> None:
     platforms.require("full_tunnel")
     if os.geteuid() != 0:
@@ -424,17 +442,7 @@ def connect(cfg: dict) -> None:
         # private gateway must reach the WAN without re-entering this TUN.
         # Policy rules also cover LAN routes; IPv6 must not leak to a /64.
         transport_family = 6 if getattr(sock, "family", socket.AF_INET) == socket.AF_INET6 else 4
-        transport_prefix = 128 if transport_family == 6 else 32
-        if cfg.get("address6"):
-            changes = [{"kind": "route", "family": 4, "table": 51820, "dev": cfg["iface"]},
-                       {"kind": "rule", "family": transport_family, "priority": 1, "dst": f"{server_ip}/{transport_prefix}", "table": netlink.MAIN},
-                       {"kind": "route", "family": 6, "table": 51820, "dev": cfg["iface"]},
-                        {"kind": "rule", "family": 6, "priority": 2, "table": 51820}]
-        else:
-            changes = [{"kind": "rule", "family": 6, "priority": 1},  # IPv6 prohibit in IPv4-only mode
-                       {"kind": "route", "table": 51820, "dev": cfg["iface"]},
-                       {"kind": "rule", "family": transport_family, "priority": 1, "dst": f"{server_ip}/{transport_prefix}", "table": netlink.MAIN},
-                       {"kind": "rule", "family": 4, "priority": 2, "table": 51820}]
+        changes = _network_changes(cfg, server_ip, transport_family)
         for change in changes:
             _journal(undo + [change])  # before the change: a crash in between only replays a harmless removal
             netlink.apply(change, True)

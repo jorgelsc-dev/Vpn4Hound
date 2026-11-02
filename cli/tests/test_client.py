@@ -109,6 +109,17 @@ def test_dual_stack_profile_accepts_ipv6_address_dns_and_endpoint(profile):
     assert loaded["address6"] == "fd00:77::2/64" and loaded["dns"][-1].endswith("::1111")
 
 
+def test_dual_stack_policy_routes_both_ip_families_through_the_tun(profile):
+    changes = client._network_changes({**profile[1], "address6": "fd00:77::2/64"}, "2001:db8::44", 6)
+    assert changes == [
+        {"kind": "route", "family": 4, "table": 51820, "dev": "vpn4h1"},
+        {"kind": "rule", "family": 6, "priority": 1, "dst": "2001:db8::44/128", "table": 254},
+        {"kind": "route", "family": 6, "table": 51820, "dev": "vpn4h1"},
+        {"kind": "rule", "family": 4, "priority": 2, "table": 51820},
+        {"kind": "rule", "family": 6, "priority": 2, "table": 51820},
+    ]
+
+
 def test_open_transport_can_use_ipv6_endpoint(profile, monkeypatch):
     class Socket:
         family = client.socket.AF_INET6
@@ -227,6 +238,15 @@ def test_cli_only_asks_for_profile_and_dispatches_full(profile, monkeypatch, cap
     assert received[0]["full_tunnel"] is True
     output = capsys.readouterr().out
     assert profile[1]["private_key"] not in output
+
+
+def test_cli_reports_when_a_full_tunnel_profile_is_dual_stack(profile, monkeypatch, capsys):
+    dual_stack = {**profile[1], "address6": "fd00:77::2/64"}
+    monkeypatch.setattr(cli.config, "load", lambda _source: dual_stack)
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(client, "connect", lambda _cfg: None)
+    cli.main([str(profile[0])])
+    assert "dual-stack" in capsys.readouterr().out
 
 
 def test_sudo_uses_client_only_and_never_passes_keys(profile, monkeypatch):
