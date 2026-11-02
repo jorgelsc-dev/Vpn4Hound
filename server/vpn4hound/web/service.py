@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from ..mitm.ca import CA, ca_info, public_pem
 from ..mitm.proxy import DEFAULT_BYPASS, record_limit
 from ..tunnel import config, dns_service
-from .. import evidence, policy, snapshots
+from .. import changes, evidence, policy, snapshots
 from ..paths import packet_db as default_packet_db
 from ..diagnostics import diagnose, events, emit, session_coverage
 from . import keylog
@@ -169,6 +169,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, {"snapshots": snapshots.list_snapshots()})
                 if path == "/api/manage/evidence":
                     return self._reply(200, {"evidence": evidence.list_evidence()})
+                if path == "/api/manage/changes":
+                    return self._reply(200, {"staged": changes.list_staged(), "window": changes.read_window(), "history": changes.history(50)})
                 if path == "/api/manage/dns":
                     document = dns_service.read_document(config.home() / "dns.json")
                     status_path = Path(os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")) / "status.json"
@@ -284,6 +286,18 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     compiled = policy.compile_policy(data.get("document"))  # invalid policies never reach disk
                     config._write(config.home() / "policy.json", data["document"])
                     return self._reply(200, {"ok": True, "version": compiled.version, "message": "Saved; the running server applies it within 3 s to new flows."})
+                if self.path == "/api/manage/changes":
+                    if data.keys() - {"file", "document", "reason"}:
+                        raise ValueError('Send {"file": "policy.json"|"dns.json", "document": {...}, "reason": "..."}.')
+                    staged = changes.prepare(data.get("file"), data.get("document"), self.session["id"], data.get("reason", ""))
+                    if data.get("file") == "policy.json":
+                        peers = {p["ip"]: p["name"] for p in config.list_peers()}
+                        staged["simulation"] = policy.simulate(data["document"], self.server.packets.read().get("rows", []), peers)
+                    return self._reply(200, staged)
+                if self.path == "/api/manage/changes/activate":
+                    if data.keys() - {"id", "confirm"}:
+                        raise ValueError('Send {"id": ..., "confirm": "activate"}.')
+                    return self._reply(200, changes.activate(data.get("id"), self.session["id"], data.get("confirm"), panel_port=self.server.server_port))
                 if self.path == "/api/manage/dns":
                     if data.keys() - {"document"}:
                         raise ValueError('Send {"document": {...dns...}}.')

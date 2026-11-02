@@ -617,6 +617,11 @@ def serve(cfg: dict) -> None:
             sock.setsockopt(socket.IPPROTO_IP, IP_PKTINFO, 1)
     sock.bind((host, port))
     sock.setblocking(False)
+    from .network import recover_crashed
+    recovered = recover_crashed()
+    if recovered:
+        emit("vpn", "network.recovered", "WARNING", rules=recovered["rules"])
+        log.warning("Removed resources left by a crashed server: %s", recovered)
     network = ServerNetwork(cfg)
     tun_fd = mirror_fd = capture = None
     try:

@@ -1,6 +1,7 @@
 """CLI de Vpn4hound."""
 import argparse
 import json
+from pathlib import Path
 import logging
 import os
 import sys
@@ -85,6 +86,39 @@ def _cmd_snapshots(a):
         print(f"{snapshots.verify(a.id)['id']}: intact")
     else:
         print(snapshots.restore(a.id, "cli")["message"])
+
+
+def _cmd_changes(a):
+    from . import changes
+    if a.action == "list":
+        for item in changes.list_staged():
+            print(f"{item['id']}  {item['file']}  {item['author']:<16}  {item['reason']}")
+        print(json.dumps({"window": changes.read_window()}, indent=2))
+    elif a.action == "history":
+        for item in changes.history():
+            print(json.dumps(item))
+    elif a.action == "prepare":
+        if not a.id or not a.file:
+            sys.exit("error: changes prepare TARGET --file document.json (TARGET: policy.json or dns.json)")
+        print(json.dumps(changes.prepare(a.id, json.loads(Path(a.file).read_text()), "cli", a.reason or ""), indent=2))
+    elif not a.id:
+        sys.exit("error: changes activate requires a staged id; see changes list")
+    else:
+        print(changes.activate(a.id, "cli", "activate")["message"])
+
+
+def _cmd_watchdog(_a):
+    from . import changes
+    print(json.dumps(changes.run_window()))
+
+
+def _cmd_update_verify(a):
+    from . import changes
+    try:
+        result = changes.verify_update(Path(a.artifact), Path(a.signature), Path(a.key) if a.key else None)
+    except ValueError as exc:
+        sys.exit(f"error: {exc}")
+    print(f"{result['sha256']}  {result['bytes']} bytes\n{result['message']}")
 
 
 def _cmd_evidence(a):
@@ -362,6 +396,18 @@ def _build_parser():
     p.add_argument("action", choices=["list", "take", "verify", "restore"])
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=_cmd_snapshots)
+    p = sub.add_parser("changes", help="staged policy/DNS changes: prepare, manual activate, 30 s watchdog with rollback")
+    p.add_argument("action", choices=["list", "history", "prepare", "activate"])
+    p.add_argument("id", nargs="?", help="prepare: target file; activate: staged id")
+    p.add_argument("--file", help="with prepare: JSON document to stage")
+    p.add_argument("--reason")
+    p.set_defaults(fn=_cmd_changes)
+    sub.add_parser("watchdog", help="run the open change window's health checks; rolls back on failure").set_defaults(fn=_cmd_watchdog)
+    p = sub.add_parser("update-verify", help="verify an Ed25519-signed release artifact (never installs)")
+    p.add_argument("artifact")
+    p.add_argument("signature")
+    p.add_argument("--key", help="PEM public key (default: update-signing.pub in the configuration home)")
+    p.set_defaults(fn=_cmd_update_verify)
     p = sub.add_parser("evidence", help="sealed PCAP evidence: list, verify hash, offline replay (no network output)")
     p.add_argument("action", choices=["list", "verify", "replay", "delete"])
     p.add_argument("id", nargs="?")

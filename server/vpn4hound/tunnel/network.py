@@ -13,6 +13,7 @@ from .nat import Nat
 
 NETNS_DIR = Path("/run/netns")
 SERVER_NAMESPACE = re.compile(r"v4hs-[0-9a-f]{8}\Z")
+HOST_LINK = re.compile(r"v4hh[0-9a-f]{8}\Z")
 CLONE_NEWNET = 0x40000000
 
 
@@ -35,6 +36,52 @@ def namespace(name):
         if target is not None:
             os.close(target)
         os.close(original)
+
+
+def journal_path() -> Path:
+    return Path(os.environ.get("VPN4HOUND_RUN", "/run/vpn4hound")) / "network-owned.json"
+
+
+def _alive(pid) -> bool:
+    try:
+        return type(pid) is int and pid > 0 and b"vpn4hound" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+
+
+def recover_crashed() -> dict | None:
+    """After a crash, remove only what the dead server recorded as its own: its tagged rules, link and namespace."""
+    path = journal_path()
+    try:
+        owned = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else None
+    except (OSError, ValueError):
+        owned = None
+    if not isinstance(owned, dict):
+        return None
+    if _alive(owned.get("pid")):
+        raise RuntimeError("Another Vpn4hound server still owns its isolated network; stop it first.")
+    removed = {"rules": 0, "namespace": None, "hostLink": None}
+    for rule in owned.get("hostRules", []):
+        # Only exact delete commands for vpn4hound-tagged rules are replayed; anything else in the file is ignored.
+        if (isinstance(rule, list) and len(rule) > 6 and all(isinstance(a, str) for a in rule)
+                and rule[0] in ("iptables", "ip6tables") and "-D" in rule and rule[-4:] == ["-m", "comment", "--comment", "vpn4hound"]):
+            tun.sh(*rule, check=False)
+            removed["rules"] += 1
+    for key, target in (("4", "/proc/sys/net/ipv4/ip_forward"), ("6", "/proc/sys/net/ipv6/conf/all/forwarding")):
+        value = (owned.get("forwarding") or {}).get(key)
+        if value in ("0", "1"):
+            try:
+                Path(target).write_text(value)
+            except OSError:
+                pass
+    if isinstance(owned.get("hostLink"), str) and HOST_LINK.fullmatch(owned["hostLink"]):
+        tun.sh("ip", "link", "del", owned["hostLink"], check=False)
+        removed["hostLink"] = owned["hostLink"]
+    if isinstance(owned.get("namespace"), str) and SERVER_NAMESPACE.fullmatch(owned["namespace"]):
+        tun.sh("ip", "netns", "del", owned["namespace"], check=False)
+        removed["namespace"] = owned["namespace"]
+    path.unlink(missing_ok=True)
+    return removed
 
 
 def active_namespace(run):
@@ -91,6 +138,19 @@ class ServerNetwork:
         self.created_namespace = self.created_link = False
         self.tun_fd = self.mirror_fd = None
 
+    def _journal(self):
+        nat = self.host_nat
+        data = {"pid": os.getpid(), "namespace": self.name, "hostLink": self.host_link,
+                "hostRules": list(getattr(nat, "_rules", [])),
+                "forwarding": {"4": getattr(nat, "_prev", None), "6": getattr(nat, "_prev6", None)}}
+        path = journal_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(".network-owned.json.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+
     def details(self):
         ipv6_ready = bool(self.cfg.get("subnet6") and self.host_nat and self.host_nat.wan6)
         return {"wan": self.host_nat.wan if self.host_nat else None, "hostLink": self.host_link,
@@ -120,6 +180,7 @@ class ServerNetwork:
         host_nat_args = {"subnet6": str(self.transit6)} if self.transit6 else {}
         self.host_nat = Nat(self.host_link, str(self.transit), **host_nat_args)
         try:
+            self._journal()  # recorded before creation: deleting a name that never existed is harmless
             tun.sh("ip", "netns", "add", self.name)
             self.created_namespace = True
             tun.sh("ip", "link", "add", self.host_link, "type", "veth", "peer", "name", self.peer_link)
@@ -145,6 +206,7 @@ class ServerNetwork:
                                      **inner_nat_args)
                 self.inner_nat.up()
             self.host_nat.up()
+            self._journal()
         except BaseException:
             self.close()
             raise
@@ -171,3 +233,4 @@ class ServerNetwork:
             if self.created_namespace:
                 tun.sh("ip", "netns", "del", self.name, check=False)
                 self.created_namespace = False
+            journal_path().unlink(missing_ok=True)
