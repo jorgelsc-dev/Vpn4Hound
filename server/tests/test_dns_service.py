@@ -26,11 +26,11 @@ def rcode(reply):
 class Upstream:
     """Loopback resolver: answers every A query with `address`, or stays silent."""
 
-    def __init__(self, address="93.184.216.34", silent=False, ttl=120):
+    def __init__(self, address="93.184.216.34", silent=False, ttl=120, cname=None):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.settimeout(0.2)
-        self.address, self.silent, self.ttl, self.seen, self.done = address, silent, ttl, 0, False
+        self.address, self.silent, self.ttl, self.seen, self.done, self.cname = address, silent, ttl, 0, False, cname
         threading.Thread(target=self.run, daemon=True).start()
 
     @property
@@ -47,7 +47,11 @@ class Upstream:
             if self.silent:
                 continue
             q = parse_query(data)
-            answer = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, self.ttl, 4) + socket.inet_aton(self.address)
+            if self.cname:
+                target = dns_service.encode_name(self.cname)
+                answer = b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, self.ttl, len(target)) + target
+            else:
+                answer = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, self.ttl, 4) + socket.inet_aton(self.address)
             self.sock.sendto(struct.pack("!6H", q["id"], 0x8180, 1, 1, 0, 0) + q["question"] + answer, addr)
 
     def close(self):
@@ -112,6 +116,12 @@ def test_split_rules_deny_device_scope_and_rebinding(upstreams):
     assert rcode(dns.handle(query("x.ads.example"), "10.77.0.2")) == 3
     assert rcode(dns.handle(query("x.ads.example"), "10.77.0.3")) == 0  # the rule is scoped to phone
     assert rcode(dns.handle(query("a.evil.example"), "10.77.0.2")) == 5 and dns.metrics["rebindingBlocked"] == 1
+
+
+def test_upstream_cname_into_private_zone_and_mapped_addresses_are_refused(upstreams):
+    dns = service({"upstreams": [upstreams(cname="phone.vpn4hound.internal").spec]})
+    assert rcode(dns.handle(query("lure.example"), "10.77.0.2")) == 5
+    assert dns_service._private("::ffff:10.0.0.1")
 
 
 def test_malformed_queries_never_crash():

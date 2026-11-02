@@ -136,13 +136,13 @@ def response(query: dict, rcode: int, records=(), authoritative=False) -> bytes:
     return struct.pack("!6H", query["id"], flags, 1, len(records), 0, 0) + query["question"] + answers
 
 
-def answer_summary(data: bytes) -> tuple[int, int, list[str]]:
-    """(rcode, min answer TTL, A/AAAA addresses) of an upstream reply, for caching and rebinding checks."""
+def answer_summary(data: bytes) -> tuple[int, int, list[str], list[str]]:
+    """(rcode, min answer TTL, A/AAAA addresses, CNAME/DNAME targets) of an upstream reply, for caching and rebinding checks."""
     _ident, flags, qd, an, _ns, _ar = struct.unpack_from("!6H", data)
     offset = 12
     for _ in range(qd):
         offset = _read_name(data, offset)[1] + 4
-    ttl, addresses = MAX_CACHE_TTL, []
+    ttl, addresses, targets = MAX_CACHE_TTL, [], []
     for _ in range(an):
         offset = _read_name(data, offset)[1]
         rtype, _rclass, rttl, length = struct.unpack_from("!HHIH", data, offset)
@@ -152,12 +152,15 @@ def answer_summary(data: bytes) -> tuple[int, int, list[str]]:
         ttl = min(ttl, rttl)
         if (rtype, length) in ((1, 4), (28, 16)):
             addresses.append(str(ipaddress.ip_address(data[offset:offset + length])))
+        elif rtype in (5, 39):
+            targets.append(_read_name(data, offset)[0].lower().rstrip("."))
         offset += length
-    return flags & 0xF, (ttl if an else NEGATIVE_TTL), addresses
+    return flags & 0xF, (ttl if an else NEGATIVE_TTL), addresses, targets
 
 
 def _private(address: str) -> bool:
     parsed = ipaddress.ip_address(address)
+    parsed = getattr(parsed, "ipv4_mapped", None) or parsed
     return parsed.is_private or parsed.is_loopback or parsed.is_link_local or parsed.is_unspecified
 
 
@@ -301,10 +304,13 @@ class DNSService:
                     self.metrics["failovers"] += 1
                 continue
             try:
-                rcode, ttl, addresses = answer_summary(reply)
+                rcode, ttl, addresses, targets = answer_summary(reply)
             except (ValueError, struct.error):
                 continue
-            if self.options.get("block_rebinding", True) and any(_private(a) for a in addresses):
+            suffix = self.manager.suffix
+            if any(t == suffix or t.endswith("." + suffix) for t in targets) or (
+                    self.options.get("block_rebinding", True) and any(_private(a) for a in addresses)):
+                # An upstream may never point clients into the private zone or at private addresses.
                 self.metrics["rebindingBlocked"] += 1
                 return self._rcode(query, REFUSED)
             self.metrics["upstream"] += 1
