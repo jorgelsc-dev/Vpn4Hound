@@ -4,7 +4,8 @@ Linux VPN server, browser control panel and traffic inspector. The independent c
 
 ## Install
 
-Python 3.12+, Linux `/dev/net/tun`, `iproute2` and `iptables` are required. From this repository:
+Python 3.12+, Linux `/dev/net/tun`, `iproute2` 6.1+ and `iptables-nft` 1.8.9+ are required. These operations cross
+the audited, argv-only boundary documented in [docs/linux-native-backend.md](docs/linux-native-backend.md). From this repository:
 
 ```sh
 python3 -m venv .venv
