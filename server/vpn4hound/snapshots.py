@@ -146,3 +146,23 @@ def restore(snap_id: str, author: str = "cli") -> dict:
             if f"peers/{path.name}" not in manifest["files"]:
                 path.unlink()
     return {"ok": True, "restored": snap_id, "message": "Configuration restored. Restart VPN, MITM and the panel to apply it."}
+
+
+def restore_file(snap_id: str, name: str, author: str = "cli") -> dict:
+    """Roll back one managed file (verified) and leave every other file as it is now."""
+    if name not in FILES:
+        raise ValueError("Only snapshot-managed top-level files can be restored individually.")
+    manifest = verify(snap_id)
+    take(f"before restoring {name} from {snap_id}", author)
+    target = config.home() / name
+    if target.is_symlink():
+        raise ValueError(f"{target} is a symbolic link; refusing to restore over it.")
+    if name in manifest["files"]:
+        tmp = target.with_name(f".{target.name}.restore")
+        tmp.unlink(missing_ok=True)
+        _write_private(tmp, (root() / snap_id / name).read_bytes())
+        os.replace(tmp, target)
+    else:
+        target.unlink(missing_ok=True)  # the file did not exist before the change
+    return {"ok": True, "restored": snap_id, "file": name}
+

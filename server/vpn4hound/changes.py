@@ -177,7 +177,8 @@ def run_window(*, sleep=time.sleep, clock=time.time, check=health) -> dict:
     while clock() < window["deadline"]:
         failure = check(window["baseline"])
         if failure:
-            snapshots.restore(window["snapshot"], "watchdog")
+            # Only the changed file goes back: peers revoked or other settings saved during the window stay as they are.
+            snapshots.restore_file(window["snapshot"], window["file"], "watchdog")
             window.update(state="rolled_back", reason_failed=failure, finished=clock())
             _private(window_path(), window)
             record({"event": "rolled_back", "id": window["id"], "file": window["file"], "snapshot": window["snapshot"],

@@ -55,10 +55,12 @@ def test_failed_health_window_rolls_back_and_records_it(staged):
     changes.activate(item["id"], "admin", "activate")
     assert staged == [1] and json.loads((config.home() / "policy.json").read_text())["default"] == "drop"
     _now, clock, sleep = fake_clock(time.time())
+    config._write(config.home() / "web.json", {"port": 9999})  # unrelated change during the window
     checks = iter([None, None, "VPN server stopped publishing status"])
     result = changes.run_window(sleep=sleep, clock=clock, check=lambda _baseline: next(checks))
     assert result["state"] == "rolled_back"
     assert json.loads((config.home() / "policy.json").read_text()) == GOOD
+    assert json.loads((config.home() / "web.json").read_text()) == {"port": 9999}
     events = [e["event"] for e in changes.history()]
     assert events == ["prepared", "activated", "rolled_back"]
     assert "document" not in json.dumps(changes.history())
