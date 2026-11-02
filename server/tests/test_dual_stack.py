@@ -51,6 +51,7 @@ def test_dual_stack_peer_config_allocates_ipv6_without_changing_ipv4(tmp_path, m
     assert client["address"].startswith("10.77.0.")
     assert client["address6"].startswith("fd00:77::")
     assert server_peer["ip6"] == client["address6"].split("/", 1)[0]
+    assert config.list_peers() == [{"name": "phone", "ip": "10.77.0.2", "ip6": "fd00:77::2"}]
     assert config.validate_client(client) == client
 
 

@@ -334,6 +334,39 @@ def test_failed_tls_is_counted_without_insecure_fallback(lab, monkeypatch):
         assert "No insecure retry" in detail["note"]
 
 
+@pytest.mark.parametrize("trusted_origin", [True, False])
+@pytest.mark.parametrize("reload_settings", [False, True])
+def test_explicit_proxy_over_same_server_mitm_keeps_origin_verification(lab, trusted_origin, reload_settings):
+    # Model the host's explicit proxy crossing the same-PC CLI, then the
+    # server's transparent MITM. Only temporary sockets/authorities are used.
+    from test_web_service import proxy_request
+    with lab(tls=True) as (ui, outer, origin):
+        path = ui.mitm_flows.path
+        path.parent.mkdir(exist_ok=True)
+        bridge = Proxy(outer.ca, Log(str(path)), (), all_domains=True,
+                       upstream_ctx=outer.upstream_ctx if trusted_origin else ssl.create_default_context())
+        workers = []
+        class ThroughTransparent:
+            def connect(self, *_args):
+                left, right = socket.socketpair()
+                worker = threading.Thread(target=bridge.handle, args=(right, "temporary-proxy", origin.server_address), daemon=True)
+                workers.append(worker)
+                worker.start()
+                return left
+        outer.connector = ThroughTransparent()
+        if reload_settings:
+            ui.manager.mitm_settings({"all_domains": True})
+        if trusted_origin:
+            status, body = proxy_request(outer, origin, tls=True)
+            assert status == 200 and body == b"hello from origin"
+        else:
+            with pytest.raises(OSError):
+                proxy_request(outer, origin, tls=True)
+        for worker in workers:
+            worker.join(3)
+            assert not worker.is_alive()
+
+
 @pytest.mark.parametrize("failure", [TimeoutError(), ConnectionRefusedError(111, "temporary private error"), socket.gaierror(-2, "temporary private error")])
 def test_upstream_connection_failures_are_distinct_from_ca_trust(lab, monkeypatch, failure):
     from vpn4hound.diagnostics import events

@@ -22,6 +22,8 @@ from ..paths import packet_db
 log = logging.getLogger("vpn4hound.server")
 ONLINE_SECS = 180
 IP_PKTINFO = getattr(socket, "IP_PKTINFO", 8)  # Linux in_pktinfo, including Python 3.12
+IPV6_RECVPKTINFO = getattr(socket, "IPV6_RECVPKTINFO", 49)
+IPV6_PKTINFO = getattr(socket, "IPV6_PKTINFO", 50)
 
 
 def run_dir() -> str:
@@ -366,12 +368,13 @@ class Server:
             # Preserve the authenticated transport's ingress/source address.
             # An explicit output interface avoids a same-host CLI's local
             # policy table routing our UDP transport back into its own TUN.
-            self.sock.sendmsg([packet], [(socket.IPPROTO_IP, IP_PKTINFO, peer.transport_route)], 0, peer.endpoint)
+            ancillary = peer.transport_route if isinstance(peer.transport_route, tuple) else (socket.IPPROTO_IP, IP_PKTINFO, peer.transport_route)
+            self.sock.sendmsg([packet], [ancillary], 0, peer.endpoint)
         else:
             self.sock.sendto(packet, peer.endpoint)
 
     def _receive_udp(self):
-        data, ancillary, flags, address = self.sock.recvmsg(65535, socket.CMSG_SPACE(12))
+        data, ancillary, flags, address = self.sock.recvmsg(65535, socket.CMSG_SPACE(20))
         if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
             raise ValueError("Truncated UDP transport or interface metadata")
         for level, kind, info in ancillary:
@@ -382,6 +385,11 @@ class Server:
                 if interface == self.loopback_index:
                     interface = 0
                 return data, address, struct.pack("=I4s4s", interface, local, bytes(4))
+            if level == socket.IPPROTO_IPV6 and kind == IPV6_PKTINFO and len(info) >= 20:
+                local, interface = struct.unpack("=16sI", info[:20])
+                if interface == self.loopback_index:
+                    interface = 0
+                return data, address, (socket.IPPROTO_IPV6, IPV6_PKTINFO, struct.pack("=16sI", local, interface))
         raise ValueError("Missing UDP transport interface metadata")
 
     def _observe_packet(self, pkt, *, outbound):
@@ -423,7 +431,10 @@ class Server:
         return {"updated": now, "started": self.started, "pid": os.getpid(), "role": "server", "network_namespace": self.network_namespace, "network": dict(self.network_info),
                 "traffic": dict(self.traffic), "policy": self.policy.status(), "capture": {"pid": self.capture.pid if self.capture else None,
                 "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
-            {"name": p.name, "ip": p.ip, "endpoint": p.endpoint[0] if p.endpoint else None, "protocol": p.protocol,
+            {"name": p.name, "ip": p.ip, "ip6": p.ip6, "families": [4] + ([6] if p.ip6 else []),
+             "endpoint": p.endpoint[0] if p.endpoint else None,
+             "transportFamily": 6 if p.endpoint and ":" in p.endpoint[0] else 4 if p.endpoint else None,
+             "protocol": p.protocol,
              "last_handshake": p.last_handshake, "rx": p.rx, "tx": p.tx,
              "attribution": {"flowCount": len(p.flow_stats)},
              "online": bool(p.last_handshake and now - p.last_handshake < ONLINE_SECS)}
@@ -540,11 +551,22 @@ def start_capture(cfg: dict, network_namespace=None):
 def serve(cfg: dict) -> None:
     if os.geteuid() != 0:
         raise PermissionError("el servidor necesita root (TUN, iptables)")
-    host, port = cfg["listen"].rsplit(":", 1)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    host, port = config.split_endpoint(cfg["listen"])
+    try:
+        family = socket.AF_INET6 if ipaddress.ip_address(host).version == 6 else socket.AF_INET
+    except ValueError:  # host name; retain the established IPv4 resolver behavior
+        family = socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
     if hasattr(sock, "setsockopt"):
-        sock.setsockopt(socket.IPPROTO_IP, IP_PKTINFO, 1)
-    sock.bind((host, int(port)))
+        if family == socket.AF_INET6:
+            # A wildcard IPv6 listener accepts IPv4-mapped clients too. A
+            # concrete IPv6 bind remains IPv6-only by routing semantics.
+            if host == "::":
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            sock.setsockopt(socket.IPPROTO_IPV6, IPV6_RECVPKTINFO, 1)
+        else:
+            sock.setsockopt(socket.IPPROTO_IP, IP_PKTINFO, 1)
+    sock.bind((host, port))
     sock.setblocking(False)
     network = ServerNetwork(cfg)
     tun_fd = mirror_fd = capture = None

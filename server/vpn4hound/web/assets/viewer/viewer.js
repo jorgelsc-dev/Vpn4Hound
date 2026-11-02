@@ -25306,41 +25306,41 @@ function kP() {
 	}, _;
 }
 // src/health.js
-function AP(e, t = Date.now()) {
+function AP(e) {
+	let t = e?.endpointHint?.suggestedHost;
+	return (e?.services?.vpn?.peers || []).some((e) => e.online && (e.endpoint === t || e.endpoint === "127.0.0.1"));
+}
+function jP(e, t = Date.now()) {
 	let n = t - Date.parse(e?.time);
 	if (!e?.server?.fresh || !Number.isFinite(n) || n < 0 || n >= 25e3) return {
+		fresh: !1,
 		status: "idle",
 		metric: "No current routing evidence"
 	};
-	let r = e.checks?.find((e) => [
+	let r = (e, t) => ({
+		fresh: !0,
+		status: e,
+		metric: t
+	}), i = e.checks?.find((e) => [
 		"gateway",
 		"dns_return",
 		"return_traffic",
 		"tcp_return"
 	].includes(e.code) && ["error", "warning"].includes(e.level));
-	if (r) return {
-		status: r.level === "error" ? "error" : "warn",
-		metric: r.message
-	};
-	if (!e.server.rx) return {
-		status: "idle",
-		metric: "Waiting for client IP traffic"
-	};
-	if (!e.server.tx) return {
-		status: "error",
-		metric: "Client packets arrive; no return bytes"
-	};
-	let i = e.server.counters || {};
-	return i.dnsReplies || i.tcpSynAck ? {
-		status: "on",
-		metric: "Network replies observed; not every destination verified"
-	} : {
-		status: "warn",
-		metric: "Return bytes observed; destination reachability unverified"
-	};
+	if (i) return r(i.level === "error" ? "error" : "warn", i.message);
+	if (!e.server.rx) return r("idle", "Waiting for client IP traffic");
+	if (!e.server.tx) return r("error", "Client packets arrive; no return bytes");
+	let a = e.server.counters || {};
+	return a.dnsReplies || a.tcpSynAck ? r("on", "Network replies observed; not every destination verified") : r("warn", "Return bytes observed; destination reachability unverified");
 }
-function jP({ state: e, diag: t, inspection: n, error: r }, i = Date.now()) {
-	let a = AP(t, i), o = a.metric !== "No current routing evidence", s = [
+function MP({ state: e, diag: t, inspection: n, error: r }, i = Date.now()) {
+	let a = jP(t, i), o = a.fresh, s = t?.checks?.find((e) => [
+		"database_path",
+		"pipeline",
+		"persistence",
+		"recent_capture",
+		"resource_guard"
+	].includes(e.code) && ["error", "warning"].includes(e.level)), c = [
 		{
 			label: "Listener",
 			status: o ? "on" : e?.services?.vpn?.running ? "warn" : "off",
@@ -25358,24 +25358,24 @@ function jP({ state: e, diag: t, inspection: n, error: r }, i = Date.now()) {
 		},
 		{
 			label: "Capture",
-			status: o && t.capture?.running && !t.capture?.paused ? "on" : "warn",
-			note: o && t.capture?.running && !t.capture?.paused ? "Capture running; check writer/reader paths if records are missing" : "Live capture unavailable/paused; stored rows may be history only"
+			status: o && t.capture?.running && !t.capture?.paused && !s ? "on" : "warn",
+			note: s?.message || (o && t.capture?.running && !t.capture?.paused ? "Capture running; check writer/reader paths if records are missing" : "Live capture unavailable/paused; stored rows may be history only")
 		}
-	], c = e?.mitm, l = o && n?.coverage?.scope === "active server session", u = l && Object.keys(n.coverage.clientTlsRejected || {}).length, d = l && n.coverage.counts?.tlsDecrypted;
-	s.push({
+	], l = e?.mitm, u = o && n?.coverage?.scope === "active server session", d = u && Object.keys(n.coverage.clientTlsRejected || {}).length, f = u && n.coverage.counts?.tlsDecrypted;
+	c.push({
 		label: "HTTPS",
-		status: d && !u ? "on" : "warn",
-		note: u ? "Client rejected TLS; check CA trust, pinning and client certificate requirements" : c?.all_domains || c?.domains?.length ? d ? "Completed decrypted TLS observed; incompatible protocols can remain encrypted" : "Scope configured; successful TLS inspection has not been observed" : "Empty TLS scope: HTTPS passes encrypted"
+		status: f && !d ? "on" : "warn",
+		note: d ? "Client rejected TLS; check CA trust, pinning and client certificate requirements" : l?.all_domains || l?.domains?.length ? f ? "Completed decrypted TLS observed; incompatible protocols can remain encrypted" : "Scope configured; successful TLS inspection has not been observed" : "Empty TLS scope: HTTPS passes encrypted"
 	});
-	let f, p;
-	return r ? (f = "Control API unavailable: " + r, p = "12") : e?.initialized ? o ? a.status === "error" || a.status === "warn" ? (f = a.metric, p = "06") : s[3].status === "on" ? t.server.rx ? s[4].status === "on" ? (f = "Client traffic, network replies, capture and compatible TLS inspection observed.", p = "12") : (f = "Tunnel traffic and capture are separate from HTTPS decryption. " + s[4].note + ".", p = "05") : (f = "Listener ready. Connect Vpn4HoundCli and generate traffic on that client.", p = "02") : (f = s[3].note, p = "09") : (f = "No current server heartbeat. This view may contain retained history; start/check the listener.", p = "03") : (f = e ? "Initialize the server, start its listener, then connect Vpn4HoundCli on the client." : "Connecting to server controls…", p = "14"), {
-		stages: s,
-		message: f,
-		node: p
+	let p, m;
+	return r ? (p = "Control API unavailable: " + r, m = "12") : e?.initialized ? o ? a.status === "error" || a.status === "warn" ? (p = a.metric, m = "06") : c[3].status === "on" ? t.server.rx ? c[4].status === "on" ? (p = "Client traffic, network replies, capture and compatible TLS inspection observed.", m = "12") : (p = "Tunnel traffic and capture are separate from HTTPS decryption. " + c[4].note + ".", m = "05") : (p = "Listener ready. Connect Vpn4HoundCli and generate traffic on that client.", m = "02") : (p = c[3].note, m = "09") : (p = "No current server heartbeat. This view may contain retained history; start/check the listener.", m = "03") : (p = e ? "Initialize the server, start its listener, then connect Vpn4HoundCli on the client." : "Connecting to server controls…", m = "14"), {
+		stages: c,
+		message: p,
+		node: m
 	};
 }
 // src/graph.js
-var MP = 1920, NP = [
+var NP = 1920, PP = [
 	{
 		id: 1,
 		title: "1 · MAIN ROUTE · VPN",
@@ -25400,13 +25400,13 @@ var MP = 1920, NP = [
 		y: 680,
 		h: 290
 	}
-], PP = {
+], FP = {
 	vpn: {
 		title: "Encrypted VPN",
 		color: "#3b9bff"
 	},
 	ip: {
-		title: "Internal IP",
+		title: "IP traffic",
 		color: "#19c9b2"
 	},
 	inspect: {
@@ -25421,7 +25421,7 @@ var MP = 1920, NP = [
 		title: "Control / config",
 		color: "#8a97a6"
 	}
-}, FP = (e) => (e?.services?.vpn?.peers || []).filter((e) => e.online).length, IP = (e) => !!(e?.running || e?.external), LP = (e) => (e ?? 0).toLocaleString(), RP = (e) => e >= 1048576 ? (e / 1048576).toFixed(1) + " MiB" : e >= 1024 ? (e / 1024).toFixed(1) + " KiB" : (e || 0) + " B", zP = [
+}, IP = (e) => (e?.services?.vpn?.peers || []).filter((e) => e.online).length, LP = (e) => !!(e?.running || e?.external), RP = (e) => (e ?? 0).toLocaleString(), zP = (e) => e >= 1048576 ? (e / 1048576).toFixed(1) + " MiB" : e >= 1024 ? (e / 1024).toFixed(1) + " KiB" : (e || 0) + " B", BP = [
 	{
 		id: "01",
 		title: "Apps / browser",
@@ -25436,7 +25436,7 @@ var MP = 1920, NP = [
 			title: "Client side",
 			rows: ({ state: e }) => [
 				["Role", "Runs on the client PC"],
-				["Tunnel peers online", FP(e)],
+				["Tunnel peers online", IP(e)],
 				["Proxy (optional)", e ? `${e.web.proxyHost}:${e.web.proxyPort}` : "—"]
 			]
 		}, { t: "ca" }]
@@ -25483,7 +25483,7 @@ var MP = 1920, NP = [
 	{
 		id: "04",
 		title: "Server TUN",
-		sub: "IPv4 interface · private network",
+		sub: "IPv4/IPv6 interface · private network",
 		icon: zD,
 		layer: 1,
 		host: "server",
@@ -25554,8 +25554,8 @@ var MP = 1920, NP = [
 			rows: ({ state: e, diag: t }) => [
 				["Subnet", e?.server?.subnet || "—"],
 				["Uplink", t?.server?.network?.wan || "—"],
-				["DNS queries / replies", `${LP(t?.server?.counters?.dnsQueries)} / ${LP(t?.server?.counters?.dnsReplies)}`],
-				["TCP SYN / SYN-ACK", `${LP(t?.server?.counters?.tcpSyn)} / ${LP(t?.server?.counters?.tcpSynAck)}`]
+				["DNS queries / replies", `${RP(t?.server?.counters?.dnsQueries)} / ${RP(t?.server?.counters?.dnsReplies)}`],
+				["TCP SYN / SYN-ACK", `${RP(t?.server?.counters?.tcpSyn)} / ${RP(t?.server?.counters?.tcpSynAck)}`]
 			]
 		}, {
 			t: "form",
@@ -25754,15 +25754,15 @@ var MP = 1920, NP = [
 			}
 		]
 	}
-], BP = {
+], VP = {
 	client: "CLIENT",
 	server: "SERVER",
 	internet: "INTERNET"
-}, VP = [
+}, HP = [
 	{
 		from: "01",
 		to: "02",
-		kind: "vpn",
+		kind: "ip",
 		label: "client traffic"
 	},
 	{
@@ -25798,8 +25798,8 @@ var MP = 1920, NP = [
 	{
 		from: "06",
 		to: "07",
-		kind: "vpn",
-		label: "to the destination",
+		kind: "ip",
+		label: "IP egress; app encryption may remain",
 		both: !0
 	},
 	{
@@ -25893,7 +25893,7 @@ var MP = 1920, NP = [
 	{
 		from: "01",
 		to: "15",
-		kind: "control",
+		kind: "inspect",
 		label: "browser proxy (optional)"
 	},
 	{
@@ -25905,29 +25905,29 @@ var MP = 1920, NP = [
 	{
 		from: "15",
 		to: "07",
-		kind: "vpn",
-		label: "destination connection (proxy)",
+		kind: "ip",
+		label: "proxy upstream via host routing",
 		both: !0,
 		route: "hv"
 	}
 ];
-function HP(e, { state: t, diag: n, inspection: r, packets: i }) {
+function UP(e, { state: t, diag: n, inspection: r, packets: i }) {
 	let a = t?.services?.vpn, o = t?.services?.mitm, s = !!t?.initialized, c = r?.coverage?.counts || {}, l = n?.checks || [], u = (e, t) => ({
 		status: e,
 		metric: t
 	});
 	switch (e) {
-		case "01": return u(FP(t) ? "on" : "idle", FP(t) ? `${FP(t)} peer online` : "no tunnel");
-		case "02": return u(FP(t) ? "on" : "idle", `${t?.peers?.length ?? 0} peer profiles`);
-		case "03": return u(s ? IP(a) ? "on" : "off" : "warn", s ? `UDP ${t.server.listen}` : "not initialized");
+		case "01": return u(IP(t) ? "on" : "idle", IP(t) ? `${IP(t)} peer online` : "no tunnel");
+		case "02": return u(IP(t) ? "on" : "idle", `${t?.peers?.length ?? 0} peer profiles`);
+		case "03": return u(s ? LP(a) ? "on" : "off" : "warn", s ? `UDP ${t.server.listen}` : "not initialized");
 		case "04": return u(a?.networkNamespace ? "on" : "off", t?.server?.iface ? `${t.server.iface} · MTU ${t.server.mtu}` : "—");
-		case "05": return u(IP(o) ? "on" : "off", t ? t.mitm.all_domains ? "all TLS domains" : `${t.mitm.domains.length} TLS domains` : "—");
+		case "05": return u(LP(o) ? "on" : "off", t ? t.mitm.all_domains ? "all TLS domains" : `${t.mitm.domains.length} TLS domains` : "—");
 		case "06": return u(a?.networkNamespace ? "on" : "off", t?.server?.subnet ? `NAT · ${t.server.subnet}` : "—");
-		case "07": return AP(n);
+		case "07": return jP(n);
 		case "08": return u(a?.networkNamespace ? "on" : "off", t?.server?.mirror || "—");
-		case "09": return u(n?.capture?.paused ? "warn" : n?.capture?.running ? "on" : "off", n?.capture?.running ? "capturing" : "idle");
-		case "10": return u(i?.available ? "on" : "off", i?.available ? `${LP(i.total)} pkts · ${RP(i.totalBytes)}` : "no database");
-		case "11": return u(c.failed ? "warn" : c.tlsDecrypted ? "on" : "idle", `${LP(c.tlsDecrypted)} opened · ${LP(c.failed)} failed`);
+		case "09": return jP(n).fresh ? u(n?.capture?.paused ? "warn" : n?.capture?.running ? "on" : "off", n?.capture?.running ? "capturing" : "idle") : u("idle", "capture status unverified");
+		case "10": return u(i?.available ? "on" : "off", i?.available ? `${RP(i.total)} pkts · ${zP(i.totalBytes)}` : "no database");
+		case "11": return u(c.failed ? "warn" : c.tlsDecrypted ? "on" : "idle", `${RP(c.tlsDecrypted)} opened · ${RP(c.failed)} failed`);
 		case "12": {
 			let e = l.filter((e) => e.level === "error").length, t = l.filter((e) => e.level === "warning").length;
 			return u(e ? "error" : t ? "warn" : l.length ? "on" : "idle", l.length ? `${e} errors · ${t} warnings` : "—");
@@ -25939,16 +25939,16 @@ function HP(e, { state: t, diag: n, inspection: r, packets: i }) {
 	}
 }
 // src/schema.js
-var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), WP = {
+var WP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), GP = {
 	toForm: (e) => (e || []).join(", "),
-	toApi: UP
-}, GP = {
-	toForm: (e) => (e || []).join("\n"),
-	toApi: UP
+	toApi: WP
 }, KP = {
+	toForm: (e) => (e || []).join("\n"),
+	toApi: WP
+}, qP = {
 	toForm: (e) => e / 1024,
 	toApi: (e) => Number(e) * 1024
-}, qP = { toApi: (e) => Number(e) }, JP = {
+}, JP = { toApi: (e) => Number(e) }, YP = {
 	server: {
 		path: "/api/manage/server",
 		read: (e) => e.server,
@@ -25978,13 +25978,13 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "number",
 				min: 576,
 				max: 9e3,
-				...qP
+				...JP
 			},
 			client_dns: {
 				label: "Default client DNS",
 				hint: "Comma separated; applies to new peers",
 				placeholder: "1.1.1.1, 9.9.9.9",
-				...WP
+				...GP
 			}
 		}
 	},
@@ -25997,7 +25997,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "lines",
 				hint: "One per line. Clients must trust the public CA.",
 				placeholder: "example.com",
-				...GP
+				...KP
 			},
 			all_domains: {
 				label: "Inspect all compatible TLS domains",
@@ -26008,7 +26008,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "lines",
 				hint: "Always forwarded encrypted, even with all domains on; subdomains included. Keeps your own tools working.",
 				placeholder: "anthropic.com",
-				...GP
+				...KP
 			},
 			all_tcp: {
 				label: "Inspect all VPN TCP ports",
@@ -26025,7 +26025,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "number",
 				min: 1,
 				max: 256,
-				...KP
+				...qP
 			},
 			record_limit: {
 				label: "Records retained",
@@ -26033,7 +26033,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				min: 200,
 				max: 5e3,
 				hint: "200–5000 decoded HTTP + connection records kept in SQLite",
-				...qP
+				...JP
 			},
 			block_quic: {
 				label: "Block QUIC (UDP 443) and DoT (TCP 853)",
@@ -26045,7 +26045,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "number",
 				min: 1024,
 				max: 65535,
-				...qP
+				...JP
 			},
 			upstream_cafile: {
 				label: "Upstream CA file",
@@ -26074,14 +26074,14 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "number",
 				min: 10,
 				max: 500,
-				...qP
+				...JP
 			},
 			body_limit: {
 				label: "Proxy body limit (KiB)",
 				type: "number",
 				min: 1,
 				max: 256,
-				...KP,
+				...qP,
 				hint: "Requests × body limit ≤ 16 MiB"
 			},
 			packets_db: {
@@ -26093,18 +26093,18 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 				type: "number",
 				min: 1024,
 				max: 65535,
-				...qP
+				...JP
 			},
 			proxy_port: {
 				label: "Proxy port (next launch)",
 				type: "number",
 				min: 1024,
 				max: 65535,
-				...qP
+				...JP
 			}
 		}
 	}
-}, YP = { class: "v4h-panel" }, XP = { class: "v4h-panel-head" }, ZP = { class: "v4h-fields" }, QP = { class: "v4h-actions" }, $P = {
+}, XP = { class: "v4h-panel" }, ZP = { class: "v4h-panel-head" }, QP = { class: "v4h-fields" }, $P = { class: "v4h-actions" }, eF = {
 	__name: "ConfigForm",
 	props: {
 		group: String,
@@ -26112,7 +26112,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 		title: String
 	},
 	setup(e) {
-		let t = e, n = X(() => JP[t.group]), r = /* @__PURE__ */ Yt({}), i = /* @__PURE__ */ F(!1), a = X(() => t.fields.map((e) => ({
+		let t = e, n = X(() => YP[t.group]), r = /* @__PURE__ */ Yt({}), i = /* @__PURE__ */ F(!1), a = X(() => t.fields.map((e) => ({
 			key: e,
 			...n.value.fields[e]
 		}))), o = X(() => {
@@ -26134,8 +26134,8 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 		};
 		return (t, n) => {
 			let o = H("v-chip"), d = H("v-alert"), f = H("v-switch"), p = H("v-textarea"), m = H("v-text-field"), h = H("v-btn");
-			return W(), G("section", YP, [
-				K("div", XP, [K("h3", null, P(e.title), 1), c.value.length ? (W(), hs(o, {
+			return W(), G("section", XP, [
+				K("div", ZP, [K("h3", null, P(e.title), 1), c.value.length ? (W(), hs(o, {
 					key: 0,
 					size: "x-small",
 					color: "warning",
@@ -26154,7 +26154,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 					default: B(() => [J(P(s.value), 1)]),
 					_: 1
 				})) : Ts("", !0),
-				K("div", ZP, [(W(!0), G(U, null, fa(a.value, (e) => (W(), G(U, { key: e.key }, [e.type === "switch" ? (W(), hs(f, {
+				K("div", QP, [(W(!0), G(U, null, fa(a.value, (e) => (W(), G(U, { key: e.key }, [e.type === "switch" ? (W(), hs(f, {
 					key: 0,
 					modelValue: r[e.key],
 					"onUpdate:modelValue": (t) => r[e.key] = t,
@@ -26213,7 +26213,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 					"maxlength",
 					"disabled"
 				]))], 64))), 128))]),
-				K("div", QP, [q(h, {
+				K("div", $P, [q(h, {
 					color: "primary",
 					loading: i.value,
 					disabled: !c.value.length || !!s.value,
@@ -26232,7 +26232,7 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 			]);
 		};
 	}
-}, eF = [
+}, tF = [
 	{
 		value: "all",
 		title: "Recent mix",
@@ -26258,52 +26258,52 @@ var UP = (e) => String(e).split(/[,\n]/).map((e) => e.trim()).filter(Boolean), W
 		title: "Proxy HTTP",
 		hint: "Explicit browser proxy and Fetch · bounded in-memory requests."
 	}
-], tF = {
+], nF = {
 	packets: "PKT",
 	mitm: "MITM",
 	flows: "FLOW",
 	http: "PROXY"
-}, nF = (e, t) => e ? `${e}${t ? ":" + t : ""}` : "—", rF = new Intl.DateTimeFormat(void 0, {
+}, rF = (e, t) => e ? `${e}${t ? ":" + t : ""}` : "—", iF = new Intl.DateTimeFormat(void 0, {
 	hour12: !1,
 	hour: "2-digit",
 	minute: "2-digit",
 	second: "2-digit",
 	fractionalSecondDigits: 3
-}), iF = new Intl.DateTimeFormat(), aF = new Intl.DateTimeFormat(void 0, {
+}), aF = new Intl.DateTimeFormat(), oF = new Intl.DateTimeFormat(void 0, {
 	dateStyle: "medium",
 	timeStyle: "medium"
 });
-function oF(e) {
+function sF(e) {
 	let t = e.created_at ?? e.timestamp ?? e.time;
 	return typeof t == "number" ? t * 1e3 : Date.parse(t) || 0;
 }
-function sF(e, t) {
+function cF(e, t) {
 	let n = "", r = 0;
 	if (e.url) try {
 		let t = new URL(e.url);
 		n = t.hostname, r = Number(t.port) || (t.protocol === "https:" ? 443 : t.protocol === "http:" ? 80 : 0);
 	} catch {}
-	let i = oF(e);
+	let i = sF(e);
 	return {
 		...e,
 		uid: t + ":" + e.id,
 		src: t,
-		kind: tF[t],
+		kind: nF[t],
 		time: i,
-		clock: i ? rF.format(i) : "—",
-		day: i ? iF.format(i) : "—",
-		dateLabel: i ? aF.format(i) : "—",
+		clock: i ? iF.format(i) : "—",
+		day: i ? aF.format(i) : "—",
+		dateLabel: i ? oF.format(i) : "—",
 		protocol: t === "packets" ? e.proto : e.method || "TCP",
 		host: t === "packets" ? e.domain || "" : e.sni || n,
-		source: t === "packets" ? nF(e.src_ip, e.src_port) : e.client || e.method || "—",
-		destination: t === "packets" ? nF(e.dst_ip, e.dst_port) : n || "—",
+		source: t === "packets" ? rF(e.src_ip, e.src_port) : e.client || e.method || "—",
+		destination: t === "packets" ? rF(e.dst_ip, e.dst_port) : n || "—",
 		length: t === "packets" ? e.length : (e.upBytes || 0) + (e.downBytes || 0),
 		summary: e.summary || e.url || e.mode || "",
 		urlPort: r,
 		state: t === "packets" ? "" : e.error || (e.status >= 400 ? "HTTP error" : e.mode?.includes("passthrough") || e.mode === "encrypted tunnel" ? "Encrypted" : e.mode?.includes("decrypted") ? "Decrypted" : e.mode === "HTTP plaintext" ? "Plaintext HTTP" : e.status ? `HTTP ${e.status}` : "Raw TCP")
 	};
 }
-var cF = () => ({
+var lF = () => ({
 	q: "",
 	protocol: [],
 	ip: "",
@@ -26325,13 +26325,13 @@ var cF = () => ({
 	not_status: "",
 	not_q: ""
 });
-function lF(e, t = Date.now()) {
+function uF(e, t = Date.now()) {
 	return {
 		since: e.window === "all" ? e.since ? new Date(e.since).toISOString() : "" : (/* @__PURE__ */ new Date(t - Number(e.window) * 6e4)).toISOString(),
 		until: e.until ? new Date(e.until).toISOString() : ""
 	};
 }
-var uF = {
+var dF = {
 	created_at: "created_at",
 	protocol: "proto",
 	proto: "proto",
@@ -26341,16 +26341,16 @@ var uF = {
 	dst_ip: "dst_ip",
 	length: "length"
 };
-function dF(e, t, n, r, i = Date.now()) {
+function fF(e, t, n, r, i = Date.now()) {
 	let a = new URLSearchParams({
 		page: t,
 		limit: n,
-		sort: uF[r[0]?.key] || "created_at",
+		sort: dF[r[0]?.key] || "created_at",
 		order: r[0]?.order || "desc"
 	});
 	for (let [t, n] of Object.entries({
 		...e,
-		...lF(e, i)
+		...uF(e, i)
 	})) {
 		if ([
 			"window",
@@ -26363,7 +26363,7 @@ function dF(e, t, n, r, i = Date.now()) {
 	}
 	return a;
 }
-function fF(e, t) {
+function pF(e, t) {
 	let n = String(t).trim().toLowerCase(), r = Number(e.status) || 0;
 	if (n === "error") return !!e.error || r >= 400;
 	let i = n.match(/^(\d)xx$/);
@@ -26379,8 +26379,8 @@ function fF(e, t) {
 		"=": r === o
 	}[a[1] || "="];
 }
-function pF(e, t, n = Date.now()) {
-	let { since: r, until: i } = lF(t, n), a = String(t.q || "").trim().toLowerCase();
+function mF(e, t, n = Date.now()) {
+	let { since: r, until: i } = uF(t, n), a = String(t.q || "").trim().toLowerCase();
 	return e.filter((e) => {
 		let n = [
 			e.summary,
@@ -26390,7 +26390,7 @@ function pF(e, t, n = Date.now()) {
 			e.protocol,
 			e.mode
 		].join(" ").toLowerCase(), o = String(t.ip || "").trim(), s = String(t.src || "").trim(), c = String(t.dst || "").trim(), l = String(t.host || "").trim().toLowerCase();
-		if (a && !n.includes(a) || l && !`${e.host || ""} ${e.destination} ${e.summary} ${e.url || ""}`.toLowerCase().includes(l) || t.status && !fF(e, t.status)) return !1;
+		if (a && !n.includes(a) || l && !`${e.host || ""} ${e.destination} ${e.summary} ${e.url || ""}`.toLowerCase().includes(l) || t.status && !pF(e, t.status)) return !1;
 		let u = String(t.not_host || "").trim().toLowerCase(), d = String(t.not_q || "").toLowerCase().split(/\s+/).filter(Boolean);
 		if (t.not_protocol?.includes(e.protocol?.toLowerCase()) || t.not_ip && [
 			e.src_ip,
@@ -26401,7 +26401,7 @@ function pF(e, t, n = Date.now()) {
 			e.src_port,
 			e.dst_port,
 			e.urlPort
-		].includes(Number(t.not_port)) || u && `${e.host || ""} ${e.destination} ${e.summary} ${e.url || ""}`.toLowerCase().includes(u) || d.some((e) => n.includes(e)) || t.not_status && e.status && fF(e, t.not_status) || t.protocol.length && !t.protocol.includes(e.protocol?.toLowerCase()) || o && ![
+		].includes(Number(t.not_port)) || u && `${e.host || ""} ${e.destination} ${e.summary} ${e.url || ""}`.toLowerCase().includes(u) || d.some((e) => n.includes(e)) || t.not_status && e.status && pF(e, t.not_status) || t.protocol.length && !t.protocol.includes(e.protocol?.toLowerCase()) || o && ![
 			e.src_ip,
 			e.dst_ip,
 			e.client,
@@ -26415,14 +26415,14 @@ function pF(e, t, n = Date.now()) {
 		return f === "all" || f === "opened" && (e.state === "Decrypted" || e.state === "Plaintext HTTP") || f === "failed" && (e.error || e.status >= 400) || f === "encrypted" && e.state === "Encrypted" || f === "decrypted" && e.state === "Decrypted" || f === "success" && e.status >= 200 && e.status < 400;
 	});
 }
-function mF(e, t) {
+function hF(e, t) {
 	let { key: n = "created_at", order: r = "desc" } = t[0] || {};
 	return [...e].sort((e, t) => {
 		let i = n === "created_at" ? e.time : e[n], a = n === "created_at" ? t.time : t[n];
 		return ((typeof i == "number" && typeof a == "number" ? i - a : String(i ?? "").localeCompare(String(a ?? ""))) || e.id - t.id) * (r === "desc" ? -1 : 1);
 	});
 }
-function hF(e) {
+function gF(e) {
 	let t = [
 		"id",
 		"kind",
@@ -26440,10 +26440,10 @@ function hF(e) {
 	};
 	return [t.join(","), ...e.map((e) => t.map((t) => n(t === "created_at" ? new Date(e.time).toISOString() : e[t])).join(","))].join("\r\n");
 }
-function gF(e) {
+function _F(e) {
 	return e >= 1048576 ? `${(e / 1048576).toFixed(1)} MiB` : e >= 1024 ? `${(e / 1024).toFixed(1)} KiB` : `${e || 0} B`;
 }
-var _F = {
+var vF = {
 	proto: "protocol",
 	protocol: "protocol",
 	method: "protocol",
@@ -26464,50 +26464,50 @@ var _F = {
 	len: "size",
 	in: "source",
 	type: "source"
-}, vF = [
+}, yF = [
 	"all",
 	"opened",
 	"failed",
 	"encrypted",
 	"decrypted",
 	"success"
-], yF = (e) => e.replace(/^"|"$/g, "");
-function bF(e) {
+], bF = (e) => e.replace(/^"|"$/g, "");
+function xF(e) {
 	return [...String(e || "").matchAll(/(-?)([a-z_]+):("[^"]*"|\S*)|"[^"]*"|\S+/gi)].map((e) => {
-		let t = e[2] && _F[e[2].toLowerCase()];
+		let t = e[2] && vF[e[2].toLowerCase()];
 		return t ? {
 			raw: e[0],
 			key: e[2].toLowerCase(),
 			field: t,
-			value: yF(e[3]),
+			value: bF(e[3]),
 			neg: !!e[1]
 		} : {
 			raw: e[0],
 			key: null,
 			field: null,
-			value: yF(e[0])
+			value: bF(e[0])
 		};
 	});
 }
-var xF = {
+var SF = {
 	protocol: "not_protocol",
 	ip: "not_ip",
 	port: "not_port",
 	host: "not_host",
 	status: "not_status"
-}, SF = /^(error|\dxx|(>=|<=|>|<|=)?\d{3})$/i;
-function CF(e) {
-	let t = cF(), n = [], r = [], i = [], a = null, o = (e) => Math.min(65535, Number(e));
-	for (let s of bF(e)) {
+}, CF = /^(error|\dxx|(>=|<=|>|<|=)?\d{3})$/i;
+function wF(e) {
+	let t = lF(), n = [], r = [], i = [], a = null, o = (e) => Math.min(65535, Number(e));
+	for (let s of xF(e)) {
 		let { field: e, value: c } = s, l = (e) => i.push(`${s.raw}: ${e}`);
 		if (!e) s.raw.length > 1 && s.raw.startsWith("-") && !s.raw.startsWith("-\"") ? r.push(s.raw.slice(1)) : n.push(c);
 		else if (!c) l("missing value");
-		else if (e === "status" && !SF.test(c)) l("use 404, >=400, 5xx or error");
+		else if (e === "status" && !CF.test(c)) l("use 404, >=400, 5xx or error");
 		else if (s.neg) {
-			let n = xF[e];
+			let n = SF[e];
 			n ? e === "protocol" ? t.not_protocol.push(...c.toLowerCase().split(",").filter(Boolean)) : t[n] = c : l("only proto, ip, port, host, status and plain words can be excluded");
 		} else if (e === "protocol") t.protocol.push(...c.toLowerCase().split(",").filter(Boolean));
-		else if (e === "state") vF.includes(c.toLowerCase()) ? t.state = c.toLowerCase() : l("use " + vF.join(", "));
+		else if (e === "state") yF.includes(c.toLowerCase()) ? t.state = c.toLowerCase() : l("use " + yF.join(", "));
 		else if (e === "window") {
 			let e = c.match(/^(\d+)([mhd])$/i);
 			e ? t.window = String(Number(e[1]) * {
@@ -26518,7 +26518,7 @@ function CF(e) {
 		} else if (e === "size") {
 			let e = c.match(/^(>=|<=|>|<)?(\d+)(?:-(\d+))?$/);
 			e ? e[3] ? (t.min_bytes = o(e[2]), t.max_bytes = o(e[3])) : e[1]?.startsWith(">") ? t.min_bytes = o(e[2]) + +(e[1] === ">") : e[1]?.startsWith("<") ? t.max_bytes = Math.max(0, o(e[2]) - +(e[1] === "<")) : t.min_bytes = t.max_bytes = o(e[2]) : l("use >500, <=1000, 100-500 or 512");
-		} else e === "source" ? eF.some((e) => e.value === c.toLowerCase()) ? a = c.toLowerCase() : l("use " + eF.map((e) => e.value).join(", ")) : t[e] = c;
+		} else e === "source" ? tF.some((e) => e.value === c.toLowerCase()) ? a = c.toLowerCase() : l("use " + tF.map((e) => e.value).join(", ")) : t[e] = c;
 	}
 	return t.q = n.join(" "), t.not_q = r.join(" "), {
 		filters: t,
@@ -26526,13 +26526,13 @@ function CF(e) {
 		issues: i
 	};
 }
-var wF = (e) => bF(e).filter((e) => e.field), TF = (e, t) => String(e).replace(t, " ").replace(/\s+/g, " ").trim();
-function EF(e, t, n) {
-	let r = bF(e).filter((e) => e.key !== t || e.neg).map((e) => e.raw);
+var TF = (e) => xF(e).filter((e) => e.field), EF = (e, t) => String(e).replace(t, " ").replace(/\s+/g, " ").trim();
+function DF(e, t, n) {
+	let r = xF(e).filter((e) => e.key !== t || e.neg).map((e) => e.raw);
 	return n !== "" && n != null && r.push(`${t}:${/\s/.test(n) ? `"${n}"` : n}`), r.join(" ");
 }
-var DF = (e, t, n) => bF(e).some((e) => e.key === t && !e.neg && e.value.toLowerCase().split(",").includes(String(n).toLowerCase())), OF = (e, t, n) => DF(e, t, n) ? EF(e, t, "") : EF(e, t, n);
-function kF(e) {
+var OF = (e, t, n) => xF(e).some((e) => e.key === t && !e.neg && e.value.toLowerCase().split(",").includes(String(n).toLowerCase())), kF = (e, t, n) => OF(e, t, n) ? DF(e, t, "") : DF(e, t, n);
+function AF(e) {
 	let t = String(e || "").match(/[0-9a-f]{2}/gi) || [], n = [];
 	for (let e = 0; e < t.length; e += 16) {
 		let r = t.slice(e, e + 16), i = r.map((e) => {
@@ -26544,16 +26544,16 @@ function kF(e) {
 	return n.join("\n");
 }
 // src/PeersPanel.vue
-var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class: "v4h-peer-main" }, NF = { class: "v4h-muted" }, PF = { class: "v4h-muted v4h-mono" }, FF = {
+var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class: "v4h-peer-main" }, PF = { class: "v4h-muted" }, FF = { class: "v4h-muted v4h-mono" }, IF = {
 	key: 0,
 	class: "v4h-muted v4h-mono"
-}, IF = { class: "v4h-peer-actions" }, LF = {
+}, LF = { class: "v4h-peer-actions" }, RF = {
 	key: 1,
 	class: "v4h-muted"
-}, RF = {
+}, zF = {
 	key: 2,
 	class: "v4h-fields v4h-subform"
-}, zF = { class: "v4h-actions" }, BF = { class: "v4h-actions" }, VF = {
+}, BF = { class: "v4h-actions" }, VF = { class: "v4h-actions" }, HF = {
 	__name: "PeersPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ Yt({
@@ -26592,8 +26592,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		}
 		return (e, f) => {
 			let p = H("v-chip"), m = H("v-alert"), h = H("v-icon"), g = H("v-btn"), _ = H("v-text-field"), v = H("v-card-text"), y = H("v-spacer"), b = H("v-card-actions"), x = H("v-card"), S = H("v-dialog");
-			return W(), G("section", AF, [
-				K("div", jF, [f[8] ||= K("h3", null, "Peers", -1), q(p, {
+			return W(), G("section", jF, [
+				K("div", MF, [f[8] ||= K("h3", null, "Peers", -1), q(p, {
 					size: "x-small",
 					variant: "tonal"
 				}, {
@@ -26612,12 +26612,12 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 				(W(!0), G(U, null, fa(o.value, (e) => (W(), G("div", {
 					key: e.name,
 					class: "v4h-peer"
-				}, [K("div", MF, [K("span", { class: N(["v4h-dot", s(e.name)?.online ? "on" : "off"]) }, null, 2), K("div", null, [
+				}, [K("div", NF, [K("span", { class: N(["v4h-dot", s(e.name)?.online ? "on" : "off"]) }, null, 2), K("div", null, [
 					K("strong", null, P(e.name), 1),
-					K("span", NF, " · " + P(e.ip), 1),
-					K("div", PF, P(e.endpoint) + " · full tunnel", 1),
-					s(e.name) ? (W(), G("div", FF, "rx " + P(L(gF)(s(e.name).rx)) + " · tx " + P(L(gF)(s(e.name).tx)), 1)) : Ts("", !0)
-				])]), K("div", IF, [
+					K("span", PF, " · " + P(e.ip), 1),
+					K("div", FF, P(e.endpoint) + " · full tunnel", 1),
+					s(e.name) ? (W(), G("div", IF, "rx " + P(L(_F)(s(e.name).rx)) + " · tx " + P(L(_F)(s(e.name).tx)), 1)) : Ts("", !0)
+				])]), K("div", LF, [
 					q(g, {
 						icon: "",
 						size: "small",
@@ -26652,8 +26652,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					}, 8, ["onClick"])
 				])]))), 128)),
-				L(oO).state && !o.value.length ? (W(), G("p", LF, "No peers yet. Create one below.")) : Ts("", !0),
-				r.value ? (W(), G("div", RF, [
+				L(oO).state && !o.value.length ? (W(), G("p", RF, "No peers yet. Create one below.")) : Ts("", !0),
+				r.value ? (W(), G("div", zF, [
 					q(_, {
 						modelValue: n.name,
 						"onUpdate:modelValue": f[0] ||= (e) => n.name = e,
@@ -26673,7 +26673,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						hint: "Keys are preserved. Download the profile again after saving.",
 						"persistent-hint": ""
 					}, null, 8, ["modelValue"]),
-					K("div", zF, [q(g, {
+					K("div", BF, [q(g, {
 						color: "primary",
 						onClick: u
 					}, {
@@ -26708,7 +26708,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						"persistent-hint": "",
 						disabled: !L(oO).state?.initialized
 					}, null, 8, ["modelValue", "disabled"]),
-					K("div", BF, [q(g, {
+					K("div", VF, [q(g, {
 						color: "primary",
 						type: "submit",
 						loading: a.value,
@@ -26758,19 +26758,19 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			]);
 		};
 	}
-}, HF = {
+}, UF = {
 	key: 0,
 	class: "v4h-panel"
-}, UF = { class: "v4h-panel-head" }, WF = {
+}, WF = { class: "v4h-panel-head" }, GF = {
 	key: 0,
 	class: "v4h-muted"
-}, GF = {
+}, KF = {
 	key: 1,
 	class: "v4h-panel"
-}, KF = {
+}, qF = {
 	key: 0,
 	class: "v4h-fields v4h-row2"
-}, qF = { class: "v4h-pre" }, JF = {
+}, JF = { class: "v4h-pre" }, YF = {
 	__name: "LogsPanel",
 	props: { mode: {
 		type: String,
@@ -26810,8 +26810,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		};
 		return (t, s) => {
 			let c = H("v-btn"), l = H("v-chip"), d = H("v-tab"), f = H("v-tabs"), p = H("v-select");
-			return e.mode === "checks" ? (W(), G("section", HF, [
-				K("div", UF, [s[4] ||= K("h3", null, "Traffic path checks", -1), q(c, {
+			return e.mode === "checks" ? (W(), G("section", UF, [
+				K("div", WF, [s[4] ||= K("h3", null, "Traffic path checks", -1), q(c, {
 					size: "x-small",
 					variant: "text",
 					href: "/api/manage/diagnostics",
@@ -26820,7 +26820,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					default: B(() => [...s[3] ||= [J("Download report", -1)]]),
 					_: 1
 				})]),
-				L(oO).diag ? Ts("", !0) : (W(), G("p", WF, "Loading diagnostics…")),
+				L(oO).diag ? Ts("", !0) : (W(), G("p", GF, "Loading diagnostics…")),
 				(W(!0), G(U, null, fa(L(oO).diag?.checks, (e) => (W(), G("div", {
 					key: e.code,
 					class: "v4h-check"
@@ -26832,7 +26832,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					default: B(() => [J(P(e.level), 1)]),
 					_: 2
 				}, 1032, ["color"]), K("span", null, P(e.message), 1)]))), 128))
-			])) : (W(), G("section", GF, [
+			])) : (W(), G("section", KF, [
 				s[8] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Logs & events")], -1),
 				q(f, {
 					modelValue: n.value,
@@ -26856,7 +26856,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					]),
 					_: 1
 				}, 8, ["modelValue"]),
-				n.value === "events" ? (W(), G("div", KF, [q(p, {
+				n.value === "events" ? (W(), G("div", qF, [q(p, {
 					modelValue: i.value,
 					"onUpdate:modelValue": s[1] ||= (e) => i.value = e,
 					label: "Component",
@@ -26901,20 +26901,14 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						}
 					]
 				}, null, 8, ["modelValue"])])) : Ts("", !0),
-				K("pre", qF, P(n.value === "events" ? o.value.join("\n") || "No events at this level yet." : r.value || "No log yet."), 1)
+				K("pre", JF, P(n.value === "events" ? o.value.join("\n") || "No events at this level yet." : r.value || "No log yet."), 1)
 			]));
 		};
 	}
-}, YF = { class: "v4h-panel" }, XF = { class: "v4h-panel-head" }, ZF = { class: "v4h-statusline" }, QF = { class: "v4h-actions" }, $F = {
+}, XF = { class: "v4h-panel" }, ZF = { class: "v4h-panel-head" }, QF = { class: "v4h-statusline" }, $F = { class: "v4h-actions" }, eI = {
 	__name: "OpenAllPanel",
 	setup(e) {
-		let t = X(() => oO.state?.mitm), n = X(() => oO.state?.services), r = X(() => !!(t.value?.all_domains && t.value?.all_tcp && t.value?.retain_bodies)), i = /* @__PURE__ */ F(!1), a = X(() => {
-			let e = oO.state?.endpointHint?.suggestedHost;
-			return (oO.state?.peers || []).some((t) => {
-				let n = String(t.endpoint).replace(/:\d+$/, "");
-				return n === e || n === "127.0.0.1" || n === "localhost";
-			});
-		});
+		let t = X(() => oO.state?.mitm), n = X(() => oO.state?.services), r = X(() => !!(t.value?.all_domains && t.value?.all_tcp && t.value?.retain_bodies)), i = /* @__PURE__ */ F(!1), a = X(() => AP(oO.state));
 		async function o() {
 			i.value = !0, await pO("/api/manage/mitm", {
 				all_domains: !0,
@@ -26924,8 +26918,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		}
 		return (e, s) => {
 			let c = H("v-chip"), l = H("v-alert"), u = H("v-btn");
-			return W(), G("section", YF, [
-				K("div", XF, [s[0] ||= K("h3", null, "Inspect compatible traffic", -1), q(c, {
+			return W(), G("section", XF, [
+				K("div", ZF, [s[0] ||= K("h3", null, "Inspect compatible traffic", -1), q(c, {
 					size: "x-small",
 					variant: "tonal",
 					color: r.value ? "info" : "warning"
@@ -26941,14 +26935,10 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					density: "compact",
 					class: "mb-3"
 				}, {
-					default: B(() => [...s[1] ||= [
-						J("The client runs on ", -1),
-						K("strong", null, "this same PC", -1),
-						J(": its browser, Claude Code and this panel's proxy are decrypted too, and fail until they trust the public CA. Trust it first (CA card below), or keep their domains in the never-decrypt list.", -1)
-					]]),
+					default: B(() => [...s[1] ||= [J("A connected peer arrives from this server's address. If it shares this PC, browsers and other local applications also cross MITM and need explicit CA trust. The panel's own proxy trusts its public CA locally; no system trust store is changed.", -1)]]),
 					_: 1
 				})) : Ts("", !0),
-				K("div", ZF, [
+				K("div", QF, [
 					q(c, {
 						size: "small",
 						variant: "tonal",
@@ -26982,7 +26972,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					}, 8, ["color"])
 				]),
-				K("div", QF, [q(u, {
+				K("div", $F, [q(u, {
 					color: "primary",
 					loading: i.value,
 					disabled: !L(oO).state?.initialized,
@@ -26995,13 +26985,13 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			]);
 		};
 	}
-}, eI = { class: "v4h-panel" }, tI = "# System store and curl\nsudo cp Vpn4HoundServer-ca.pem /usr/local/share/ca-certificates/vpn4hound.crt && sudo update-ca-certificates\n\n# Chrome / Chromium (NSS, needs libnss3-tools)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i Vpn4HoundServer-ca.pem -d sql:$HOME/.pki/nssdb\n\n# Firefox (replace <profile>)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i Vpn4HoundServer-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>\n\n# Node.js tools such as Claude Code (no system store needed)\nexport NODE_EXTRA_CA_CERTS=$HOME/Vpn4HoundServer-ca.pem\n\n# One-off check\ncurl --cacert Vpn4HoundServer-ca.pem https://example.com", nI = {
+}, tI = { class: "v4h-panel" }, nI = "# System store and curl\nsudo cp Vpn4HoundServer-ca.pem /usr/local/share/ca-certificates/vpn4hound.crt && sudo update-ca-certificates\n\n# Chrome / Chromium (NSS, needs libnss3-tools)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i Vpn4HoundServer-ca.pem -d sql:$HOME/.pki/nssdb\n\n# Firefox (replace <profile>)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i Vpn4HoundServer-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>\n\n# Node.js tools such as Claude Code (no system store needed)\nexport NODE_EXTRA_CA_CERTS=$HOME/Vpn4HoundServer-ca.pem\n\n# One-off check\ncurl --cacert Vpn4HoundServer-ca.pem https://example.com", rI = {
 	__name: "CaPanel",
 	setup(e) {
 		let t = X(() => Object.entries(oO.inspection?.coverage?.clientTlsRejected || {}));
 		return (e, n) => {
 			let r = H("v-btn"), i = H("v-alert");
-			return W(), G("section", eI, [
+			return W(), G("section", tI, [
 				n[1] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Public CA · client trust")], -1),
 				q(r, {
 					color: "primary",
@@ -27021,12 +27011,12 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					default: B(() => [J(P(e) + " refused " + P(t) + " handshakes: the CA is not trusted there, or the app pins its certificate.", 1)]),
 					_: 2
 				}, 1024))), 128)),
-				K("pre", { class: "v4h-pre" }, P(tI)),
+				K("pre", { class: "v4h-pre" }, P(nI)),
 				n[2] ||= K("p", { class: "v4h-muted v4h-note" }, "Never share the CA key: only this public certificate is downloadable. Remove it from the client when you finish testing.", -1)
 			]);
 		};
 	}
-}, rI = { class: "v4h-panel" }, iI = { class: "v4h-panel-head" }, aI = { class: "v4h-actions" }, oI = "# Export the session secrets of the app you want to read\nSSLKEYLOGFILE=$HOME/v4h-keys.log firefox\nSSLKEYLOGFILE=$HOME/v4h-keys.log curl https://example.com\nchromium --ssl-key-log-file=$HOME/v4h-keys.log", sI = {
+}, iI = { class: "v4h-panel" }, aI = { class: "v4h-panel-head" }, oI = { class: "v4h-actions" }, sI = "# Export the session secrets of the app you want to read\nSSLKEYLOGFILE=$HOME/v4h-keys.log firefox\nSSLKEYLOGFILE=$HOME/v4h-keys.log curl https://example.com\nchromium --ssl-key-log-file=$HOME/v4h-keys.log", cI = {
 	__name: "KeylogPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ F(null), n = /* @__PURE__ */ F(!1);
@@ -27060,8 +27050,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		}
 		return Xi(r), (e, r) => {
 			let o = H("v-chip"), s = H("v-btn");
-			return W(), G("section", rI, [
-				K("div", iI, [r[0] ||= K("h3", null, "TLS key log", -1), q(o, {
+			return W(), G("section", iI, [
+				K("div", aI, [r[0] ||= K("h3", null, "TLS key log", -1), q(o, {
 					size: "x-small",
 					variant: "tonal",
 					color: t.value?.secrets ? "success" : void 0
@@ -27083,8 +27073,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						J(".")
 					])
 				], -1),
-				K("pre", { class: "v4h-pre" }, P(oI)),
-				K("div", aI, [q(s, {
+				K("pre", { class: "v4h-pre" }, P(sI)),
+				K("div", oI, [q(s, {
 					color: "primary",
 					loading: n.value,
 					tag: "label"
@@ -27107,28 +27097,28 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			]);
 		};
 	}
-}, cI = { class: "v4h-drawer" }, lI = { class: "v4h-drawer-head" }, uI = { class: "v4h-badge" }, dI = { class: "v4h-grow" }, fI = { class: "v4h-muted" }, pI = { class: "v4h-statusline" }, mI = { class: "v4h-muted v4h-mono" }, hI = {
+}, lI = { class: "v4h-drawer" }, uI = { class: "v4h-drawer-head" }, dI = { class: "v4h-badge" }, fI = { class: "v4h-grow" }, pI = { class: "v4h-muted" }, mI = { class: "v4h-statusline" }, hI = { class: "v4h-muted v4h-mono" }, gI = {
 	key: 0,
 	class: "v4h-alert-line"
-}, gI = {
+}, _I = {
 	key: 4,
 	class: "v4h-panel"
-}, _I = { class: "v4h-panel-head" }, vI = { class: "v4h-actions" }, yI = { class: "v4h-muted v4h-note" }, bI = {
+}, vI = { class: "v4h-panel-head" }, yI = { class: "v4h-actions" }, bI = { class: "v4h-muted v4h-note" }, xI = {
 	key: 5,
 	class: "v4h-panel"
-}, xI = { class: "v4h-panel-head" }, SI = { class: "v4h-kv" }, CI = {
+}, SI = { class: "v4h-panel-head" }, CI = { class: "v4h-kv" }, wI = {
 	key: 6,
 	class: "v4h-panel"
-}, wI = {
+}, TI = {
 	key: 0,
 	class: "v4h-muted"
-}, TI = { class: "v4h-kv" }, EI = { class: "v4h-fields" }, DI = { class: "v4h-actions" }, OI = {
+}, EI = { class: "v4h-kv" }, DI = { class: "v4h-fields" }, OI = { class: "v4h-actions" }, kI = {
 	key: 11,
 	class: "v4h-panel"
-}, kI = { class: "v4h-panel-head" }, AI = { class: "v4h-pre" }, jI = { class: "v4h-actions" }, MI = { class: "v4h-actions" }, NI = {
+}, AI = { class: "v4h-panel-head" }, jI = { class: "v4h-pre" }, MI = { class: "v4h-actions" }, NI = { class: "v4h-actions" }, PI = {
 	key: 13,
 	class: "v4h-panel v4h-open"
-}, PI = {
+}, FI = {
 	__name: "NodeDrawer",
 	props: { node: Object },
 	emits: ["close"],
@@ -27138,7 +27128,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			diag: oO.diag,
 			inspection: oO.inspection,
 			packets: oO.packets
-		})), r = X(() => HP(t.node.id, n.value)), i = {
+		})), r = X(() => UP(t.node.id, n.value)), i = {
 			on: "Active",
 			off: "Stopped",
 			warn: "Attention",
@@ -27170,7 +27160,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			}
 		}
 		async function h() {
-			await qD("/api/clear", {}), YD("HTTP memory cleared. The packet database is unchanged.", "success"), m();
+			window.confirm("Clear all in-memory HTTP proxy captures? Packet history on disk is unchanged.") && (await qD("/api/clear", { confirm: "clear" }), YD("HTTP memory cleared. The packet database is unchanged.", "success"), m());
 		}
 		async function g() {
 			s.value = !0;
@@ -27188,10 +27178,10 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			t.node.panels.some((e) => e.t === "datastore") && m(), lO("state");
 		}, { immediate: !0 }), (t, l) => {
 			let _ = H("v-icon"), v = H("v-btn"), y = H("v-chip"), b = H("v-alert"), x = H("v-text-field");
-			return W(), G("div", cI, [
-				K("header", lI, [
-					K("span", uI, P(e.node.id), 1),
-					K("div", dI, [K("h2", null, P(e.node.title), 1), K("div", fI, P(e.node.sub), 1)]),
+			return W(), G("div", lI, [
+				K("header", uI, [
+					K("span", dI, P(e.node.id), 1),
+					K("div", fI, [K("h2", null, P(e.node.title), 1), K("div", pI, P(e.node.sub), 1)]),
 					q(v, {
 						icon: "",
 						variant: "text",
@@ -27202,7 +27192,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					})
 				]),
-				K("div", pI, [
+				K("div", mI, [
 					q(y, {
 						size: "small",
 						variant: "tonal",
@@ -27215,12 +27205,12 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						size: "small",
 						variant: "outlined"
 					}, {
-						default: B(() => [J(P(L(BP)[e.node.host]), 1)]),
+						default: B(() => [J(P(L(VP)[e.node.host]), 1)]),
 						_: 1
 					}),
-					K("span", mI, P(r.value.metric), 1)
+					K("span", hI, P(r.value.metric), 1)
 				]),
-				L(oO).error ? (W(), G("div", hI, [q(b, {
+				L(oO).error ? (W(), G("div", gI, [q(b, {
 					type: "error",
 					variant: "tonal",
 					density: "compact"
@@ -27228,7 +27218,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					default: B(() => [J(P(L(oO).error), 1)]),
 					_: 1
 				})])) : Ts("", !0),
-				(W(!0), G(U, null, fa(e.node.panels, (t, r) => (W(), G(U, { key: e.node.id + r }, [t.t === "form" ? (W(), hs($P, {
+				(W(!0), G(U, null, fa(e.node.panels, (t, r) => (W(), G(U, { key: e.node.id + r }, [t.t === "form" ? (W(), hs(eF, {
 					key: 0,
 					group: t.group,
 					fields: t.fields,
@@ -27237,21 +27227,21 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					"group",
 					"fields",
 					"title"
-				])) : t.t === "peers" ? (W(), hs(VF, { key: 1 })) : t.t === "logs" ? (W(), hs(JF, {
+				])) : t.t === "peers" ? (W(), hs(HF, { key: 1 })) : t.t === "logs" ? (W(), hs(YF, {
 					key: 2,
 					mode: "logs"
-				})) : t.t === "checks" ? (W(), hs(JF, {
+				})) : t.t === "checks" ? (W(), hs(YF, {
 					key: 3,
 					mode: "checks"
-				})) : t.t === "service" ? (W(), G("section", gI, [
-					K("div", _I, [K("h3", null, P(t.name === "vpn" ? "Server listener" : "Transparent MITM"), 1), q(y, {
+				})) : t.t === "service" ? (W(), G("section", _I, [
+					K("div", vI, [K("h3", null, P(t.name === "vpn" ? "Server listener" : "Transparent MITM"), 1), q(y, {
 						size: "x-small",
 						variant: "tonal"
 					}, {
 						default: B(() => [J(P(d(t.name)), 1)]),
 						_: 2
 					}, 1024)]),
-					K("div", vI, [
+					K("div", yI, [
 						q(v, {
 							color: "primary",
 							disabled: u(t.name, "start"),
@@ -27275,18 +27265,18 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							_: 1
 						}, 8, ["disabled", "onClick"])
 					]),
-					K("p", yI, P(t.name === "vpn" ? "Accepts Vpn4HoundCli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
-				])) : t.t === "info" ? (W(), G("section", bI, [K("div", xI, [K("h3", null, P(t.title), 1)]), K("dl", SI, [(W(!0), G(U, null, fa(t.rows(n.value), ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (W(), G("section", CI, [
+					K("p", bI, P(t.name === "vpn" ? "Accepts Vpn4HoundCli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
+				])) : t.t === "info" ? (W(), G("section", xI, [K("div", SI, [K("h3", null, P(t.title), 1)]), K("dl", CI, [(W(!0), G(U, null, fa(t.rows(n.value), ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (W(), G("section", wI, [
 					l[7] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Connected peers")], -1),
-					L(oO).state?.services?.vpn?.peers?.length ? Ts("", !0) : (W(), G("p", wI, "No peer connection status yet. Start the listener and connect a client.")),
-					K("dl", TI, [(W(!0), G(U, null, fa(L(oO).state?.services?.vpn?.peers, (e) => (W(), G(U, { key: e.name }, [K("dt", null, P(e.online ? "● " : "○ ") + P(e.name), 1), K("dd", null, P(e.ip) + " · " + P(e.endpoint || "—"), 1)], 64))), 128))])
-				])) : t.t === "ca" ? (W(), hs(nI, { key: 7 })) : t.t === "preset" ? (W(), hs($F, { key: 8 })) : t.t === "keylog" ? (W(), hs(sI, { key: 9 })) : t.t === "init" && L(oO).state && !L(oO).state.initialized ? (W(), G("form", {
+					L(oO).state?.services?.vpn?.peers?.length ? Ts("", !0) : (W(), G("p", TI, "No peer connection status yet. Start the listener and connect a client.")),
+					K("dl", EI, [(W(!0), G(U, null, fa(L(oO).state?.services?.vpn?.peers, (e) => (W(), G(U, { key: e.name }, [K("dt", null, P(e.online ? "● " : "○ ") + P(e.name), 1), K("dd", null, P(e.ip) + " · " + P(e.endpoint || "—"), 1)], 64))), 128))])
+				])) : t.t === "ca" ? (W(), hs(rI, { key: 7 })) : t.t === "preset" ? (W(), hs(eI, { key: 8 })) : t.t === "keylog" ? (W(), hs(cI, { key: 9 })) : t.t === "init" && L(oO).state && !L(oO).state.initialized ? (W(), G("form", {
 					key: 10,
 					class: "v4h-panel",
 					onSubmit: du(p, ["prevent"])
 				}, [
 					l[9] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Initialize server")], -1),
-					K("div", EI, [q(x, {
+					K("div", DI, [q(x, {
 						modelValue: a.listen,
 						"onUpdate:modelValue": l[1] ||= (e) => a.listen = e,
 						label: "UDP listen"
@@ -27295,7 +27285,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						"onUpdate:modelValue": l[2] ||= (e) => a.subnet = e,
 						label: "VPN subnet"
 					}, null, 8, ["modelValue"])]),
-					K("div", DI, [q(v, {
+					K("div", OI, [q(v, {
 						color: "primary",
 						type: "submit"
 					}, {
@@ -27303,8 +27293,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					})]),
 					l[10] ||= K("p", { class: "v4h-muted v4h-note" }, "Creates keys only when no configuration exists.", -1)
-				], 32)) : t.t === "datastore" ? (W(), G("section", OI, [
-					K("div", kI, [l[12] ||= K("h3", null, "Datastore", -1), q(v, {
+				], 32)) : t.t === "datastore" ? (W(), G("section", kI, [
+					K("div", AI, [l[12] ||= K("h3", null, "Datastore", -1), q(v, {
 						size: "x-small",
 						variant: "text",
 						onClick: m
@@ -27312,8 +27302,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						default: B(() => [...l[11] ||= [J("Refresh", -1)]]),
 						_: 1
 					})]),
-					K("pre", AI, P(c.value ? JSON.stringify(c.value, null, 2) : "Loading…"), 1),
-					K("div", jI, [q(v, {
+					K("pre", jI, P(c.value ? JSON.stringify(c.value, null, 2) : "Loading…"), 1),
+					K("div", MI, [q(v, {
 						href: "/api/manage/export",
 						download: "http-captures.json"
 					}, {
@@ -27337,7 +27327,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						type: "url",
 						placeholder: "https://example.com"
 					}, null, 8, ["modelValue"]),
-					K("div", MI, [q(v, {
+					K("div", NI, [q(v, {
 						color: "primary",
 						type: "submit",
 						loading: s.value,
@@ -27346,7 +27336,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						default: B(() => [...l[16] ||= [J("Fetch & inspect", -1)]]),
 						_: 1
 					}, 8, ["loading", "disabled"])])
-				], 32)) : t.t === "open" ? (W(), G("div", NI, [q(v, {
+				], 32)) : t.t === "open" ? (W(), G("div", PI, [q(v, {
 					block: "",
 					variant: "tonal",
 					color: "secondary",
@@ -27359,17 +27349,17 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			]);
 		};
 	}
-}, FI = { class: "v4h-map" }, II = { class: "v4h-map-bar" }, LI = { class: "v4h-chips" }, RI = { class: "v4h-canvas" }, zI = { class: "v4h-zoom" }, BI = {
+}, II = { class: "v4h-map" }, LI = { class: "v4h-map-bar" }, RI = { class: "v4h-chips" }, zI = { class: "v4h-canvas" }, BI = { class: "v4h-zoom" }, VI = {
 	class: "v4h-legend",
 	role: "group",
 	"aria-label": "Flow types"
-}, VI = ["onClick"], HI = {
+}, HI = ["onClick"], UI = {
 	key: 1,
 	class: "v4h-drawer"
-}, UI = { class: "v4h-drawer-head" }, WI = { class: "v4h-panel" }, GI = { class: "v4h-panel" }, KI = { class: "v4h-actions" }, qI = { class: "v4h-panel" }, JI = { class: "v4h-chips v4h-wrap" }, YI = { class: "v4h-chips v4h-wrap mt-2" }, XI = {
+}, WI = { class: "v4h-drawer-head" }, GI = { class: "v4h-panel" }, KI = { class: "v4h-panel" }, qI = { class: "v4h-actions" }, JI = { class: "v4h-panel" }, YI = { class: "v4h-chips v4h-wrap" }, XI = { class: "v4h-chips v4h-wrap mt-2" }, ZI = {
 	__name: "MapView",
 	setup(e) {
-		let t = /* @__PURE__ */ F(null), n = /* @__PURE__ */ F(""), r = /* @__PURE__ */ F(!1), i = /* @__PURE__ */ F("node"), a = /* @__PURE__ */ F(null), o = X(() => zP.find((e) => e.id === a.value)), s = iO.map, c, l, u, d, f, p, m, h, g, _ = (e, t) => Math.max(-t, Math.min(t, e)), v = (e) => s.layers.includes(e.layer), y = (e) => s.kinds.includes(e.kind) && v(e.source) && v(e.target), b = (e, t) => e.length > t ? e.slice(0, t - 1) + "…" : e;
+		let t = /* @__PURE__ */ F(null), n = /* @__PURE__ */ F(""), r = /* @__PURE__ */ F(!1), i = /* @__PURE__ */ F("node"), a = /* @__PURE__ */ F(null), o = X(() => BP.find((e) => e.id === a.value)), s = iO.map, c, l, u, d, f, p, m, h, g, _ = (e, t) => Math.max(-t, Math.min(t, e)), v = (e) => s.layers.includes(e.layer), y = (e) => s.kinds.includes(e.kind) && v(e.source) && v(e.target), b = (e, t) => e.length > t ? e.slice(0, t - 1) + "…" : e;
 		function x(e) {
 			let t = e.source, n = e.target, r = 204 * s.scale / 2, i = 80 * s.scale / 2, a = n.x - t.x, o = n.y - t.y;
 			if (e.route === "hv") {
@@ -27403,9 +27393,9 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			});
 		}
 		function C() {
-			c = vA(t.value), c.selectAll("*").remove(), c.append("defs").selectAll("marker").data(Object.entries(PP)).join("marker").attr("id", ([e]) => `v4h-arrow-${e}`).attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5).attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto-start-reverse").append("path").attr("d", "M0,0L10,5L0,10z").attr("fill", ([, e]) => e.color), l = c.append("g").attr("class", "v4h-root");
-			let e = l.append("g").attr("class", "v4h-lanes").selectAll("g").data(NP).join("g").attr("class", (e) => `v4h-lane layer-${e.id}`);
-			e.append("rect").attr("x", 20).attr("y", (e) => e.y).attr("width", MP).attr("height", (e) => e.h).attr("rx", 26), e.append("text").attr("class", "v4h-lane-title").attr("x", 46).attr("y", (e) => e.y + 32).text((e) => e.title), e.append("text").attr("class", "v4h-lane-note").attr("x", 46).attr("y", (e) => e.y + 52).text((e) => e.note), f = zP.map((e) => {
+			c = vA(t.value), c.selectAll("*").remove(), c.append("defs").selectAll("marker").data(Object.entries(FP)).join("marker").attr("id", ([e]) => `v4h-arrow-${e}`).attr("viewBox", "0 0 10 10").attr("refX", 9).attr("refY", 5).attr("markerWidth", 7).attr("markerHeight", 7).attr("orient", "auto-start-reverse").append("path").attr("d", "M0,0L10,5L0,10z").attr("fill", ([, e]) => e.color), l = c.append("g").attr("class", "v4h-root");
+			let e = l.append("g").attr("class", "v4h-lanes").selectAll("g").data(PP).join("g").attr("class", (e) => `v4h-lane layer-${e.id}`);
+			e.append("rect").attr("x", 20).attr("y", (e) => e.y).attr("width", NP).attr("height", (e) => e.h).attr("rx", 26), e.append("text").attr("class", "v4h-lane-title").attr("x", 46).attr("y", (e) => e.y + 32).text((e) => e.title), e.append("text").attr("class", "v4h-lane-note").attr("x", 46).attr("y", (e) => e.y + 52).text((e) => e.note), f = BP.map((e) => {
 				let t = s.pos[e.id];
 				return {
 					...e,
@@ -27418,7 +27408,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 				};
 			});
 			let n = new Map(f.map((e) => [e.id, e]));
-			p = VP.map((e) => ({
+			p = HP.map((e) => ({
 				...e,
 				source: n.get(e.from),
 				target: n.get(e.to)
@@ -27426,7 +27416,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			let r = h.filter((e) => e.label).append("g").attr("class", "v4h-label");
 			r.append("rect").attr("height", 18).attr("rx", 9).attr("y", -9).attr("x", (e) => -(e.label.length * 3.1 + 9)).attr("width", (e) => e.label.length * 6.2 + 18), r.append("text").attr("text-anchor", "middle").attr("dy", "0.32em").text((e) => e.label), m = l.append("g").attr("class", "v4h-nodes").selectAll("g").data(f, (e) => e.id).join("g").attr("class", (e) => `v4h-node layer-${e.layer}`).attr("tabindex", 0).attr("role", "button").attr("aria-label", (e) => `${e.title}. Open configuration card`).on("click", (e, t) => j(t.id)).on("keydown", (e, t) => {
 				(e.key === "Enter" || e.key === " ") && (e.preventDefault(), j(t.id));
-			}).on("mouseenter", (e, t) => E(t.id)).on("mouseleave", O).on("focus", (e, t) => E(t.id)).on("blur", O), m.append("title").text((e) => `${e.title} — ${e.sub}`), m.append("rect").attr("class", "v4h-card").attr("x", -102).attr("y", -40).attr("width", 204).attr("height", 80).attr("rx", 16), m.append("path").attr("class", "v4h-watermark").attr("d", (e) => e.icon).attr("transform", "translate(50,-12) scale(2)"), m.append("circle").attr("class", "v4h-numbg").attr("cx", -78).attr("cy", -16).attr("r", 12), m.append("text").attr("class", "v4h-num").attr("x", -78).attr("y", -16).attr("dy", "0.35em").attr("text-anchor", "middle").text((e) => e.id), m.append("text").attr("class", "v4h-title").attr("x", -58).attr("y", -16).attr("dy", "0.35em").text((e) => b(e.title, 22)), m.append("text").attr("class", "v4h-sub").attr("x", -86).attr("y", 5).text((e) => b(e.sub, 31)), m.append("text").attr("class", "v4h-metric").attr("x", -86).attr("y", 27), m.append("text").attr("class", "v4h-host").attr("x", 88).attr("y", 27).attr("text-anchor", "end").text((e) => BP[e.host]), m.append("circle").attr("class", "v4h-status").attr("cx", 84).attr("cy", -16).attr("r", 5), m.call(NA().clickDistance(4).on("start", (e, t) => {
+			}).on("mouseenter", (e, t) => E(t.id)).on("mouseleave", O).on("focus", (e, t) => E(t.id)).on("blur", O), m.append("title").text((e) => `${e.title} — ${e.sub}`), m.append("rect").attr("class", "v4h-card").attr("x", -102).attr("y", -40).attr("width", 204).attr("height", 80).attr("rx", 16), m.append("path").attr("class", "v4h-watermark").attr("d", (e) => e.icon).attr("transform", "translate(50,-12) scale(2)"), m.append("circle").attr("class", "v4h-numbg").attr("cx", -78).attr("cy", -16).attr("r", 12), m.append("text").attr("class", "v4h-num").attr("x", -78).attr("y", -16).attr("dy", "0.35em").attr("text-anchor", "middle").text((e) => e.id), m.append("text").attr("class", "v4h-title").attr("x", -58).attr("y", -16).attr("dy", "0.35em").text((e) => b(e.title, 22)), m.append("text").attr("class", "v4h-sub").attr("x", -86).attr("y", 5).text((e) => b(e.sub, 31)), m.append("text").attr("class", "v4h-metric").attr("x", -86).attr("y", 27), m.append("text").attr("class", "v4h-host").attr("x", 88).attr("y", 27).attr("text-anchor", "end").text((e) => VP[e.host]), m.append("circle").attr("class", "v4h-status").attr("cx", 84).attr("cy", -16).attr("r", 5), m.call(NA().clickDistance(4).on("start", (e, t) => {
 				e.active || d.alphaTarget(.25).restart(), t.fx = t.x, t.fy = t.y;
 			}).on("drag", (e, t) => {
 				t.fx = e.x, t.fy = e.y;
@@ -27449,7 +27439,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			m.style("display", (e) => v(e) ? null : "none"), h.style("display", (e) => y(e) ? null : "none"), l.selectAll(".v4h-lane").style("display", (e) => s.layers.includes(e.id) ? null : "none");
 		}
 		function A() {
-			let e = n.value.trim().toLowerCase(), t = new Set(f.filter((t) => `${t.id} ${t.title} ${t.sub} ${BP[t.host]}`.toLowerCase().includes(e)).map((e) => e.id));
+			let e = n.value.trim().toLowerCase(), t = new Set(f.filter((t) => `${t.id} ${t.title} ${t.sub} ${VP[t.host]}`.toLowerCase().includes(e)).map((e) => e.id));
 			m.classed("faded", (n) => !!e && !t.has(n.id)), h.classed("faded", (n) => !!e && !(t.has(n.from) && t.has(n.to)));
 		}
 		function te() {
@@ -27461,7 +27451,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 				packets: oO.packets
 			}, t = /* @__PURE__ */ new Map();
 			m.each(function(n) {
-				let r = HP(n.id, e);
+				let r = UP(n.id, e);
 				t.set(n.id, r.status);
 				let i = vA(this);
 				i.attr("data-status", r.status), i.select(".v4h-metric").text(b(r.metric, 22));
@@ -27471,7 +27461,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			a.value = e, i.value = "node", r.value = !0, m.classed("selected", (t) => t.id === e);
 		}
 		V(QD, (e) => {
-			e && zP.some((t) => t.id === e) && (j(e), QD.value = null);
+			e && BP.some((t) => t.id === e) && (j(e), QD.value = null);
 		});
 		function ne() {
 			a.value = null, i.value = "map", r.value = !0;
@@ -27491,7 +27481,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			for (let e of f) e.fx = e.fy = null;
 			d.alpha(.8).restart(), setTimeout(() => re(), 500);
 		}
-		V(() => oO.state, te), V(() => oO.diag, te), V(() => oO.inspection, te), V(() => oO.packets, te), V(() => [
+		V(() => oO.state, te), V(() => oO.diag, te), V(() => oO.inspection, te), V(() => oO.packets, te), V(() => oO.now, te), V(() => [
 			s.labels,
 			s.animate,
 			s.metrics,
@@ -27516,18 +27506,18 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		}), ea(() => {
 			d?.stop(), g?.disconnect(), window.removeEventListener("keydown", oe);
 		});
-		let se = NP.map((e) => ({
+		let se = PP.map((e) => ({
 			value: e.id,
 			title: e.title
-		})), ce = Object.entries(PP).map(([e, t]) => ({
+		})), ce = Object.entries(FP).map(([e, t]) => ({
 			value: e,
 			title: t.title,
 			color: t.color
 		})), le = (e, t) => e.includes(t) ? e.splice(e.indexOf(t), 1) : e.push(t);
 		return (e, a) => {
 			let c = H("v-text-field"), l = H("v-chip"), u = H("v-spacer"), d = H("v-btn"), f = H("v-icon"), p = H("v-switch"), m = H("v-slider"), h = H("v-navigation-drawer");
-			return W(), G("div", FI, [
-				K("div", II, [
+			return W(), G("div", II, [
+				K("div", LI, [
 					q(c, {
 						modelValue: n.value,
 						"onUpdate:modelValue": a[0] ||= (e) => n.value = e,
@@ -27537,7 +27527,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						clearable: "",
 						"hide-details": ""
 					}, null, 8, ["modelValue", "prepend-inner-icon"]),
-					K("div", LI, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
+					K("div", RI, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
 						key: e.value,
 						size: "small",
 						variant: L(s).layers.includes(e.value) ? "flat" : "tonal",
@@ -27575,7 +27565,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])
 				]),
-				K("div", RI, [
+				K("div", zI, [
 					(W(), G("svg", {
 						ref_key: "svgEl",
 						ref: t,
@@ -27583,7 +27573,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						role: "group",
 						"aria-label": "Vpn4Hound component map"
 					}, null, 512)),
-					K("div", zI, [q(d, {
+					K("div", BI, [q(d, {
 						icon: "",
 						size: "small",
 						"aria-label": "Zoom in",
@@ -27600,12 +27590,12 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						default: B(() => [q(f, { icon: L(OD) }, null, 8, ["icon"])]),
 						_: 1
 					})]),
-					K("div", BI, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), G("button", {
+					K("div", VI, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), G("button", {
 						key: e.value,
 						type: "button",
 						class: N({ off: !L(s).kinds.includes(e.value) }),
 						onClick: (t) => le(L(s).kinds, e.value)
-					}, [K("i", { style: M({ background: e.color }) }, null, 4), J(P(e.title), 1)], 10, VI))), 128))]),
+					}, [K("i", { style: M({ background: e.color }) }, null, 4), J(P(e.title), 1)], 10, HI))), 128))]),
 					a[18] ||= K("div", { class: "v4h-hint" }, "Click a node to configure it · drag to rearrange · scroll to zoom", -1)
 				]),
 				q(h, {
@@ -27616,19 +27606,19 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					width: "520",
 					class: "v4h-side"
 				}, {
-					default: B(() => [i.value === "node" && o.value ? (W(), hs(PI, {
+					default: B(() => [i.value === "node" && o.value ? (W(), hs(FI, {
 						key: 0,
 						node: o.value,
 						onClose: a[4] ||= (e) => r.value = !1
-					}, null, 8, ["node"])) : (W(), G("div", HI, [
-						K("header", UI, [a[20] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure map"), K("div", { class: "v4h-muted" }, "Saved in this browser")], -1), q(d, {
+					}, null, 8, ["node"])) : (W(), G("div", UI, [
+						K("header", WI, [a[20] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure map"), K("div", { class: "v4h-muted" }, "Saved in this browser")], -1), q(d, {
 							variant: "text",
 							onClick: a[5] ||= (e) => r.value = !1
 						}, {
 							default: B(() => [...a[19] ||= [J("Close", -1)]]),
 							_: 1
 						})]),
-						K("section", WI, [
+						K("section", GI, [
 							a[21] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Display")], -1),
 							q(p, {
 								modelValue: L(s).labels,
@@ -27675,7 +27665,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								class: "mt-3"
 							}, null, 8, ["modelValue"])
 						]),
-						K("section", GI, [
+						K("section", KI, [
 							a[24] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Layout")], -1),
 							q(p, {
 								modelValue: L(s).pin,
@@ -27697,7 +27687,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								color: "primary",
 								class: "mt-3"
 							}, null, 8, ["modelValue"]),
-							K("div", KI, [q(d, { onClick: ae }, {
+							K("div", qI, [q(d, { onClick: ae }, {
 								default: B(() => [...a[22] ||= [J("Reset layout", -1)]]),
 								_: 1
 							}), q(d, {
@@ -27712,9 +27702,9 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								_: 1
 							})])
 						]),
-						K("section", qI, [
+						K("section", JI, [
 							a[25] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Layers & flows")], -1),
-							K("div", JI, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
+							K("div", YI, [(W(!0), G(U, null, fa(L(se), (e) => (W(), hs(l, {
 								key: e.value,
 								variant: L(s).layers.includes(e.value) ? "flat" : "tonal",
 								color: L(s).layers.includes(e.value) ? "primary" : void 0,
@@ -27727,7 +27717,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								"color",
 								"onClick"
 							]))), 128))]),
-							K("div", YI, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), hs(l, {
+							K("div", XI, [(W(!0), G(U, null, fa(L(ce), (e) => (W(), hs(l, {
 								key: e.value,
 								variant: L(s).kinds.includes(e.value) ? "flat" : "tonal",
 								color: L(s).kinds.includes(e.value) ? "primary" : void 0,
@@ -27747,34 +27737,34 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			]);
 		};
 	}
-}, ZI = ["aria-busy"], QI = { class: "v4h-detail-top" }, $I = { class: "v4h-eyebrow" }, eL = { class: "v4h-actions" }, tL = { class: "v4h-muted" }, nL = { class: "v4h-statusline" }, rL = { class: "v4h-muted" }, iL = { class: "v4h-detail-title" }, aL = { class: "v4h-muted" }, oL = {
+}, QI = ["aria-busy"], $I = { class: "v4h-detail-top" }, eL = { class: "v4h-eyebrow" }, tL = { class: "v4h-actions" }, nL = { class: "v4h-muted" }, rL = { class: "v4h-statusline" }, iL = { class: "v4h-muted" }, aL = { class: "v4h-detail-title" }, oL = { class: "v4h-muted" }, sL = {
 	key: 0,
 	class: "v4h-muted"
-}, sL = {
+}, cL = {
 	key: 2,
 	class: "v4h-panel"
-}, cL = { class: "v4h-panel-head" }, lL = { class: "v4h-statusline" }, uL = { class: "v4h-muted" }, dL = { class: "v4h-mono" }, fL = { class: "v4h-pre" }, pL = { class: "v4h-pre" }, mL = {
+}, lL = { class: "v4h-panel-head" }, uL = { class: "v4h-statusline" }, dL = { class: "v4h-muted" }, fL = { class: "v4h-mono" }, pL = { class: "v4h-pre" }, mL = { class: "v4h-pre" }, hL = {
 	key: 1,
 	class: "v4h-pre"
-}, hL = {
+}, gL = {
 	key: 1,
 	class: "v4h-pre"
-}, gL = { class: "v4h-kv" }, _L = {
+}, _L = { class: "v4h-kv" }, vL = {
 	key: 4,
 	class: "v4h-headers"
-}, vL = {
+}, yL = {
 	key: 0,
 	class: "v4h-kv"
-}, yL = {
+}, bL = {
 	key: 1,
 	class: "v4h-muted"
-}, bL = { class: "v4h-body-bar" }, xL = {
+}, xL = { class: "v4h-body-bar" }, SL = {
 	key: 5,
 	class: "v4h-muted"
-}, SL = {
+}, CL = {
 	key: 6,
 	class: "v4h-pre v4h-payload"
-}, CL = { class: "v4h-actions mt-3" }, wL = {
+}, wL = { class: "v4h-actions mt-3" }, TL = {
 	__name: "RecordDetail",
 	props: {
 		record: Object,
@@ -27802,13 +27792,13 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			}
 			c.value = !1;
 		}
-		let d = (e) => (e || []).map(([e, t]) => `${e}: ${t}`).join("\n"), f = X(() => n.record?.[a.value + "Body"] || {}), p = X(() => (i.value ? n.record?.payload_text : f.value.text) || ""), m = X(() => (i.value ? n.record?.payload_hex : f.value.hex) || ""), h = X(() => n.record?.[a.value + "Headers"] || []), g = X(() => n.record ? sF(n.record, n.src) : null), _ = X(() => {
+		let d = (e) => (e || []).map(([e, t]) => `${e}: ${t}`).join("\n"), f = X(() => n.record?.[a.value + "Body"] || {}), p = X(() => (i.value ? n.record?.payload_text : f.value.text) || ""), m = X(() => (i.value ? n.record?.payload_hex : f.value.hex) || ""), h = X(() => n.record?.[a.value + "Headers"] || []), g = X(() => n.record ? cF(n.record, n.src) : null), _ = X(() => {
 			try {
 				return JSON.stringify(JSON.parse(p.value), null, 2);
 			} catch {
 				return null;
 			}
-		}), v = X(() => o.value === "hex" ? kF(m.value) : o.value === "json" ? _.value ?? "Not valid JSON.\n\n" + p.value : p.value), y = X(() => n.record ? (i.value ? [
+		}), v = X(() => o.value === "hex" ? AF(m.value) : o.value === "json" ? _.value ?? "Not valid JSON.\n\n" + p.value : p.value), y = X(() => n.record ? (i.value ? [
 			"id",
 			"created_at",
 			"src_ip",
@@ -27863,7 +27853,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 				"aria-busy": e.busy,
 				"aria-label": "Traffic record detail"
 			}, [
-				K("div", QI, [K("span", $I, "RECORD " + P(e.record?.id ?? "…"), 1), K("div", eL, [
+				K("div", $I, [K("span", eL, "RECORD " + P(e.record?.id ?? "…"), 1), K("div", tL, [
 					q(C, {
 						icon: "",
 						size: "small",
@@ -27876,7 +27866,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						default: B(() => [q(p, { icon: L(fD) }, null, 8, ["icon"])]),
 						_: 1
 					}, 8, ["disabled"]),
-					K("span", tL, P(e.position), 1),
+					K("span", nL, P(e.position), 1),
 					q(C, {
 						icon: "",
 						size: "small",
@@ -27917,7 +27907,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					color: "primary"
 				})) : Ts("", !0),
 				e.record ? (W(), G(U, { key: 1 }, [
-					K("div", nL, [
+					K("div", rL, [
 						q(T, {
 							size: "small",
 							color: i.value ? x(e.record.proto) : x(g.value.state),
@@ -27935,17 +27925,17 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							default: B(() => [J("HTTP " + P(g.value.status), 1)]),
 							_: 1
 						}, 8, ["color"])) : Ts("", !0),
-						K("span", rL, P(L(gF)(g.value.length)), 1)
+						K("span", iL, P(L(_F)(g.value.length)), 1)
 					]),
-					K("h2", iL, P(i.value ? g.value.source + " → " + g.value.destination : e.record.url), 1),
-					K("p", aL, P(i.value ? e.record.summary : e.record.mode), 1),
+					K("h2", aL, P(i.value ? g.value.source + " → " + g.value.destination : e.record.url), 1),
+					K("p", oL, P(i.value ? e.record.summary : e.record.mode), 1),
 					e.record.error ? (W(), hs(E, {
 						key: 0,
 						type: "warning",
 						variant: "tonal",
 						density: "compact"
 					}, {
-						default: B(() => [J(P(e.record.errorStage || "Connection failure") + " · " + P(e.record.error) + P(e.record.errorNumber ? " · code " + e.record.errorNumber : ""), 1), e.record.note ? (W(), G("div", oL, P(e.record.note), 1)) : Ts("", !0)]),
+						default: B(() => [J(P(e.record.errorStage || "Connection failure") + " · " + P(e.record.error) + P(e.record.errorNumber ? " · code " + e.record.errorNumber : ""), 1), e.record.note ? (W(), G("div", sL, P(e.record.note), 1)) : Ts("", !0)]),
 						_: 1
 					})) : e.record.closeReason ? (W(), hs(E, {
 						key: 1,
@@ -27956,8 +27946,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						default: B(() => [J("Closed (" + P(e.record.closeReason) + ") · not a failure", 1)]),
 						_: 1
 					})) : Ts("", !0),
-					l.value ? (W(), G("section", sL, [
-						K("div", cL, [n[8] ||= K("h3", null, "Encrypted · open with key log", -1), q(C, {
+					l.value ? (W(), G("section", cL, [
+						K("div", lL, [n[8] ||= K("h3", null, "Encrypted · open with key log", -1), q(C, {
 							color: "primary",
 							loading: c.value,
 							onClick: u
@@ -27975,7 +27965,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							_: 1
 						})) : Ts("", !0),
 						s.value && !s.value.error ? (W(), G(U, { key: 1 }, [
-							K("div", lL, [
+							K("div", uL, [
 								q(T, {
 									size: "small",
 									color: "success",
@@ -27991,7 +27981,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 									default: B(() => [J(P(s.value.suite), 1)]),
 									_: 1
 								}),
-								K("span", uL, P(L(gF)(s.value.clientBytes)) + " sent · " + P(L(gF)(s.value.serverBytes)) + " received" + P(s.value.truncated ? " · retained prefix only" : ""), 1)
+								K("span", dL, P(L(_F)(s.value.clientBytes)) + " sent · " + P(L(_F)(s.value.serverBytes)) + " received" + P(s.value.truncated ? " · retained prefix only" : ""), 1)
 							]),
 							s.value.decoderNote ? (W(), hs(E, {
 								key: 0,
@@ -28006,7 +27996,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								key: t,
 								class: "v4h-exchange"
 							}, [
-								K("strong", dL, P(e.method) + " " + P(e.url), 1),
+								K("strong", fL, P(e.method) + " " + P(e.url), 1),
 								e.status ? (W(), hs(T, {
 									key: 0,
 									size: "x-small",
@@ -28016,11 +28006,11 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 									default: B(() => [J(P(e.status), 1)]),
 									_: 2
 								}, 1032, ["color"])) : Ts("", !0),
-								K("pre", fL, P(d(e.requestHeaders)), 1),
-								K("pre", pL, P(d(e.responseHeaders)), 1),
-								e.responseBody?.text ? (W(), G("pre", mL, P(e.responseBody.text), 1)) : Ts("", !0)
+								K("pre", pL, P(d(e.requestHeaders)), 1),
+								K("pre", mL, P(d(e.responseHeaders)), 1),
+								e.responseBody?.text ? (W(), G("pre", hL, P(e.responseBody.text), 1)) : Ts("", !0)
 							]))), 128)),
-							!s.value.exchanges.length && s.value.preview ? (W(), G("pre", hL, P(s.value.preview), 1)) : Ts("", !0)
+							!s.value.exchanges.length && s.value.preview ? (W(), G("pre", gL, P(s.value.preview), 1)) : Ts("", !0)
 						], 64)) : Ts("", !0)
 					])) : Ts("", !0),
 					q(O, {
@@ -28028,7 +28018,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						class: "mt-3"
 					}, {
 						default: B(() => [q(D, { title: "Metadata" }, {
-							text: B(() => [K("dl", gL, [(W(!0), G(U, null, fa(y.value, ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])]),
+							text: B(() => [K("dl", _L, [(W(!0), G(U, null, fa(y.value, ([e, t]) => (W(), G(U, { key: e }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])]),
 							_: 1
 						})]),
 						_: 1
@@ -28050,8 +28040,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						})]),
 						_: 1
 					}, 8, ["modelValue"])),
-					i.value ? Ts("", !0) : (W(), G("div", _L, [n[11] ||= K("h3", null, "Headers", -1), h.value.length ? (W(), G("dl", vL, [(W(!0), G(U, null, fa(h.value, ([e, t], n) => (W(), G(U, { key: n }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])) : (W(), G("p", yL, "No headers retained."))])),
-					K("div", bL, [
+					i.value ? Ts("", !0) : (W(), G("div", vL, [n[11] ||= K("h3", null, "Headers", -1), h.value.length ? (W(), G("dl", yL, [(W(!0), G(U, null, fa(h.value, ([e, t], n) => (W(), G(U, { key: n }, [K("dt", null, P(e), 1), K("dd", null, P(t), 1)], 64))), 128))])) : (W(), G("p", bL, "No headers retained."))])),
+					K("div", xL, [
 						K("h3", null, P(i.value ? "Packet payload" : "Body"), 1),
 						q(A, {
 							modelValue: o.value,
@@ -28101,8 +28091,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							_: 1
 						}, 8, ["disabled"])
 					]),
-					i.value ? Ts("", !0) : (W(), G("p", xL, P(L(gF)(f.value.capturedBytes)) + " retained / " + P(L(gF)(f.value.bytes)) + " transferred" + P(f.value.truncated ? " · truncated" : ""), 1)),
-					v.value ? (W(), G("pre", SL, P(v.value), 1)) : (W(), hs(E, {
+					i.value ? Ts("", !0) : (W(), G("p", SL, P(L(_F)(f.value.capturedBytes)) + " retained / " + P(L(_F)(f.value.bytes)) + " transferred" + P(f.value.truncated ? " · truncated" : ""), 1)),
+					v.value ? (W(), G("pre", CL, P(v.value), 1)) : (W(), hs(E, {
 						key: 7,
 						type: "info",
 						variant: "tonal",
@@ -28111,7 +28101,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						default: B(() => [J(P(b.value), 1)]),
 						_: 1
 					})),
-					K("div", CL, [q(C, {
+					K("div", wL, [q(C, {
 						size: "small",
 						"prepend-icon": L(bD),
 						onClick: n[6] ||= (e) => r("download")
@@ -28120,29 +28110,29 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])])
 				], 64)) : Ts("", !0)
-			], 8, ZI);
+			], 8, QI);
 		};
 	}
-}, TL = { class: "v4h-traffic" }, EL = {
+}, EL = { class: "v4h-traffic" }, DL = {
 	key: 0,
 	class: "v4h-cards"
-}, DL = ["onClick"], OL = { class: "v4h-stat-title" }, kL = { class: "v4h-muted" }, AL = { class: "v4h-toolbar" }, jL = { class: "v4h-kv" }, ML = { class: "v4h-mono" }, NL = {
+}, OL = ["onClick"], kL = { class: "v4h-stat-title" }, AL = { class: "v4h-muted" }, jL = { class: "v4h-toolbar" }, ML = { class: "v4h-kv" }, NL = { class: "v4h-mono" }, PL = {
 	class: "v4h-chips v4h-quick",
 	role: "group",
 	"aria-label": "Quick filters"
-}, PL = { class: "v4h-resultbar" }, FL = { class: "v4h-muted" }, IL = { class: "v4h-tablewrap" }, LL = ["title"], RL = { class: "v4h-day" }, zL = ["title"], BL = ["title", "onClick"], VL = ["title", "onClick"], HL = { class: "v4h-mono" }, UL = {
+}, FL = { class: "v4h-resultbar" }, IL = { class: "v4h-muted" }, LL = { class: "v4h-tablewrap" }, RL = ["title"], zL = { class: "v4h-day" }, BL = ["title"], VL = ["title", "onClick"], HL = ["title", "onClick"], UL = { class: "v4h-mono" }, WL = {
 	key: 1,
 	class: "v4h-muted"
-}, WL = {
+}, GL = {
 	key: 1,
 	class: "v4h-muted"
-}, GL = ["title"], KL = { class: "v4h-empty" }, qL = { class: "v4h-drawer" }, JL = { class: "v4h-drawer-head" }, YL = { class: "v4h-panel" }, XL = { class: "v4h-fields v4h-row2" }, ZL = { class: "v4h-panel" }, QL = { class: "v4h-chips v4h-wrap" }, $L = { class: "v4h-panel" }, eR = { class: "v4h-chips v4h-wrap" }, tR = { class: "v4h-actions" }, nR = {
+}, KL = ["title"], qL = { class: "v4h-empty" }, JL = { class: "v4h-drawer" }, YL = { class: "v4h-drawer-head" }, XL = { class: "v4h-panel" }, ZL = { class: "v4h-fields v4h-row2" }, QL = { class: "v4h-panel" }, $L = { class: "v4h-chips v4h-wrap" }, eR = { class: "v4h-panel" }, tR = { class: "v4h-chips v4h-wrap" }, nR = { class: "v4h-actions" }, rR = {
 	__name: "TrafficView",
 	setup(e) {
 		let t = iO.traffic, n = /* @__PURE__ */ F(t.query), r = /* @__PURE__ */ F(1), i = /* @__PURE__ */ F([{
 			key: "created_at",
 			order: "desc"
-		}]), a = /* @__PURE__ */ F([]), o = /* @__PURE__ */ F(0), s = /* @__PURE__ */ F(0), c = /* @__PURE__ */ F(!1), l = /* @__PURE__ */ F(!1), u = /* @__PURE__ */ F(""), d = /* @__PURE__ */ F(""), f = /* @__PURE__ */ F(""), p = /* @__PURE__ */ F(0), m = /* @__PURE__ */ F([]), h = /* @__PURE__ */ F(null), g = /* @__PURE__ */ F("packets"), _ = /* @__PURE__ */ F(!1), v = /* @__PURE__ */ F(!1), y = /* @__PURE__ */ F(""), b, x, S, C, w = 0, T = 0, E = !1, D = X(() => CF(n.value)), O = X(() => D.value.source || t.source), k = X(() => O.value === "packets"), ee = X(() => eF.find((e) => e.value === O.value)), A = X(() => wF(n.value)), te = {
+		}]), a = /* @__PURE__ */ F([]), o = /* @__PURE__ */ F(0), s = /* @__PURE__ */ F(0), c = /* @__PURE__ */ F(!1), l = /* @__PURE__ */ F(!1), u = /* @__PURE__ */ F(""), d = /* @__PURE__ */ F(""), f = /* @__PURE__ */ F(""), p = /* @__PURE__ */ F(0), m = /* @__PURE__ */ F([]), h = /* @__PURE__ */ F(null), g = /* @__PURE__ */ F("packets"), _ = /* @__PURE__ */ F(!1), v = /* @__PURE__ */ F(!1), y = /* @__PURE__ */ F(""), b, x, S, C, w = 0, T = 0, E = !1, D = X(() => wF(n.value)), O = X(() => D.value.source || t.source), k = X(() => O.value === "packets"), ee = X(() => tF.find((e) => e.value === O.value)), A = X(() => TF(n.value)), te = {
 			packets: "secondary",
 			mitm: "primary",
 			flows: "info",
@@ -28213,7 +28203,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 				id: "matching",
 				title: "Matching",
 				value: () => o.value.toLocaleString(),
-				sub: () => gF(s.value),
+				sub: () => _F(s.value),
 				query: "",
 				color: "primary"
 			},
@@ -28221,7 +28211,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 				id: "stored",
 				title: "Packets stored",
 				value: () => (oO.packets?.total ?? 0).toLocaleString(),
-				sub: () => gF(oO.packets?.totalBytes),
+				sub: () => _F(oO.packets?.totalBytes),
 				query: "in:packets",
 				color: "secondary"
 			},
@@ -28335,20 +28325,20 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		});
 		async function pe(e, t, n) {
 			if (e === "packets") {
-				let e = await qD("/api/packets?" + dF(t, 1, 200, [{
+				let e = await qD("/api/packets?" + fF(t, 1, 200, [{
 					key: "created_at",
 					order: "desc"
 				}]), void 0, n);
 				return {
-					rows: e.rows.map((e) => sF(e, "packets")),
+					rows: e.rows.map((e) => cF(e, "packets")),
 					message: e.message
 				};
 			}
-			return { rows: pF((await qD("/api/" + {
+			return { rows: mF((await qD("/api/" + {
 				mitm: "mitm-requests",
 				flows: "flows",
 				http: "requests"
-			}[e], void 0, n)).rows.map((t) => sF(t, e)), t) };
+			}[e], void 0, n)).rows.map((t) => cF(t, e)), t) };
 		}
 		async function me({ quiet: e = !1 } = {}) {
 			if (document.hidden) return;
@@ -28361,10 +28351,10 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						a.value = [], o.value = s.value = 0, y.value = "", d.value = "Raw packets have no HTTP status or TLS inspection outcome. Select MITM HTTP, TCP / TLS or Recent mix for these filters.";
 						return;
 					}
-					let n = await qD("/api/packets?" + dF(h, r.value, t.pageSize, i.value), void 0, S.signal);
+					let n = await qD("/api/packets?" + fF(h, r.value, t.pageSize, i.value), void 0, S.signal);
 					if (typeof n.total != "number") throw Error("Restart the panel once to load the updated history/filter API.");
 					if (l !== w) return;
-					e = n.rows.map((e) => sF(e, "packets")), c = n.total, u = n.totalBytes || 0, d.value = n.message || "";
+					e = n.rows.map((e) => cF(e, "packets")), c = n.total, u = n.totalBytes || 0, d.value = n.message || "";
 				} else {
 					let n = (O.value === "all" ? [
 						"packets",
@@ -28376,7 +28366,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					let o = a.filter((e) => e.status === "rejected" && e.reason?.name !== "AbortError");
 					if (o.length === a.length && o.length) throw o[0].reason;
 					o.length && (d.value = `${o.length} source(s) unavailable: ${o.map((e) => e.reason.message).join("; ")}`);
-					let s = mF(a.flatMap((e) => e.status === "fulfilled" ? e.value.rows : []), i.value);
+					let s = hF(a.flatMap((e) => e.status === "fulfilled" ? e.value.rows : []), i.value);
 					c = s.length, u = s.reduce((e, t) => e + t.length, 0), e = s.slice((r.value - 1) * t.pageSize, r.value * t.pageSize), d.value ||= a.map((e) => e.status === "fulfilled" && e.value.message).find(Boolean) || "";
 				}
 				let g = O.value + JSON.stringify(e);
@@ -28427,12 +28417,12 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		}
 		let ve = (e) => {
 			n.value = e;
-		}, ye = ([, e, t]) => DF(n.value, e, t), be = ([, e, t]) => ve(OF(n.value, e, t));
+		}, ye = ([, e, t]) => OF(n.value, e, t), be = ([, e, t]) => ve(kF(n.value, e, t));
 		function xe(e) {
-			ve(EF(n.value, "in", "")), t.source = e;
+			ve(DF(n.value, "in", "")), t.source = e;
 		}
 		function Se(e, t) {
-			e.src === "packets" ? ve(EF(n.value, "ip", t === "source" ? e.src_ip : e.dst_ip)) : t === "destination" && e.destination !== "—" ? ve(EF(n.value, "host", e.destination)) : e.client && ve(EF(n.value, "ip", e.client));
+			e.src === "packets" ? ve(DF(n.value, "ip", t === "source" ? e.src_ip : e.dst_ip)) : t === "destination" && e.destination !== "—" ? ve(DF(n.value, "host", e.destination)) : e.client && ve(DF(n.value, "ip", e.client));
 		}
 		let Ce = (e) => {
 			e.source && (t.source = e.source), ve(e.query);
@@ -28447,7 +28437,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			let r = URL.createObjectURL(new Blob([e], { type: t === "csv" ? "text/csv;charset=utf-8" : "application/json" })), i = document.createElement("a");
 			i.href = r, i.download = `${n}.${t}`, i.click(), setTimeout(() => URL.revokeObjectURL(r), 1e3);
 		}
-		let De = (e) => Ee(e === "csv" ? hF(ie.value) : JSON.stringify({
+		let De = (e) => Ee(e === "csv" ? gF(ie.value) : JSON.stringify({
 			source: O.value,
 			query: n.value,
 			exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -28499,18 +28489,18 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			clearInterval(b), clearTimeout(x), S?.abort(), C?.abort(), window.removeEventListener("keydown", Ae), document.removeEventListener("visibilitychange", Me);
 		}), (e, y) => {
 			let b = H("v-text-field"), S = H("v-icon"), C = H("v-btn"), w = H("v-card-text"), T = H("v-card"), E = H("v-menu"), k = H("v-btn-toggle"), j = H("v-checkbox-btn"), ce = H("v-list-item"), pe = H("v-list"), Ee = H("v-chip"), ke = H("v-alert"), Ae = H("v-data-table-server"), je = H("v-select"), Me = H("v-switch"), Ne = H("v-navigation-drawer");
-			return W(), G("div", TL, [
-				L(t).cards.length ? (W(), G("div", EL, [(W(!0), G(U, null, fa(le.filter((e) => L(t).cards.includes(e.id)), (e) => (W(), G("button", {
+			return W(), G("div", EL, [
+				L(t).cards.length ? (W(), G("div", DL, [(W(!0), G(U, null, fa(le.filter((e) => L(t).cards.includes(e.id)), (e) => (W(), G("button", {
 					key: e.id,
 					type: "button",
 					class: N(["v4h-stat", "tone-" + e.color]),
 					onClick: (t) => Ce(e)
 				}, [
-					K("span", OL, P(e.title), 1),
+					K("span", kL, P(e.title), 1),
 					K("strong", null, P(e.value()), 1),
-					K("span", kL, P(e.sub()), 1)
-				], 10, DL))), 128))])) : Ts("", !0),
-				K("div", AL, [
+					K("span", AL, P(e.sub()), 1)
+				], 10, OL))), 128))])) : Ts("", !0),
+				K("div", jL, [
 					q(b, {
 						modelValue: n.value,
 						"onUpdate:modelValue": y[0] ||= (e) => n.value = e,
@@ -28542,7 +28532,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							title: "Query syntax"
 						}, {
 							default: B(() => [q(w, null, {
-								default: B(() => [K("dl", jL, [(W(), G(U, null, fa(de, ([e, t]) => (W(), G(U, { key: e }, [K("dt", ML, P(e), 1), K("dd", null, P(t), 1)], 64))), 64))]), y[23] ||= K("p", { class: "v4h-muted" }, "Tokens combine with AND. Click cells, cards and quick filters to write them for you.", -1)]),
+								default: B(() => [K("dl", ML, [(W(), G(U, null, fa(de, ([e, t]) => (W(), G(U, { key: e }, [K("dt", NL, P(e), 1), K("dd", null, P(t), 1)], 64))), 64))]), y[23] ||= K("p", { class: "v4h-muted" }, "Tokens combine with AND. Click cells, cards and quick filters to write them for you.", -1)]),
 								_: 1
 							})]),
 							_: 1
@@ -28559,7 +28549,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						"aria-label": "Traffic source",
 						"onUpdate:modelValue": xe
 					}, {
-						default: B(() => [(W(!0), G(U, null, fa(L(eF), (e) => (W(), hs(C, {
+						default: B(() => [(W(!0), G(U, null, fa(L(tF), (e) => (W(), hs(C, {
 							key: e.value,
 							value: e.value,
 							size: "small"
@@ -28643,7 +28633,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])
 				]),
-				K("div", NL, [
+				K("div", PL, [
 					O.value === "all" ? (W(), hs(C, {
 						key: 0,
 						size: "x-small",
@@ -28673,7 +28663,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 						closable: "",
 						color: "primary",
 						variant: "outlined",
-						"onClick:close": (t) => ve(L(TF)(n.value, e.raw))
+						"onClick:close": (t) => ve(L(EF)(n.value, e.raw))
 					}, {
 						default: B(() => [J(P(e.neg ? "not " : "") + P(e.key) + ": " + P(e.value), 1)]),
 						_: 2
@@ -28718,18 +28708,18 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					default: B(() => [J(P(d.value), 1)]),
 					_: 1
 				})) : Ts("", !0),
-				K("div", PL, [
+				K("div", FL, [
 					K("span", { class: N(["v4h-live", { paused: l.value }]) }, null, 2),
 					K("strong", null, P(o.value.toLocaleString()), 1),
 					y[27] ||= J(" records", -1),
 					y[28] ||= K("span", { class: "v4h-sep" }, "/", -1),
-					K("strong", null, P(L(gF)(s.value)), 1),
-					K("span", FL, P(ee.value.hint) + " " + P(f.value ? `Updated ${f.value} · ${p.value} ms` : "") + P(l.value ? " · paused (capture continues)" : ""), 1)
+					K("strong", null, P(L(_F)(s.value)), 1),
+					K("span", IL, P(ee.value.hint) + " " + P(f.value ? `Updated ${f.value} · ${p.value} ms` : "") + P(l.value ? " · paused (capture continues)" : ""), 1)
 				]),
 				K("div", { class: N(["v4h-split", {
 					"with-detail": h.value || _.value,
 					wide: L(t).wide && (h.value || _.value)
-				}]) }, [K("div", IL, [q(Ae, {
+				}]) }, [K("div", LL, [q(Ae, {
 					modelValue: m.value,
 					"onUpdate:modelValue": y[9] ||= (e) => m.value = e,
 					page: r.value,
@@ -28761,7 +28751,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					"item.created_at": B(({ item: e }) => [K("span", {
 						class: "v4h-time",
 						title: e.dateLabel
-					}, P(e.clock), 9, LL), K("span", RL, P(e.day), 1)]),
+					}, P(e.clock), 9, RL), K("span", zL, P(e.day), 1)]),
 					"item.kind": B(({ item: e }) => [q(Ee, {
 						size: "x-small",
 						color: te[e.src],
@@ -28781,20 +28771,20 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					"item.host": B(({ item: e }) => [K("span", {
 						class: "v4h-mono",
 						title: e.host
-					}, P(e.host || "—"), 9, zL)]),
+					}, P(e.host || "—"), 9, BL)]),
 					"item.source": B(({ item: e }) => [K("button", {
 						type: "button",
 						class: "v4h-link v4h-mono",
 						title: "Filter " + e.source,
 						onClick: du((t) => Se(e, "source"), ["stop"])
-					}, P(e.source), 9, BL)]),
+					}, P(e.source), 9, VL)]),
 					"item.destination": B(({ item: e }) => [K("button", {
 						type: "button",
 						class: "v4h-link v4h-mono",
 						title: "Filter " + e.destination,
 						onClick: du((t) => Se(e, "destination"), ["stop"])
-					}, P(e.destination), 9, VL)]),
-					"item.length": B(({ item: e }) => [K("span", HL, P(L(gF)(e.length)), 1)]),
+					}, P(e.destination), 9, HL)]),
+					"item.length": B(({ item: e }) => [K("span", UL, P(L(_F)(e.length)), 1)]),
 					"item.status": B(({ item: e }) => [e.status ? (W(), hs(Ee, {
 						key: 0,
 						size: "x-small",
@@ -28803,7 +28793,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					}, {
 						default: B(() => [J(P(e.status), 1)]),
 						_: 2
-					}, 1032, ["color"])) : (W(), G("span", UL, "—"))]),
+					}, 1032, ["color"])) : (W(), G("span", WL, "—"))]),
 					"item.state": B(({ item: e }) => [e.state ? (W(), hs(Ee, {
 						key: 0,
 						size: "x-small",
@@ -28812,12 +28802,12 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					}, {
 						default: B(() => [J(P(e.state), 1)]),
 						_: 2
-					}, 1032, ["color"])) : (W(), G("span", WL, "—"))]),
+					}, 1032, ["color"])) : (W(), G("span", GL, "—"))]),
 					"item.summary": B(({ item: e }) => [K("span", {
 						class: "v4h-summary",
 						title: e.summary
-					}, P(e.summary), 9, GL)]),
-					"no-data": B(() => [K("div", KL, [
+					}, P(e.summary), 9, KL)]),
+					"no-data": B(() => [K("div", qL, [
 						K("strong", null, P(n.value ? "No traffic matches this query." : "No traffic records yet."), 1),
 						y[30] ||= K("p", null, "Start the listener on the map and connect a client. Raw packets appear as soon as capture writes them; decoded HTTP needs the MITM scope.", -1),
 						n.value ? (W(), hs(C, {
@@ -28840,7 +28830,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					"items-length",
 					"loading",
 					"density"
-				])]), h.value || _.value ? (W(), hs(wL, {
+				])]), h.value || _.value ? (W(), hs(TL, {
 					key: 0,
 					record: h.value,
 					busy: _.value,
@@ -28870,17 +28860,17 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 					width: "520",
 					class: "v4h-side"
 				}, {
-					default: B(() => [K("div", qL, [
-						K("header", JL, [y[32] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure traffic"), K("div", { class: "v4h-muted" }, "Table settings stay in this browser · server settings apply immediately")], -1), q(C, {
+					default: B(() => [K("div", JL, [
+						K("header", YL, [y[32] ||= K("div", { class: "v4h-grow" }, [K("h2", null, "Configure traffic"), K("div", { class: "v4h-muted" }, "Table settings stay in this browser · server settings apply immediately")], -1), q(C, {
 							variant: "text",
 							onClick: y[15] ||= (e) => v.value = !1
 						}, {
 							default: B(() => [...y[31] ||= [J("Close", -1)]]),
 							_: 1
 						})]),
-						K("section", YL, [
+						K("section", XL, [
 							y[33] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Table")], -1),
-							K("div", XL, [
+							K("div", ZL, [
 								q(je, {
 									modelValue: L(t).density,
 									"onUpdate:modelValue": y[16] ||= (e) => L(t).density = e,
@@ -28942,7 +28932,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 									modelValue: L(t).source,
 									"onUpdate:modelValue": y[19] ||= (e) => L(t).source = e,
 									label: "Default source",
-									items: L(eF).map((e) => ({
+									items: L(tF).map((e) => ({
 										title: e.title,
 										value: e.value
 									}))
@@ -28957,7 +28947,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								"hide-details": ""
 							}, null, 8, ["modelValue"])
 						]),
-						K("section", ZL, [y[34] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Columns")], -1), K("div", QL, [(W(), G(U, null, fa(ne, (e) => q(Ee, {
+						K("section", QL, [y[34] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Columns")], -1), K("div", $L, [(W(), G(U, null, fa(ne, (e) => q(Ee, {
 							key: e.key,
 							variant: L(t).columns.includes(e.key) ? "flat" : "tonal",
 							color: L(t).columns.includes(e.key) ? "primary" : void 0,
@@ -28970,7 +28960,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							"color",
 							"onClick"
 						])), 64))])]),
-						K("section", $L, [y[35] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Summary cards")], -1), K("div", eR, [(W(), G(U, null, fa(le, (e) => q(Ee, {
+						K("section", eR, [y[35] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Summary cards")], -1), K("div", tR, [(W(), G(U, null, fa(le, (e) => q(Ee, {
 							key: e.id,
 							variant: L(t).cards.includes(e.id) ? "flat" : "tonal",
 							color: L(t).cards.includes(e.id) ? "primary" : void 0,
@@ -28983,8 +28973,8 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							"color",
 							"onClick"
 						])), 64))])]),
-						q($F),
-						q($P, {
+						q(eI),
+						q(eF, {
 							group: "mitm",
 							fields: [
 								"domains",
@@ -28997,7 +28987,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							],
 							title: "What gets opened (MITM scope & retention)"
 						}),
-						q($P, {
+						q(eF, {
 							group: "web",
 							fields: [
 								"request_limit",
@@ -29006,7 +28996,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 							],
 							title: "Proxy retention & packet database"
 						}),
-						K("div", tR, [q(C, {
+						K("div", nR, [q(C, {
 							variant: "text",
 							onClick: y[21] ||= (e) => {
 								L(aO)("traffic"), n.value = "";
@@ -29021,19 +29011,19 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			]);
 		};
 	}
-}, rR = {
+}, iR = {
 	class: "v4h-path",
 	"aria-label": "Live traffic path"
-}, iR = { class: "v4h-path-stages" }, aR = ["title"], oR = { class: "v4h-path-message" }, sR = {
+}, aR = { class: "v4h-path-stages" }, oR = ["title"], sR = { class: "v4h-path-message" }, cR = {
 	__name: "TrafficHealth",
 	setup(e) {
-		let t = X(() => jP(oO, oO.now));
+		let t = X(() => MP(oO, oO.now));
 		return (e, n) => {
 			let r = H("v-btn");
-			return W(), G("section", rR, [K("div", iR, [(W(!0), G(U, null, fa(t.value.stages, (e) => (W(), G("span", {
+			return W(), G("section", iR, [K("div", aR, [(W(!0), G(U, null, fa(t.value.stages, (e) => (W(), G("span", {
 				key: e.label,
 				title: e.note
-			}, [K("i", { class: N(["v4h-dot", e.status]) }, null, 2), J(P(e.label), 1)], 8, aR))), 128))]), K("div", oR, [K("span", null, P(t.value.message), 1), q(r, {
+			}, [K("i", { class: N(["v4h-dot", e.status]) }, null, 2), J(P(e.label), 1)], 8, oR))), 128))]), K("div", sR, [K("span", null, P(t.value.message), 1), q(r, {
 				size: "x-small",
 				variant: "text",
 				onClick: n[0] ||= (e) => L($D)(t.value.node)
@@ -29043,7 +29033,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			})])]);
 		};
 	}
-}, cR = { class: "v4h-pills" }, lR = { class: "v4h-pill" }, uR = { class: "v4h-pill" }, dR = { class: "v4h-pill" }, fR = ["title"], pR = {
+}, lR = { class: "v4h-pills" }, uR = { class: "v4h-pill" }, dR = { class: "v4h-pill" }, fR = { class: "v4h-pill" }, pR = ["title"], mR = {
 	__name: "App",
 	setup(e) {
 		let t = X(() => oO.state?.services?.vpn), n = X(() => oO.state?.services?.mitm), r = X(() => (t.value?.peers || []).filter((e) => e.online).length), i = X(() => oO.state ? oO.state.initialized ? t.value.running || t.value.external ? ["Listener running", "on"] : ["Listener stopped", "off"] : ["Not initialized", "warn"] : ["Connecting…", "idle"]);
@@ -29084,23 +29074,23 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 								_: 1
 							}, 8, ["modelValue"]),
 							q(s),
-							K("div", cR, [
-								K("span", lR, [K("i", { class: N(["v4h-dot", i.value[1]]) }, null, 2), J(P(i.value[0]), 1)]),
-								K("span", uR, [K("i", { class: N(["v4h-dot", n.value?.running ? "on" : "off"]) }, null, 2), J("MITM " + P(n.value?.running ? "on" : "off"), 1)]),
-								K("span", dR, [K("i", { class: N(["v4h-dot", r.value ? "on" : "idle"]) }, null, 2), J(P(r.value) + " peer" + P(r.value === 1 ? "" : "s") + " online", 1)]),
+							K("div", lR, [
+								K("span", uR, [K("i", { class: N(["v4h-dot", i.value[1]]) }, null, 2), J(P(i.value[0]), 1)]),
+								K("span", dR, [K("i", { class: N(["v4h-dot", n.value?.running ? "on" : "off"]) }, null, 2), J("MITM " + P(n.value?.running ? "on" : "off"), 1)]),
+								K("span", fR, [K("i", { class: N(["v4h-dot", r.value ? "on" : "idle"]) }, null, 2), J(P(r.value) + " peer" + P(r.value === 1 ? "" : "s") + " online", 1)]),
 								K("span", {
 									class: "v4h-pill v4h-pill-wide",
 									title: L(oO).state?.web?.limits
-								}, P(L(oO).state?.web?.transport || "—"), 9, fR)
+								}, P(L(oO).state?.web?.transport || "—"), 9, pR)
 							])
 						]),
 						_: 1
 					}),
 					q(l, { class: "v4h-main" }, {
 						default: B(() => [
-							q(sR),
-							hr(q(XI, null, null, 512), [[Hc, L(XD) === "map"]]),
-							L(XD) === "traffic" ? (W(), hs(nR, { key: 0 })) : Ts("", !0)
+							q(cR),
+							hr(q(ZI, null, null, 512), [[Hc, L(XD) === "map"]]),
+							L(XD) === "traffic" ? (W(), hs(rR, { key: 0 })) : Ts("", !0)
 						]),
 						_: 1
 					}),
@@ -29127,7 +29117,7 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 			});
 		};
 	}
-}, mR = A_({
+}, hR = A_({
 	components: {
 		VApp: N_,
 		VAppBar: Lv,
@@ -29206,4 +29196,4 @@ var AF = { class: "v4h-panel" }, jF = { class: "v4h-panel-head" }, MF = { class:
 		}
 	}
 });
-xu(pR).use(mR).mount("#app");
+xu(mR).use(hR).mount("#app");

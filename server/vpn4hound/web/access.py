@@ -160,9 +160,12 @@ class Access:
     # --- audit
     def audit(self, session, action: str, target: str, status: int, reason: str = "") -> None:
         """Append-only NDJSON (0600, 1 MiB x 3). Never includes query strings, bodies, tokens or cookies."""
+        # Import lazily so the authorization layer remains usable on its own.
+        # Only a content hash is logged; configuration and secrets never are.
+        from ..snapshots import current_version
         line = json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "actor": session.get("id") if session else None,
                            "role": session.get("role") if session else None, "action": action, "target": target,
-                           "result": status, "reason": reason}) + "\n"
+                           "result": status, "reason": reason, "configVersion": current_version()}) + "\n"
         with self.lock:
             self.audit_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             if self.audit_path.exists() and self.audit_path.stat().st_size > 1024 * 1024:

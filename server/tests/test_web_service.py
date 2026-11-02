@@ -231,7 +231,7 @@ def test_inspector_assets_security_and_public_ca(lab, certificates):
         assert status == 200 and b"PRIVATE KEY" not in pem
         assert x509.load_pem_x509_certificate(pem).serial_number == certificates[0].cert.serial_number
         data = json.loads(web_request(ui, "/api/status")[2])
-        assert data["transport"] == "direct (no VPN)" and data["vpnVerified"] is False
+        assert data["transport"] == "host network (routing unverified)" and data["vpnVerified"] is False
 
 
 def test_fetch_api_records_real_response_as_text_not_executable_html(lab):
@@ -243,7 +243,7 @@ def test_fetch_api_records_real_response_as_text_not_executable_html(lab):
         row = captured(proxy)
         assert "<script>" in row["responseBody"]["text"]
         assert web_request(ui, "/api/clear", method="POST", body="{}", headers={"Content-Type": "text/plain"})[0] == 415
-        assert web_request(ui, "/api/clear", method="POST", body="{}", headers={"Content-Type": "application/json"})[0] == 200
+        assert web_request(ui, "/api/clear", method="POST", body=json.dumps({"confirm": "clear"}), headers={"Content-Type": "application/json"})[0] == 200
         assert proxy.captures.rows() == []
 
 

@@ -14,7 +14,7 @@ export const LAYERS = [
 
 // Legend colours of the original diagram: blue VPN, teal internal IP, orange inspection, purple data, grey control.
 export const KINDS = {
-  vpn: {title: 'Encrypted VPN', color: '#3b9bff'}, ip: {title: 'Internal IP', color: '#19c9b2'},
+  vpn: {title: 'Encrypted VPN', color: '#3b9bff'}, ip: {title: 'IP traffic', color: '#19c9b2'},
   inspect: {title: 'HTTP/TLS inspection', color: '#ff8f3f'}, data: {title: 'Data', color: '#a47bff'},
   control: {title: 'Control / config', color: '#8a97a6'},
 };
@@ -32,7 +32,7 @@ export const NODES = [
     panels: [{t: 'peers'}, {t: 'form', group: 'server', fields: ['client_dns'], title: 'Default client DNS'}]},
   {id: '03', title: 'VPN UDP listener', sub: 'Authenticates and opens the tunnel', icon: mdiServerNetwork, layer: 1, host: 'server', x: 670, y: 215,
     panels: [{t: 'service', name: 'vpn'}, {t: 'form', group: 'server', fields: ['listen', 'subnet'], title: 'Listener'}, {t: 'peerstatus'}]},
-  {id: '04', title: 'Server TUN', sub: 'IPv4 interface · private network', icon: mdiSitemap, layer: 1, host: 'server', x: 950, y: 215,
+  {id: '04', title: 'Server TUN', sub: 'IPv4/IPv6 interface · private network', icon: mdiSitemap, layer: 1, host: 'server', x: 950, y: 215,
     panels: [{t: 'info', title: 'Isolated network', rows: ({state}) => [['Namespace', state?.services?.vpn?.networkNamespace || 'starts with the listener'], ['Server IP', state?.server?.server_ip || '—'], ['Host routing', 'unchanged']]}, {t: 'form', group: 'server', fields: ['iface', 'mtu'], title: 'Tunnel interface'}]},
   {id: '05', title: 'Transparent MITM', sub: 'HTTP/TLS inspection · optional', icon: mdiMagnify, layer: 1, host: 'server', x: 1240, y: 140,
     panels: [{t: 'service', name: 'mitm'}, {t: 'preset'}, {t: 'form', group: 'mitm', fields: ['domains', 'all_domains', 'bypass_domains', 'all_tcp', 'port', 'upstream_cafile'], title: 'TLS scope'}, {t: 'open', label: 'Open decoded HTTP', source: 'mitm'}]},
@@ -61,13 +61,13 @@ export const NODES = [
 export const HOST_TAG = {client: 'CLIENT', server: 'SERVER', internet: 'INTERNET'};
 
 export const EDGES = [
-  {from: '01', to: '02', kind: 'vpn', label: 'client traffic'},
+  {from: '01', to: '02', kind: 'ip', label: 'client traffic'},
   {from: '02', to: '03', kind: 'vpn', label: 'Encrypted VPN · UDP 51821', both: true},
   {from: '03', to: '04', kind: 'ip', label: 'internal IP packets'},
   {from: '04', to: '05', kind: 'inspect', label: 'selected TCP'},
   {from: '04', to: '06', kind: 'ip', label: 'rest of the traffic'},
   {from: '05', to: '06', kind: 'inspect'},
-  {from: '06', to: '07', kind: 'vpn', label: 'to the destination', both: true},
+  {from: '06', to: '07', kind: 'ip', label: 'IP egress; app encryption may remain', both: true},
   {from: '04', to: '08', kind: 'ip', label: 'internal IP traffic (mirror)'},
   {from: '08', to: '09', kind: 'ip', label: 'copy'},
   {from: '09', to: '10', kind: 'ip', label: 'transported IPv4'},
@@ -83,9 +83,9 @@ export const EDGES = [
   {from: '13', to: '05', kind: 'control'},
   {from: '14', to: '01', kind: 'control', label: 'public CA · explicit trust'},
   {from: '14', to: '02', kind: 'control', label: 'peer.json'},
-  {from: '01', to: '15', kind: 'control', label: 'browser proxy (optional)'},
+  {from: '01', to: '15', kind: 'inspect', label: 'browser proxy (optional)'},
   {from: '15', to: '13', kind: 'inspect', label: 'HTTP captures in memory'},
-  {from: '15', to: '07', kind: 'vpn', label: 'destination connection (proxy)', both: true, route: 'hv'},
+  {from: '15', to: '07', kind: 'ip', label: 'proxy upstream via host routing', both: true, route: 'hv'},
 ];
 
 // Live status of each node derived from the shared snapshots; null snapshots read as "unknown".

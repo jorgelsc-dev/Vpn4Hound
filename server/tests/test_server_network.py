@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import json
 import os
 import signal
+import socket
 import time
 
 import pytest
@@ -21,7 +22,7 @@ def server_config(tmp_path, monkeypatch):
 
 @pytest.fixture
 def simulation(monkeypatch):
-    state = {"scope": "host", "events": [], "closed": [], "routes": [{"dst": "default", "dev": "eth-test"}, {"dst": "192.0.2.0/24", "dev": "eth-test"}], "fail": None}
+    state = {"scope": "host", "events": [], "closed": [], "routes": [{"dst": "default", "dev": "eth-test"}, {"dst": "192.0.2.0/24", "dev": "eth-test"}], "routes6": [], "fail": None}
     monkeypatch.setattr(network.secrets, "token_hex", lambda _length: "aabbccdd")
     @contextmanager
     def isolated(name):
@@ -36,6 +37,8 @@ def simulation(monkeypatch):
         state["events"].append((state["scope"], args))
         if args == ("ip", "-j", "-4", "route", "show", "table", "all"):
             return json.dumps(state["routes"])
+        if args == ("ip", "-j", "-6", "route", "show", "table", "all"):
+            return json.dumps(state["routes6"])
         if args[:3] == ("ip", "link", "add") and state["fail"] == "existing-link":
             raise RuntimeError("simulated link already exists")
         return ""
@@ -116,6 +119,27 @@ def test_transit_subnet_avoids_existing_host_routes(server_config, simulation):
     assert all(args[:2] != ("ip", "netns") for _scope, args in simulation["events"])
 
 
+def test_dual_stack_network_assigns_both_veth_ends_and_separate_nat_uplinks(server_config, simulation, monkeypatch):
+    server_config.update({"subnet6": "fd00:77::/64", "server_ip6": "fd00:77::1"})
+    base_nat = network.Nat
+    class DualNat(base_nat):
+        def __init__(self, interface, subnet, wan=None, subnet6=None, wan6=None):
+            super().__init__(interface, subnet, wan)
+            self.subnet6, self.wan6 = subnet6, wan6 or wan or "eth6-test"
+    monkeypatch.setattr(network, "Nat", DualNat)
+    backend = network.ServerNetwork(server_config)
+    assert backend.up() == (700, 701)
+    assert backend.transit6 == network.transit6_network(server_config)
+    assert ("host", ("ip", "addr", "add", f"{backend.transit6[1]}/126", "dev", backend.host_link)) in simulation["events"]
+    assert (backend.name, ("ip", "-6", "addr", "add", f"{backend.transit6[2]}/126", "dev", backend.peer_link)) in simulation["events"]
+    assert (backend.name, ("ip", "-6", "route", "add", "default", "via", str(backend.transit6[1]), "dev", backend.peer_link)) in simulation["events"]
+    assert backend.host_nat.subnet6 == str(backend.transit6)
+    assert backend.inner_nat.subnet6 == server_config["subnet6"]
+    assert backend.details()["ipv6"] == {"configured": True, "egress": "nat66", "wan": "eth6-test",
+                                         "transitSubnet": str(backend.transit6), "reason": ""}
+    backend.close()
+
+
 def test_namespace_context_restores_the_original_thread_network(monkeypatch):
     calls = []
     monkeypatch.setattr(network.os, "open", lambda path, _flags: 900 if str(path) == "/proc/self/ns/net" else 901)
@@ -161,6 +185,47 @@ def test_gateway_nat_is_scoped_and_does_not_install_client_routes(tmp_path, monk
     assert len(calls) == before
 
 
+def test_gateway_nat_uses_independent_ipv4_and_ipv6_uplinks(tmp_path, monkeypatch):
+    forwarding4, forwarding6 = tmp_path / "ip_forward", tmp_path / "ipv6_forwarding"
+    forwarding4.write_text("0")
+    forwarding6.write_text("0")
+    monkeypatch.setattr(nat, "FWD", str(forwarding4))
+    monkeypatch.setattr(nat, "FWD6", str(forwarding6))
+    calls = []
+    monkeypatch.setattr(nat, "sh", lambda *args, **_kwargs: calls.append(args) or "")
+    gateway = nat.Nat("v4hhaabbccdd", "172.31.252.0/30", wan="eth4-test",
+                      subnet6="fd00:ffff:fc00::/126", wan6="eth6-test")
+    gateway.up()
+    ipv4 = [args for args in calls if args[0] == "iptables"]
+    ipv6 = [args for args in calls if args[0] == "ip6tables"]
+    assert ipv4 and all("eth4-test" in args and "eth6-test" not in args for args in ipv4)
+    assert ipv6 and all("eth6-test" in args and "eth4-test" not in args for args in ipv6)
+    assert forwarding4.read_text() == forwarding6.read_text() == "1"
+    gateway.down()
+    assert forwarding4.read_text() == forwarding6.read_text() == "0"
+
+
+def test_missing_ipv6_uplink_degrades_without_blocking_ipv4_nat(tmp_path, monkeypatch):
+    forwarding4, forwarding6 = tmp_path / "ip_forward", tmp_path / "ipv6_forwarding"
+    forwarding4.write_text("0")
+    forwarding6.write_text("0")
+    monkeypatch.setattr(nat, "FWD", str(forwarding4))
+    monkeypatch.setattr(nat, "FWD6", str(forwarding6))
+    def uplink(family=4):
+        if family == 6:
+            raise ValueError("no IPv6 route")
+        return "eth4-test"
+    monkeypatch.setattr(nat, "default_iface", uplink)
+    calls = []
+    monkeypatch.setattr(nat, "sh", lambda *args, **_kwargs: calls.append(args) or "")
+    gateway = nat.Nat("v4hhaabbccdd", "172.31.252.0/30", subnet6="fd00:ffff:fc00::/126")
+    gateway.up()
+    assert gateway.wan == "eth4-test" and gateway.wan6 is None and gateway.ipv6_error == "no IPv6 route"
+    assert forwarding4.read_text() == "1" and forwarding6.read_text() == "0"
+    assert calls and all(args[0] == "iptables" for args in calls)
+    gateway.down()
+
+
 def test_server_udp_listener_stays_on_host_while_devices_use_backend(server_config, monkeypatch):
     events = []
     class Socket:
@@ -185,6 +250,35 @@ def test_server_udp_listener_stays_on_host_while_devices_use_backend(server_conf
     monkeypatch.setattr(server.Server, "loop", loop)
     server.serve(server_config)
     assert events == [("listen", ("0.0.0.0", 51821)), ("isolated-devices",), ("capture", Backend.name), ("backend-close",), ("socket-close",)]
+
+
+def test_server_can_bind_dual_stack_udp_listener(server_config, monkeypatch):
+    server_config["listen"] = "[::]:51821"
+    events = []
+    class Socket:
+        def setsockopt(self, level, option, value): events.append(("option", level, option, value))
+        def bind(self, address): events.append(("listen", address))
+        def setblocking(self, value): pass
+        def close(self): events.append(("socket-close",))
+    class Backend:
+        name = "v4hs-aabbccdd"
+        def __init__(self, _cfg): pass
+        def up(self): return 700, 701
+        def close(self): events.append(("backend-close",))
+        def details(self): return {}
+    families = []
+    monkeypatch.setattr(server.socket, "socket", lambda family, kind: (families.append((family, kind)), Socket())[1])
+    monkeypatch.setattr(server.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(server.signal, "signal", lambda *_args: None)
+    monkeypatch.setenv("SNIFF4HOUND_DESKTOP", "0")
+    monkeypatch.setattr(server, "ServerNetwork", Backend)
+    monkeypatch.setattr(server, "start_capture", lambda *_args: None)
+    monkeypatch.setattr(server.Server, "loop", lambda *_args, **_kwargs: None)
+    server.serve(server_config)
+    assert families == [(socket.AF_INET6, socket.SOCK_DGRAM)]
+    assert ("listen", ("::", 51821)) in events
+    assert ("option", socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0) in events
+    assert ("option", socket.IPPROTO_IPV6, server.IPV6_RECVPKTINFO, 1) in events
 
 
 def test_mitm_rules_and_listener_are_created_only_inside_server_namespace(server_config, monkeypatch):

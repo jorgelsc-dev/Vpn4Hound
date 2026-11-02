@@ -42,6 +42,18 @@ def _digest(hashes: dict) -> str:
     return _sha(json.dumps(hashes, sort_keys=True).encode())
 
 
+def current_version() -> str | None:
+    """Content-addressed version of the live, snapshot-managed configuration.
+
+    The value is safe for audit logs: it contains no configuration data and
+    changes whenever a managed file changes.
+    """
+    files = _current()
+    if not files:
+        return None
+    return _digest({name: _sha(data) for name, data in files.items()})
+
+
 def _write_private(path: Path, data: bytes) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as f:

@@ -1,4 +1,9 @@
 // Processes/handshakes alone do not prove application routing or TLS inspection.
+export function sameHostPeer(state) {
+  const own = state?.endpointHint?.suggestedHost;
+  return (state?.services?.vpn?.peers || []).some(peer => peer.online && (peer.endpoint === own || peer.endpoint === '127.0.0.1'));
+}
+
 export function routeHealth(diag, now = Date.now()) {
   const age = now - Date.parse(diag?.time);
   if (!diag?.server?.fresh || !Number.isFinite(age) || age < 0 || age >= 25000) return {fresh: false, status: 'idle', metric: 'No current routing evidence'};

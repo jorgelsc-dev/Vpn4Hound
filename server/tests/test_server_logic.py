@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from vpn4hound.tunnel import config, crypto
-from vpn4hound.tunnel.server import Server, invoking_user, IP_PKTINFO
+from vpn4hound.tunnel.server import Server, invoking_user, IP_PKTINFO, IPV6_PKTINFO
 
 
 class WirePeer:
@@ -221,6 +221,38 @@ def test_transport_preserves_received_source_and_physical_interface(interface, e
     packet, address, selected = srv._receive_udp()
     assert packet == b"fixture" and address == ("192.0.2.2", 5555)
     assert struct.unpack("=I4s4s", selected) == (expected, socket.inet_aton("192.0.2.1"), bytes(4))
+
+
+@pytest.mark.parametrize("interface,expected", [(1, 0), (7, 7)])
+def test_ipv6_transport_preserves_received_source_and_physical_interface(interface, expected):
+    local = socket.inet_pton(socket.AF_INET6, "2001:db8::1")
+    route = struct.pack("=16sI", local, interface)
+    srv = object.__new__(Server)
+    srv.loopback_index = 1
+    srv.sock = SimpleNamespace(recvmsg=lambda *_: (b"fixture", [(socket.IPPROTO_IPV6, IPV6_PKTINFO, route)], 0,
+                                                                ("2001:db8::2", 5555, 0, 0)))
+    packet, address, selected = srv._receive_udp()
+    assert packet == b"fixture" and address[:2] == ("2001:db8::2", 5555)
+    assert selected[:2] == (socket.IPPROTO_IPV6, IPV6_PKTINFO)
+    assert struct.unpack("=16sI", selected[2]) == (local, expected)
+
+
+def test_ipv6_authenticated_route_is_used_for_reply(tmp_path, monkeypatch):
+    srv, cli, server_sock, client_sock, read_fd = setup(tmp_path, monkeypatch)
+    messages = []
+    server_sock.sendmsg = lambda buffers, ancillary, flags, address: (messages.append((ancillary, address)),
+                                                                      server_sock.out.append((buffers[0], address)))
+    route = (socket.IPPROTO_IPV6, IPV6_PKTINFO,
+             struct.pack("=16sI", socket.inet_pton(socket.AF_INET6, "2001:db8::1"), 4))
+    endpoint = ("2001:db8::2", 5555, 0, 0)
+    try:
+        cli.start_handshake()
+        srv.on_udp(client_sock.out[-1][0], endpoint, route)
+        cli.on_udp(server_sock.out[-1][0])
+        assert messages[-1] == ([route], endpoint)
+    finally:
+        os.close(read_fd)
+        os.close(srv.tun_fd)
 
 
 @pytest.mark.parametrize("flags,ancillary", [(socket.MSG_CTRUNC, []), (socket.MSG_TRUNC, []), (0, [])])

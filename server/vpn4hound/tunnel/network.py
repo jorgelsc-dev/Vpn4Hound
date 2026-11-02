@@ -66,28 +66,48 @@ def transit_network(cfg):
     raise ValueError("No unused transit subnet is available for the isolated server.")
 
 
+def transit6_network(cfg):
+    occupied = [ipaddress.IPv6Network(cfg["subnet6"])]
+    routes = json.loads(tun.sh("ip", "-j", "-6", "route", "show", "table", "all") or "[]")
+    for route in routes:
+        destination = route.get("dst", "default")
+        if destination != "default":
+            occupied.append(ipaddress.IPv6Network(destination, strict=False))
+    pool = ipaddress.IPv6Network("fd00:ffff:fc00::/48")
+    for candidate in pool.subnets(new_prefix=126):
+        if not any(candidate.overlaps(network) for network in occupied):
+            return candidate
+    raise ValueError("No unused IPv6 transit subnet is available for the isolated server.")
+
+
 class ServerNetwork:
     def __init__(self, cfg):
         self.cfg = cfg
         suffix = secrets.token_hex(4)
         self.name, self.host_link, self.peer_link = "v4hs-" + suffix, "v4hh" + suffix, "v4hp" + suffix
         self.transit = None
+        self.transit6 = None
         self.host_nat = self.inner_nat = None
         self.created_namespace = self.created_link = False
         self.tun_fd = self.mirror_fd = None
 
     def details(self):
+        ipv6_ready = bool(self.cfg.get("subnet6") and self.host_nat and self.host_nat.wan6)
         return {"wan": self.host_nat.wan if self.host_nat else None, "hostLink": self.host_link,
                 "transitSubnet": str(self.transit) if self.transit else None, "routeTable": "main",
                 "ipv6": {"configured": bool(self.cfg.get("subnet6")),
-                         "egress": "unsupported" if self.cfg.get("subnet6") else "disabled",
-                         "reason": "upstream IPv6 adapter is not available" if self.cfg.get("subnet6") else "not configured"}}
+                         "egress": "nat66" if ipv6_ready else "unsupported" if self.cfg.get("subnet6") else "disabled",
+                         "wan": self.host_nat.wan6 if self.host_nat and self.cfg.get("subnet6") else None,
+                         "transitSubnet": str(self.transit6) if self.transit6 else None,
+                         "reason": "" if ipv6_ready else getattr(self.host_nat, "ipv6_error", "IPv6 uplink unavailable") if self.cfg.get("subnet6") else "not configured"}}
 
     def up(self):
         network = ipaddress.IPv4Network(self.cfg["subnet"])
         if network.prefixlen == 0 or network.num_addresses < 4 or self.cfg["server_ip"] != str(network[1]):
             raise ValueError("Invalid server subnet/address.")
         self.transit = transit_network(self.cfg)
+        if self.cfg.get("subnet6"):
+            self.transit6 = transit6_network(self.cfg)
         addresses = [f"{self.cfg['server_ip']}/{network.prefixlen}"]
         if self.cfg.get("subnet6"):
             network6 = ipaddress.IPv6Network(self.cfg["subnet6"])
@@ -97,7 +117,8 @@ class ServerNetwork:
         # Resolve the existing WAN before creating virtual links. This is a
         # read-only lookup; no host route, rule, resolver or connection profile
         # is replaced. A connected /30 is added only for this private veth.
-        self.host_nat = Nat(self.host_link, str(self.transit))
+        host_nat_args = {"subnet6": str(self.transit6)} if self.transit6 else {}
+        self.host_nat = Nat(self.host_link, str(self.transit), **host_nat_args)
         try:
             tun.sh("ip", "netns", "add", self.name)
             self.created_namespace = True
@@ -105,15 +126,23 @@ class ServerNetwork:
             self.created_link = True
             tun.sh("ip", "link", "set", self.peer_link, "netns", self.name)
             tun.sh("ip", "addr", "add", f"{self.transit[1]}/30", "dev", self.host_link)
+            if self.transit6:
+                tun.sh("ip", "addr", "add", f"{self.transit6[1]}/126", "dev", self.host_link)
             tun.sh("ip", "link", "set", self.host_link, "up")
             with namespace(self.name):
                 tun.sh("ip", "link", "set", "lo", "up")
                 tun.sh("ip", "addr", "add", f"{self.transit[2]}/30", "dev", self.peer_link)
+                if self.transit6:
+                    tun.sh("ip", "-6", "addr", "add", f"{self.transit6[2]}/126", "dev", self.peer_link)
                 tun.sh("ip", "link", "set", self.peer_link, "up")
                 tun.sh("ip", "route", "add", "default", "via", str(self.transit[1]), "dev", self.peer_link)
+                if self.transit6:
+                    tun.sh("ip", "-6", "route", "add", "default", "via", str(self.transit6[1]), "dev", self.peer_link)
                 self.tun_fd = tun.open_tun(self.cfg["iface"], addresses, self.cfg["mtu"])
                 self.mirror_fd = tun.open_mirror(self.cfg["mirror"])
-                self.inner_nat = Nat(self.cfg["iface"], self.cfg["subnet"], wan=self.peer_link)
+                inner_nat_args = {"subnet6": self.cfg["subnet6"], "wan6": self.peer_link} if self.cfg.get("subnet6") else {}
+                self.inner_nat = Nat(self.cfg["iface"], self.cfg["subnet"], wan=self.peer_link,
+                                     **inner_nat_args)
                 self.inner_nat.up()
             self.host_nat.up()
         except BaseException:

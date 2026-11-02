@@ -100,20 +100,41 @@ def validate_client(client: dict) -> dict:
     return client
 
 
+def split_endpoint(endpoint: str) -> tuple[str, int]:
+    """Split a DNS/IPv4 endpoint or a bracketed IPv6 endpoint."""
+    if not isinstance(endpoint, str):
+        raise ValueError
+    if endpoint.startswith("["):
+        match = re.fullmatch(r"\[([^]]+)]:(\d{1,5})", endpoint)
+        if not match:
+            raise ValueError
+        host, raw_port = match.groups()
+        if ipaddress.ip_address(host).version != 6:
+            raise ValueError
+    else:
+        host, raw_port = endpoint.rsplit(":", 1)
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", host):
+            raise ValueError
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        raise ValueError
+    return host, port
+
+
 def validate_endpoint(endpoint: str, *, allow_unspecified: bool = False) -> str:
     try:
-        host, port = endpoint.rsplit(":", 1)
-        if (not re.fullmatch(r"[a-zA-Z0-9._-]+", host) or (host == "0.0.0.0" and not allow_unspecified)
-                or not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
+        host, _port = split_endpoint(endpoint)
+        if host in ("0.0.0.0", "::") and not allow_unspecified:
             raise ValueError
     except (AttributeError, TypeError, ValueError):
-        raise ValueError("Use server IP/domain:UDP-port, e.g. 192.168.1.50:51821. No http:// or 0.0.0.0.") from None
+        raise ValueError("Use server IP/domain:UDP-port or [IPv6]:UDP-port, e.g. 192.168.1.50:51821 or [2001:db8::1]:51821. No http:// or unspecified address.") from None
     return endpoint
 
 
 def list_peers() -> list[dict]:
     """Only public peer identifiers, suitable for the interactive selector."""
-    return [{"name": validate_peer_name(peer["name"]), "ip": str(ipaddress.IPv4Address(peer["ip"]))}
+    return [{"name": validate_peer_name(peer["name"]), "ip": str(ipaddress.IPv4Address(peer["ip"])),
+             **({"ip6": str(ipaddress.IPv6Address(peer["ip6"]))} if peer.get("ip6") else {})}
             for peer in load()["peers"]]
 
 

@@ -315,6 +315,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 return self._reply(400, {"error": str(exc)})
         if self.path == "/api/clear":
+            if data.keys() - {"confirm"} or data.get("confirm") != "clear":
+                return self._reply(400, {"error": 'Confirm with {"confirm": "clear"}.'})
             self.server.captures.clear()
             return self._reply(200, {"ok": True})
         if self.path != "/api/fetch":

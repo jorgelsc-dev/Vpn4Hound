@@ -29,7 +29,12 @@ const stateText = name => { const service = serviceState(name); return !service 
 const service = (name, action) => act(`/api/manage/services/${name}/${action}`);
 const initialize = () => act('/api/manage/init', {listen: init.listen.trim(), subnet: init.subnet.trim()});
 async function loadStore() { try { store.value = await api('/api/manage/datastore'); } catch (error) { notify(error.message, 'error'); } }
-async function clearMemory() { await api('/api/clear', {}); notify('HTTP memory cleared. The packet database is unchanged.', 'success'); loadStore(); }
+async function clearMemory() {
+  if (!window.confirm('Clear all in-memory HTTP proxy captures? Packet history on disk is unchanged.')) return;
+  await api('/api/clear', {confirm: 'clear'});
+  notify('HTTP memory cleared. The packet database is unchanged.', 'success');
+  loadStore();
+}
 async function fetchSample() {
   fetching.value = true;
   try {

@@ -1,9 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pathHealth, routeHealth } from '../src/health.js';
+import { pathHealth, routeHealth, sameHostPeer } from '../src/health.js';
 const now = Date.now();
 const state = {initialized: true, services: {vpn: {running: true}}, mitm: {all_domains: true}};
 const diag = {time: new Date(now).toISOString(), server: {fresh: true, rx: 1000, tx: 2000, counters: {tcpSynAck: 4}}, capture: {running: true}, checks: []};
+test('a profile pointing at the server does not prove a same-PC client', () => {
+  const s = {endpointHint: {suggestedHost: '192.0.2.1'}, peers: [{endpoint: '192.0.2.1:51821'}], services: {vpn: {peers: [{online: true, endpoint: '192.0.2.2'}]}}};
+  assert.equal(sameHostPeer(s), false);
+  s.services.vpn.peers[0].endpoint = '192.0.2.1';
+  assert.equal(sameHostPeer(s), true);
+  s.services.vpn.peers[0].online = false;
+  assert.equal(sameHostPeer(s), false);
+});
 
 test('running listener and stale successful history cannot prove Internet connectivity', () => {
   assert.equal(routeHealth(undefined, now).status, 'idle');

@@ -14,6 +14,16 @@ INVALID = [
 ]
 
 
+def test_bracketed_ipv6_endpoints_are_valid_but_unspecified_is_listen_only():
+    assert config.validate_endpoint("[2001:db8::10]:51821") == "[2001:db8::10]:51821"
+    assert config.split_endpoint("[2001:db8::10]:51821") == ("2001:db8::10", 51821)
+    assert config.init_server("[::]:51821", subnet6="fd00:77::/64")["listen"] == "[::]:51821"
+    with pytest.raises(ValueError, match="unspecified"):
+        config.validate_endpoint("[::]:51821")
+    with pytest.raises(ValueError):
+        config.validate_endpoint("2001:db8::10:51821")
+
+
 @pytest.mark.parametrize("listen,subnet", INVALID)
 def test_init_rejects_invalid_arguments_without_writing(listen, subnet, monkeypatch):
     monkeypatch.setattr(config.crypto, "generate_keypair", lambda: pytest.fail("keys generated before validation"))

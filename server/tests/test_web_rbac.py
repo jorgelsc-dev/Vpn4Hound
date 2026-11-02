@@ -42,7 +42,7 @@ MATRIX = [
     ("POST", "/api/manage/peers", {"name": "x"}, set()),
     ("POST", "/api/manage/peers/phone/remove", {"confirm": "nope"}, set()),
     ("POST", "/api/manage/ca", {"step": "x"}, set()),
-    ("POST", "/api/clear", {}, set()),
+    ("POST", "/api/clear", {"confirm": "clear"}, set()),
     ("POST", "/api/manage/sessions", {"role": "admin"}, set()),
 ]
 
@@ -95,7 +95,9 @@ def test_cookie_post_without_origin_is_rejected(lab):
         cookie = headers["Set-Cookie"].split(";", 1)[0]
         assert ui.token not in cookie  # session id, not the bootstrap token
         assert raw(ui, "/api/clear", method="POST", body="{}", headers={"Cookie": cookie, **JSON})[0] == 403
-        assert raw(ui, "/api/clear", method="POST", body="{}", headers={"Cookie": cookie, "Origin": f"http://127.0.0.1:{ui.server_port}", **JSON})[0] == 200
+        headers = {"Cookie": cookie, "Origin": f"http://127.0.0.1:{ui.server_port}", **JSON}
+        assert raw(ui, "/api/clear", method="POST", body="{}", headers=headers)[0] == 400
+        assert raw(ui, "/api/clear", method="POST", body=json.dumps({"confirm": "clear"}), headers=headers)[0] == 200
 
 
 def test_invalid_credentials_are_throttled_and_audited_without_secrets(lab):
@@ -114,4 +116,6 @@ def test_invalid_credentials_are_throttled_and_audited_without_secrets(lab):
         denied = [e for e in events if e["result"] == 403]
         assert denied and denied[-1]["role"] == "auditor" and denied[-1]["action"].endswith("/download")
         assert any(e["role"] == "admin" and e["result"] == 200 and e["target"] == "phone" for e in events)
+        assert all("configVersion" in event for event in events)
+        assert any(event["configVersion"] for event in events)
         assert (config.home() / "logs" / "audit.ndjson").stat().st_mode & 0o777 == 0o600

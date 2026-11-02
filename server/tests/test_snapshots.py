@@ -13,12 +13,17 @@ JSON = {"Content-Type": "application/json"}
 
 def test_take_dedupes_is_private_and_excludes_ca_and_keylog():
     config.init_server()
+    version = snapshots.current_version()
+    assert version and len(version) == 64
     (config.home() / "keylog.txt").write_text("CLIENT_RANDOM secret")
+    assert snapshots.current_version() == version
     first = snapshots.take("test")
     assert first and snapshots.take("again") is None
     path = snapshots.root() / first["id"]
     assert stat.S_IMODE(path.stat().st_mode) == 0o700 and stat.S_IMODE((path / "server.json").stat().st_mode) == 0o600
     assert set(first["files"]) == {"server.json"} and not list(path.rglob("keylog*")) and not (path / "mitm").exists()
+    config.add_peer("phone", "vpn.example.com:51821")
+    assert snapshots.current_version() != version
 
 
 def test_restore_rolls_back_peers_and_is_itself_reversible():

@@ -219,6 +219,7 @@ class Manager:
             if type(settings["body_limit"]) is not int or not 1024 <= settings["body_limit"] <= 262144:
                 raise ValueError("MITM body limit must be 1–256 KiB.")
             upstream = ssl.create_default_context(cafile=settings.get("upstream_cafile") or None)
+            upstream.load_verify_locations(cadata=self.inspector.public_ca.decode("ascii"))
             upstream.set_alpn_protocols(["http/1.1"])
             settings["domains"], settings["bypass_domains"] = sorted(set(domains)), sorted(set(bypass))
             config._write(config.home() / "mitm.json", settings)
@@ -262,7 +263,7 @@ class Manager:
             self.inspector.proxy.connector = Connector(socks=address)
             self.inspector.packets.path = packet_path
             self.inspector.state.update(bodyLimit=body, requestLimit=limit, socks=updated["socks"] or None,
-                                        transport="external SOCKS" if address else "direct (no VPN)")
+                                        transport="external SOCKS" if address else "host network (routing unverified)")
         return {"ok": True, "message": "Capture, transport and datastore updated. Port changes apply on next launch."}
 
     def keylog(self, data):
