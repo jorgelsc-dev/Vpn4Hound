@@ -73,6 +73,15 @@ def test_diagnosis_identifies_idle_capture_and_empty_tls_scope(isolated, monkeyp
     assert checks["tls_scope"]["level"] == checks["persistence"]["level"] == "warning"
     assert "fake-server-secret" not in json.dumps(report)
     assert report["storage"]["evidence"]["percent"] == 0 and report["storage"]["mitmDb"]["quotaBytes"] == 1024 << 20
+    assert report["storage"]["total"]["quotaBytes"] == 1024 << 20 and "storage_total" not in checks
+    monkeypatch.setenv("VPN4HOUND_STORAGE_QUOTA_MB", "64")
+    big = config.home() / "large-packets.db"
+    big.parent.mkdir(parents=True, exist_ok=True)
+    with open(big, "wb") as f:
+        f.truncate(70 << 20)  # sparse: logical size only
+    monkeypatch.setattr(diagnostics, "packet_db", lambda: big)
+    flagged = {row["code"]: row for row in diagnostics.diagnose()["checks"]}
+    assert flagged["storage_total"]["level"] == "error"
     cli.main(["diagnostics", "--json"])
     assert json.loads(capsys.readouterr().out)["server"]["rx"] == 100
 
@@ -256,3 +265,27 @@ def test_transport_health_counters_survive_event_allowlist(isolated):
     diagnostics.emit("vpn", "traffic.summary", dnsQueries=12, dnsReplies=0, tcpSyn=3, tcpSynAck=0, icmpErrors=2)
     row = diagnostics.events("vpn")["rows"][-1]
     assert row["dnsQueries"] == 12 and row["dnsReplies"] == 0 and row["icmpErrors"] == 2
+
+
+def test_packet_store_byte_quota_evicts_oldest_unflagged_first(isolated):
+    from vpn4hound.inspect.store import SniffStore
+    store = SniffStore(isolated / "quota.db")
+    try:
+        empty = store.live_bytes()
+        with store._lock:
+            for i in range(400):
+                stamp = f"2026-11-01T00:00:{i % 60:02d}"
+                store._conn.execute("INSERT INTO packets (created_at, updated_at, summary) VALUES (?, ?, ?)", (stamp, stamp, "x" * 2000))
+            store._conn.execute("INSERT INTO tags (packet_id, key, value, severity, created_at, updated_at) VALUES (1, 'alert', 'keep', 'high', '', '')")
+            store._conn.commit()
+        before = store.live_bytes()
+        quota = empty + (before - empty) // 2
+        evicted = store._enforce_byte_quota(quota)
+        assert 0 < evicted < 400 and store.live_bytes() <= quota
+        remaining = [row[0] for row in store._conn.execute("SELECT id FROM packets ORDER BY id")]
+        assert remaining[0] == 1 and remaining[-1] == 400  # flagged evidence and the newest rows survive
+        assert store._conn.execute("SELECT COUNT(*) FROM tags WHERE packet_id NOT IN (SELECT id FROM packets)").fetchone()[0] == 0
+        assert store.get_retention_config()["retention_max_mb"] == 512
+        assert store._enforce_byte_quota(0) == 0  # 0 disables the quota
+    finally:
+        store.close()

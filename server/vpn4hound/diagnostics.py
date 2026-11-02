@@ -258,8 +258,19 @@ def diagnose(inspector=None):
     packet_bytes = Path(reader_path).stat().st_size if Path(reader_path).exists() else 0
     storage = {"mitmDb": {"bytes": size, "quotaBytes": quota, "percent": size * 100 // quota},
                "evidence": {"bytes": used, "quotaBytes": evidence.QUOTA, "percent": used * 100 // evidence.QUOTA, "objects": count},
-               "packetDb": {"bytes": packet_bytes, "quotaBytes": None, "percent": None},  # bounded by capture retention, not bytes
+               # file size; the capture's own sweep enforces retention_max_mb (default 512) on live pages
+               "packetDb": {"bytes": packet_bytes, "quotaBytes": 512 << 20, "percent": packet_bytes * 100 // (512 << 20)},
                "httpCache": inspector.proxy.cache.stats() if inspector is not None and getattr(inspector, "proxy", None) else None}
+    total = size + used + packet_bytes
+    try:
+        global_quota = max(64, int(os.environ.get("VPN4HOUND_STORAGE_QUOTA_MB", "1024"))) << 20
+    except ValueError:
+        global_quota = 1024 << 20
+    storage["total"] = {"bytes": total, "quotaBytes": global_quota, "percent": total * 100 // global_quota}
+    if total >= global_quota * 0.9:
+        check("storage_total", "error" if total >= global_quota else "warning",
+              f"Traffic data uses {total >> 20} of {global_quota >> 20} MiB (packets {packet_bytes >> 20}, MITM {size >> 20}, evidence {used >> 20}). "
+              "Lower the packet retention_max_mb first, then MITM db_quota_mb/body retention; evidence is never rotated automatically.")
     check("traffic_views", "info", "VPN packets = tunnel traffic; MITM = decoded transparent HTTP; TCP/TLS = completed connections; Proxy HTTP = explicit browser proxy or Fetch. Empty Proxy HTTP does not mean an empty VPN.")
     return {"time": datetime.now(timezone.utc).isoformat(), "checks": checks, "server": {"fresh": fresh, "ageSeconds": round(age, 1) if status else None,
             "networkNamespace": status.get("network_namespace"), "started": status.get("started"),

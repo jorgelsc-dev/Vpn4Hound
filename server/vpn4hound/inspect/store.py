@@ -110,6 +110,8 @@ RETENTION_MAX_PACKETS_MIN = 1000
 RETENTION_DAYS_MAX = 3650
 RETENTION_INTERVAL_MIN = 5
 RETENTION_INTERVAL_MAX = 86400
+RETENTION_MAX_MB_DEFAULT = 512  # byte quota for live data; 0 disables it
+RETENTION_MAX_MB_MAX = 1024 * 1024
 
 
 def _bounded_retention_int(value, name: str, low: int, high: int) -> int:
@@ -138,6 +140,7 @@ def coerce_retention_settings(values: dict) -> dict:
         "retention_alert_days": ("retention_alert_days", 0, RETENTION_DAYS_MAX),
         "retention_interval_seconds": ("retention_interval_seconds", RETENTION_INTERVAL_MIN, RETENTION_INTERVAL_MAX),
         "retention_max_packets": ("retention_max_packets", RETENTION_MAX_PACKETS_MIN, RETENTION_TABLE_LIMIT_MAX),
+        "retention_max_mb": ("retention_max_mb", 0, RETENTION_MAX_MB_MAX),
     }
     updates = {}
     for field, (key, low, high) in bounds.items():
@@ -6186,7 +6189,9 @@ class SniffStore(HistoryStoreMixin):
             if self.get_runtime_config(f"retention_override_limit_{table}", "") != ""
         )
         self._retention_interval = interval
+        max_mb = self._retention_override("retention_max_mb", RETENTION_MAX_MB_DEFAULT, 0, RETENTION_MAX_MB_MAX)
         return {
+            "retention_max_mb": max_mb,
             "retention_days": days,
             "retention_alert_days": alert_days,
             "retention_max_packets": max_packets,
@@ -6300,9 +6305,39 @@ class SniffStore(HistoryStoreMixin):
         # than draining the whole freelist: this runs on the capture thread,
         # and retention sweeps come around often enough that a steady
         # trickle keeps up without ever holding the write lock long.
+        result["quota_evicted"] = self._enforce_byte_quota(policy["retention_max_mb"] * 1024 * 1024)
         result["pages_reclaimed"] = self.reclaim_free_pages(256)
         LOGGER.debug("retention sweep", extra={"extra_fields": {k: v for k, v in result.items()}})
         return result
+
+    def live_bytes(self) -> int:
+        page_size, page_count, free = self._page_stats()
+        return page_size * max(0, page_count - free)
+
+    def _enforce_byte_quota(self, quota: int) -> int:
+        """Evict the oldest packets until live data fits: unflagged first, high/critical-tagged rows last.
+
+        Each batch is one transaction (packets plus their tags/payloads), so a crash leaves a consistent file."""
+        if quota <= 0 or self.live_bytes() <= quota:
+            return 0
+        evicted = 0
+        for flagged in (False, True):
+            while self.live_bytes() > quota:
+                with self._lock:
+                    total = int(self._conn.execute("SELECT COUNT(*) FROM packets").fetchone()[0] or 0)
+                    batch = max(100, total // 10)
+                    where = "" if flagged else "WHERE id NOT IN (SELECT packet_id FROM tags WHERE severity IN ('high', 'critical'))"
+                    ids = [row[0] for row in self._conn.execute(f"SELECT id FROM packets {where} ORDER BY id ASC LIMIT ?", (batch,))]
+                    if not ids:
+                        break
+                    marks = ",".join("?" * len(ids))
+                    self._conn.execute(f"DELETE FROM tags WHERE packet_id IN ({marks})", ids)
+                    self._conn.execute(f"DELETE FROM payloads WHERE packet_id IN ({marks})", ids)
+                    evicted += max(0, self._conn.execute(f"DELETE FROM packets WHERE id IN ({marks})", ids).rowcount)
+                    self._conn.commit()
+        if evicted:
+            LOGGER.warning("packet store over its %d MiB quota: evicted %d oldest packets (unflagged first)", quota >> 20, evicted)
+        return evicted
 
     def _trim_table(self, table: str, limit: int) -> int:
         with self._lock:
