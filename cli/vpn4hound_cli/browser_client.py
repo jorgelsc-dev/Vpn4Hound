@@ -32,7 +32,7 @@ def dns_servers(cfg):
             address = ipaddress.ip_address(value)
             if not address.is_loopback and not address.is_unspecified:
                 servers.append(str(address))
-        except ipaddress.AddressValueError:
+        except ValueError:  # ip_address() raises plain ValueError for names
             pass
     # A host-local DNS stub is unreachable in the isolated namespace. These
     # fallback resolvers are contacted ONLY through the VPN, never from the host.
@@ -42,7 +42,7 @@ def dns_servers(cfg):
 def resolve_ip(host, resolvers):
     try:
         return str(ipaddress.ip_address(host))
-    except ipaddress.AddressValueError:
+    except ValueError:  # ip_address() raises plain ValueError for names
         pass
     labels = host.rstrip(".").encode("idna").split(b".")
     if not labels or any(not label or len(label) > 63 for label in labels) or len(host) > 253:

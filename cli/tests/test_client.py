@@ -599,3 +599,37 @@ def test_handshake_that_does_not_fit_the_path_warns_with_the_needed_size(profile
     peer.start_handshake()
     peer.start_handshake()
     assert caplog.text.count(f"{crypto.INIT_LEN}-byte post-quantum handshake") == 1
+
+
+def test_socks_names_go_to_the_vpn_resolver_instead_of_failing_as_non_ip(monkeypatch):
+    from vpn4hound_cli import browser_client
+    asked = []
+
+    class Resolver:
+        def __init__(self, family, kind):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def settimeout(self, value):
+            pass
+
+        def connect(self, endpoint):
+            asked.append(endpoint)
+
+        def send(self, query):
+            self.query = query
+
+        def recv(self, size):
+            question = self.query[12:]
+            return (self.query[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + question
+                    + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([10, 77, 0, 1]))
+
+    monkeypatch.setattr(browser_client.socket, "socket", Resolver)
+    assert browser_client.resolve_ip("echo.test", ["10.77.0.1"]) == "10.77.0.1"
+    assert asked == [("10.77.0.1", 53)]
+    assert browser_client.dns_servers({"dns": ["not-an-ip", "10.77.0.1"]}) == ["10.77.0.1"]

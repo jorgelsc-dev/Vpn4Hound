@@ -17,4 +17,4 @@
 3. Los cambios sin commitear del repo viejo del servidor (docs/audit-2026-11-02*, vistas Vue, dns_service, etc.) NO se migraron.
 4. #11 canal de control (ver `cli/context.md`).
 5. Empaquetado .deb: Debian/Ubuntu traen python3-cryptography < 47 (sin ML-KEM): el .deb debe llevar su propio venv/wheels.
-6. Fallos previos (no del PQ): `cli/tests/test_integration.py::test_socks_remote_dns_limit_link_loss_and_parent_exit`; el guard de `server/scripts/e2e_server_isolation.py` no puede leer `/proc/1/ns/*` en este kernel (PermissionError).
+6. Fallo previo: el guard de `server/scripts/e2e_server_isolation.py` no puede leer `/proc/1/ns/*` en este kernel (PermissionError).
