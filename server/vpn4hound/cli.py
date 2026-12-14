@@ -178,7 +178,7 @@ def _cmd_show_client(a):
 
 def _sudo_command(argv):
     return ["sudo", "--", "/usr/bin/env", f"VPN4HOUND_HOME={config.home().absolute()}",
-            os.path.abspath(sys.executable), "-m", "vpn4hound.cli", *argv]
+            os.path.abspath(sys.executable), "-I", "-m", "vpn4hound.cli", *argv]
 
 
 def _retry_export_with_sudo(argv):

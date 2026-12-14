@@ -30,7 +30,7 @@ def _update(check_only: bool) -> int:
         return 1
     if os.geteuid() != 0:
         print("Requesting sudo to install the update…", file=sys.stderr, flush=True)
-        os.execvp("sudo", ["sudo", "--", sys.executable, "-m", "vpn4hound_cli.cli", "--update"])
+        os.execvp("sudo", ["sudo", "--", sys.executable, "-I", "-m", "vpn4hound_cli.cli", "--update"])
     path = updates.download(PACKAGE, status["latest"])
     try:
         updates.install(path)
@@ -77,7 +77,7 @@ def main(argv=None):
             source = str(Path(source).expanduser().absolute())
         profile = config.load(source)
         if os.geteuid() != 0:
-            command = ["sudo", "--", sys.executable, "-m", "vpn4hound_cli.cli", source,
+            command = ["sudo", "--", sys.executable, "-I", "-m", "vpn4hound_cli.cli", source,
                        *(["--socks"] if args.socks else []),
                        *(["--protocol", str(args.protocol)] if args.protocol != 2 else []),
                        *(["-v"] if args.verbose else []), "--no-update-check"]

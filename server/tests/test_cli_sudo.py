@@ -46,7 +46,7 @@ def test_export_relaunches_same_python_and_arguments_only_on_permission_error(si
         cli.main(arguments)
     assert simulated_sudo == [("sudo", [
         "sudo", "--", "/usr/bin/env", f"VPN4HOUND_HOME={cli.config.home().absolute()}",
-        os.path.abspath(sys.executable), "-m", "vpn4hound.cli", *arguments,
+        os.path.abspath(sys.executable), "-I", "-m", "vpn4hound.cli", *arguments,
     ])]
     output = capsys.readouterr()
     assert output.out == ""

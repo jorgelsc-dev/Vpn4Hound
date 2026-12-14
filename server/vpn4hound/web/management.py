@@ -317,7 +317,7 @@ class Manager:
                     raise ValueError("Start the server listener first. MITM runs only in its isolated network.")
                 if name == "vpn" and status and (child is None or status.get("pid") != child.pid):
                     raise ValueError("A server listener appears active outside this panel. Stop it from its own terminal first.")
-                command = [sys.executable, "-m", "vpn4hound.cli", "up" if name == "vpn" else "mitm"]
+                command = [sys.executable, "-I", "-u", "-m", "vpn4hound.cli", "up" if name == "vpn" else "mitm"]  # -I: never import from the cwd as root
                 if name == "mitm":
                     command.append("run")
                 log_path = config.home() / "logs" / f"{name}.log"

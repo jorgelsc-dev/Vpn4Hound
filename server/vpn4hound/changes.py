@@ -179,7 +179,7 @@ def activate(ident: str, author: str, confirm: str, *, panel_port: int | None = 
 
 
 def launch_watchdog() -> None:
-    subprocess.Popen([sys.executable, "-m", "vpn4hound.cli", "watchdog"], start_new_session=True,
+    subprocess.Popen([sys.executable, "-I", "-m", "vpn4hound.cli", "watchdog"], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=os.environ.copy())
 
 

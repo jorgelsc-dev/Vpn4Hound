@@ -599,7 +599,7 @@ def start_capture(cfg: dict, network_namespace=None):
            "SNIFF4HOUND_DATA_DIR": data, "SNIFF4HOUND_DB_PATH": str(database), "VPN4HOUND_SERVER_CAPTURE": "1",
            "SNIFF4HOUND_CAPTURE_INTERFACES": cfg["mirror"], "SNIFF4HOUND_CAPTURE_AUTO_START": "1",
            "SNIFF4HOUND_RUNTIME_MODE": "sniffer", "HOME": home}
-    command = [sys.executable, "-m", "vpn4hound.inspect.capture_service"]
+    command = [sys.executable, "-I", "-m", "vpn4hound.inspect.capture_service"]
     if network_namespace:
         command = ["ip", "netns", "exec", network_namespace, *command]
     emit("vpn", "capture.starting", interface=cfg["mirror"], namespace=network_namespace)

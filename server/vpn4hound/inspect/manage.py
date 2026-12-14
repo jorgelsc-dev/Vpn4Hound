@@ -521,12 +521,12 @@ def _build_self_elevate_command(invoking_uid: int) -> list[str] | None:
             return None
         command = [sudo, "-A", "env"]
         command.extend(assignments)
-        command.extend([sys.executable, "-m", "vpn4hound.inspect.manage", *sys.argv[1:]])
+        command.extend([sys.executable, "-I", "-m", "vpn4hound.inspect.manage", *sys.argv[1:]])
         os.environ["SUDO_ASKPASS"] = askpass
         return command
     command = [sudo, "env"]
     command.extend(assignments)
-    command.extend([sys.executable, "-m", "vpn4hound.inspect.manage", *sys.argv[1:]])
+    command.extend([sys.executable, "-I", "-m", "vpn4hound.inspect.manage", *sys.argv[1:]])
     return command
 
 
@@ -668,7 +668,7 @@ def _spawn_capture_child(ipc_socket: str, ipc_token_file: str):
     # This process is already root by the time _ensure_running_as_root() lets
     # main() get here, so the capture child just inherits that privilege
     # directly via a plain Popen - no separate sudo/pkexec hop needed.
-    command = [sys.executable, "-m", "vpn4hound.inspect.capture_service"]
+    command = [sys.executable, "-I", "-m", "vpn4hound.inspect.capture_service"]
     child_env = {key: value for key, value in os.environ.items() if key not in CAPTURE_ENV_DENYLIST}
 
     # The capture child must not inherit this process's stdout/stderr: both

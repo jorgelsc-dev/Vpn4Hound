@@ -97,12 +97,12 @@ def _relaunch_env_assignments() -> list[str]:
 
 def _build_admin_relaunch_command() -> list[str]:
     command = ["sudo", "env", *_relaunch_env_assignments()]
-    command.extend([sys.executable, "-m", "vpn4hound.inspect.capture_service", *sys.argv[1:]])
+    command.extend([sys.executable, "-I", "-m", "vpn4hound.inspect.capture_service", *sys.argv[1:]])
     return command
 
 
 def _print_admin_required_message() -> None:
-    command = shlex.join([sys.executable, "-m", "vpn4hound.inspect.capture_service", *sys.argv[1:]])
+    command = shlex.join([sys.executable, "-I", "-m", "vpn4hound.inspect.capture_service", *sys.argv[1:]])
     print("[!] sniff4hound-capture requires root/administrator privileges and will not start without them.", file=sys.stderr)
     print("    Raw-socket packet capture is not possible as a regular user.", file=sys.stderr)
     print(f"    Re-run with: sudo {command}", file=sys.stderr)
