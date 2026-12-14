@@ -13,7 +13,7 @@
 - Releases (2026-12-13): `.github/workflows/release.yml` en cada push a main → tests (server.yml/cli.yml como workflow_call) → `packaging/next_version.py` (Conventional Commits, una versión para ambos) → `packaging/build_deb.sh` (wheels cp312-314 x86_64, postinst crea `/opt/<pkg>/venv-X.Y.Z` offline; symlink `venv`) → `packaging/test_install.sh` (Debian 13/Ubuntu 24.04/Kali en docker) → `gh release create vX.Y.Z` con los .deb + SHA256SUMS. Ambos ejecutables tienen `--version`.
 
 ## Pendientes
-1. (hecho) .deb + Releases automáticos. Opcional: repo APT en GitHub Pages para `apt upgrade`; arm64.
+1. (hecho) .deb + Releases + repo APT firmado en GitHub Pages (job `apt` de release.yml, últimas 10 releases; `packaging/build_apt_repo.sh`, `packaging/apt/install.sh`). Clave RSA4096 sin expiración `24D64BC3CFB1033052DD8C75FD0E569842C5AD6D`: secreto `APT_SIGNING_KEY`, respaldo en `~/.config/vpn4hound-apt/`. `gh` local tiene activa la cuenta de trabajo: para este repo usar `GH_TOKEN=$(gh auth token --user jorgelsc-dev)`. Pendiente opcional: arm64.
 2. (hecho) Auto-update: `updates.py` (idéntico en server/cli) contra la API de Releases; panel `GET/POST /api/manage/update` (POST = destructive/admin) + `UpdateControl.vue`; tras apt el panel hace execve de `/usr/bin/Vpn4HoundServer` pasando token/sesiones/servicios por un pipe heredado (`VPN4HOUND_PANEL_HANDOFF_FD`). CLI `--check-update/--update`. Probado e2e en contenedor (0.0.9 → 0.1.0 real).
 3. Los cambios sin commitear del repo viejo del servidor (docs/audit-2026-11-02*, vistas Vue, dns_service, etc.) NO se migraron.
 4. #11 canal de control (ver `cli/context.md`).

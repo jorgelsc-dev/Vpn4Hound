@@ -3,7 +3,8 @@ name: release
 # Every push to main: test both packages, derive the next semantic version from the
 # Conventional Commits since the last vX.Y.Z tag, build both .deb, test-install them
 # on Debian/Ubuntu/Kali and publish them as a GitHub Release. Commits that are only
-# docs/test/ci/chore do not produce a release.
+# docs/test/ci/chore do not produce a release. The signed APT repository on GitHub Pages
+# (last 10 releases) is rebuilt after each release, or on a manual run.
 on:
   push:
     branches: [main]
@@ -28,6 +29,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,3 +72,42 @@ jobs:
       - name: No release
         if: steps.plan.outputs.version == ''
         run: echo "Only docs/test/ci/chore changes since the last tag; nothing to release."
+
+  apt:
+    needs: release
+    if: needs.release.outputs.version != '' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect the packages of the last 10 releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir debs
+          for tag in $(gh release list --limit 10 --json tagName -q '.[].tagName'); do
+            gh release download "$tag" --pattern '*.deb' --dir debs
+          done
+          ls debs
+      - name: Import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          test -n "$APT_SIGNING_KEY" || { echo "APT_SIGNING_KEY secret is missing"; exit 1; }
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+      - name: Build the signed repository
+        run: |
+          sudo apt-get install -y -qq apt-utils >/dev/null
+          packaging/build_apt_repo.sh debs site "$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

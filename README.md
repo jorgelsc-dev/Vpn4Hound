@@ -11,14 +11,16 @@ Neither package imports the other. The wire protocol (`crypto.py`) is copied in 
 
 ## Install
 
-Download both packages from [Releases](https://github.com/jorgelsc-dev/Vpn4Hound/releases) (x86_64; Debian 13, Ubuntu 24.04+, Kali; CPython 3.12-3.14):
+With apt (recommended; `apt upgrade` then brings every new release):
 
 ```sh
-sudo apt install ./vpn4hound-server_X.Y.Z_amd64.deb   # Vpn4HoundServer + desktop launcher
-sudo apt install ./vpn4hound-cli_X.Y.Z_amd64.deb      # Vpn4HoundCli
+curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server cli
+sudo apt update && sudo apt upgrade        # later: updates
 ```
 
-Each package bundles its Python wheels and builds a private venv in `/opt/<package>` at install time, offline. Removing the package keeps `/etc/vpn4hound` and data.
+The script adds `/etc/apt/keyrings/vpn4hound.gpg` (fingerprint `24D64BC3CFB1033052DD8C75FD0E569842C5AD6D`, checked when gpg is present) and `/etc/apt/sources.list.d/vpn4hound.sources`. Omit `-s -- server cli` to only add the repository. Without apt repo: download the `.deb` files from [Releases](https://github.com/jorgelsc-dev/Vpn4Hound/releases) and `sudo apt install ./vpn4hound-server_X.Y.Z_amd64.deb`.
+
+Targets: x86_64, Debian 13, Ubuntu 24.04+, Kali; CPython 3.12-3.14. Each package bundles its Python wheels and builds a private venv in `/opt/<package>` at install time, offline. Removing a package keeps `/etc/vpn4hound` and data.
 
 ## Updates
 

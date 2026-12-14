@@ -1,0 +1,38 @@
+#!/bin/sh
+# Adds the Vpn4Hound APT repository (signed) and, optionally, installs packages:
+#   curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh
+#   curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server cli
+set -eu
+BASE=${VPN4HOUND_APT_BASE:-https://jorgelsc-dev.github.io/Vpn4Hound}
+FINGERPRINT=24D64BC3CFB1033052DD8C75FD0E569842C5AD6D
+[ "$(id -u)" -eq 0 ] || { echo "Run as root: ... | sudo sh" >&2; exit 1; }
+[ "$(dpkg --print-architecture)" = amd64 ] || { echo "Vpn4Hound packages are built for amd64 only." >&2; exit 1; }
+command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl; }
+install -d -m 0755 /etc/apt/keyrings
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+curl -fsSL "$BASE/vpn4hound-archive-keyring.gpg" -o "$tmp"
+if command -v gpg >/dev/null; then
+    gpg --show-keys --with-colons "$tmp" 2>/dev/null | grep -q "^fpr:::::::::$FINGERPRINT:" \
+        || { echo "Signing key fingerprint mismatch: refusing to trust it." >&2; exit 1; }
+fi
+install -m 0644 "$tmp" /etc/apt/keyrings/vpn4hound.gpg
+cat > /etc/apt/sources.list.d/vpn4hound.sources <<SRC
+Types: deb
+URIs: $BASE/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/vpn4hound.gpg
+SRC
+apt-get update -qq
+packages=""
+for name in "$@"; do
+    case "$name" in server|cli) packages="$packages vpn4hound-$name" ;; *) echo "unknown package: $name (server, cli)" >&2; exit 1 ;; esac
+done
+if [ -n "$packages" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y $packages
+else
+    echo "Repository added. Install with: sudo apt install vpn4hound-server vpn4hound-cli"
+fi
+echo "Updates: sudo apt update && sudo apt upgrade"
