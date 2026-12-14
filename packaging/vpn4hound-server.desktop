@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vpn4Hound Server
+GenericName=VPN server control panel
+Comment=Start the Vpn4Hound server control panel in a terminal; it asks for sudo and prints the access URL
+Exec=/opt/vpn4hound-server/desktop-launch
+Icon=vpn4hound-server
+Terminal=true
+Categories=Network;Security;
+Keywords=vpn;server;panel;vpn4hound;
+StartupNotify=false

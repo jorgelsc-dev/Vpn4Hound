@@ -9,6 +9,30 @@ Encrypted UDP VPN for Linux, in one repository with two independent packages:
 
 Neither package imports the other. The wire protocol (`crypto.py`) is copied in both and kept compatible; `cli/tests/test_interop.py` checks it against `server/`.
 
+## Install
+
+Download both packages from [Releases](https://github.com/jorgelsc-dev/Vpn4Hound/releases) (x86_64; Debian 13, Ubuntu 24.04+, Kali; CPython 3.12-3.14):
+
+```sh
+sudo apt install ./vpn4hound-server_X.Y.Z_amd64.deb   # Vpn4HoundServer + desktop launcher
+sudo apt install ./vpn4hound-cli_X.Y.Z_amd64.deb      # Vpn4HoundCli
+```
+
+Each package bundles its Python wheels and builds a private venv in `/opt/<package>` at install time, offline. Removing the package keeps `/etc/vpn4hound` and data.
+
+## Versioning and releases
+
+Every push to `main` runs `.github/workflows/release.yml`: tests, next version, both `.deb`, an install test on Debian/Ubuntu/Kali, and a GitHub Release `vX.Y.Z` (one version for both packages). The version comes from [Conventional Commits](https://www.conventionalcommits.org/) since the last tag (`packaging/next_version.py`):
+
+| Commit | Bump |
+|---|---|
+| `feat!:` / `BREAKING CHANGE:` footer | major |
+| `feat:` | minor |
+| `fix:` `perf:` `build:` `refactor:` `revert:` | patch |
+| `docs:` `test:` `ci:` `chore:` `style:` | no release |
+
+A `Release-As: 1.0.0` footer forces a version.
+
 ## Cryptography
 
 VPN handshake (`crypto.py`, identical wire format in both packages): Noise_IK-style with **hybrid post-quantum key exchange**: ephemeral X25519 plus an ephemeral **ML-KEM-768** (FIPS 203) key per handshake; the transport keys depend on both, so traffic recorded today cannot be decrypted later by breaking X25519 alone. Data: ChaCha20-Poly1305 (256-bit keys). Requirements: `cryptography>=47` with OpenSSL 3.5+; both programs refuse to start otherwise.

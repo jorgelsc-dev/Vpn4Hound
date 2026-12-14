@@ -2,9 +2,11 @@ name: cli
 
 on:
   push:
+    branches-ignore: [main]   # main is tested by release.yml before it publishes
     paths: ["cli/**", "server/vpn4hound/tunnel/crypto.py", ".github/workflows/cli.yml"]
   pull_request:
     paths: ["cli/**", "server/vpn4hound/tunnel/crypto.py", ".github/workflows/cli.yml"]
+  workflow_call:
 
 permissions:
   contents: read

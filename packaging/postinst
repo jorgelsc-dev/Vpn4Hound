@@ -1,0 +1,22 @@
+#!/bin/sh
+# Builds a private venv from the bundled wheels (no network) and points /opt/@PKG@/venv at it.
+set -e
+PKG=/opt/@PKG@
+if [ "$1" = configure ]; then
+    venv="$PKG/venv-@VERSION@"
+    rm -rf "$venv"
+    if ! python3 -m venv "$venv" || ! "$venv/bin/python" -m pip install --quiet --no-index --no-cache-dir \
+            --disable-pip-version-check --find-links "$PKG/wheels" "@DIST@==@VERSION@"; then
+        rm -rf "$venv"
+        echo "@PKG@: cannot install from the bundled wheels (supported: CPython 3.12-3.14 on x86_64; found $(python3 -V 2>&1))." >&2
+        exit 1
+    fi
+    ln -sfn "venv-@VERSION@" "$PKG/venv.new"
+    mv -Tf "$PKG/venv.new" "$PKG/venv"
+    for old in "$PKG"/venv-*; do
+        [ "$old" = "$venv" ] || rm -rf "$old"
+    done
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+fi
+exit 0

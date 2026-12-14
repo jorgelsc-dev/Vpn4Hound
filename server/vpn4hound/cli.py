@@ -11,6 +11,14 @@ from .tunnel import config
 from .tunnel.server import run_dir
 
 
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("vpn4hound")
+    except PackageNotFoundError:
+        return "dev"
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_help(sys.stderr)
@@ -337,6 +345,7 @@ def _cmd_web(a):
 def _build_parser():
     ap = _Parser(prog="Vpn4HoundServer", description="Run without arguments to start the server control panel and print its URL. Client: Vpn4HoundCli (separate repository).")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("chat", aliases=["asistente"], help="interactive setup").set_defaults(fn=_cmd_chat)
     p = sub.add_parser("list-peers", help="list peer names and VPN IPs")

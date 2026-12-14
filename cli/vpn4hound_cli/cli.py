@@ -8,12 +8,21 @@ import sys
 from . import config, telemetry
 
 
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("vpn4hound-cli")
+    except PackageNotFoundError:
+        return "dev"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="Vpn4HoundCli", description="Connect with a peer JSON file or URL. IPv4-only profiles block IPv6; dual-stack profiles need a compatible server gateway.")
     parser.add_argument("peer", nargs="?", help="client JSON path or HTTPS URL from the server")
     parser.add_argument("--socks", action="store_true", help="optional isolated application SOCKS mode; reports proxyPort")
     parser.add_argument("--protocol", type=int, choices=(1, 2), default=2, help="wire protocol generation (1 disables control-plane negotiation)")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     args = parser.parse_args(argv)
     try:
         source = args.peer or input("[peer file or URL] > ").strip()

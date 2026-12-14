@@ -1,0 +1,71 @@
+name: release
+
+# Every push to main: test both packages, derive the next semantic version from the
+# Conventional Commits since the last vX.Y.Z tag, build both .deb, test-install them
+# on Debian/Ubuntu/Kali and publish them as a GitHub Release. Commits that are only
+# docs/test/ci/chore do not produce a release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  server:
+    uses: ./.github/workflows/server.yml
+  cli:
+    uses: ./.github/workflows/cli.yml
+
+  release:
+    needs: [server, cli]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Versioning rules
+        run: python -m pip install --quiet pytest && python -m pytest -q -p no:cacheprovider packaging/test_next_version.py
+      - name: Next version
+        id: plan
+        run: |
+          python packaging/next_version.py > plan.json
+          cat plan.json
+          echo "version=$(jq -r '.version // empty' plan.json)" >> "$GITHUB_OUTPUT"
+          jq -r .notes plan.json > notes.md
+      - name: Build packages
+        if: steps.plan.outputs.version != ''
+        run: |
+          packaging/build_deb.sh server "${{ steps.plan.outputs.version }}" dist
+          packaging/build_deb.sh cli "${{ steps.plan.outputs.version }}" dist
+          (cd dist && sha256sum *.deb > SHA256SUMS)
+      - name: Install test (Debian 13, Ubuntu 24.04, Kali)
+        if: steps.plan.outputs.version != ''
+        run: packaging/test_install.sh dist
+      - name: Publish release
+        if: steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          {
+            echo "Install: \`sudo apt install ./vpn4hound-server_${VERSION}_amd64.deb\` or \`./vpn4hound-cli_${VERSION}_amd64.deb\`"
+            echo
+            cat notes.md
+          } > release-notes.md
+          gh release create "v$VERSION" dist/*.deb dist/SHA256SUMS --target "$GITHUB_SHA" \
+            --title "Vpn4Hound $VERSION" --notes-file release-notes.md
+      - name: No release
+        if: steps.plan.outputs.version == ''
+        run: echo "Only docs/test/ci/chore changes since the last tag; nothing to release."
