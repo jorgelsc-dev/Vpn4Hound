@@ -26,6 +26,7 @@ from .settings import (
     DB_PATH,
     DEFAULT_PORT,
     HOST,
+    HTTP_SERVER_OPTIONS,
     PORT,
     TLS_ENABLED,
     capture_embedded,
@@ -1132,9 +1133,9 @@ def main():
         runtime.set_dashboard_port(selected_port)
         bootstrap_capture()
         if tls_material:
-            app.run(host, selected_port, ssl_context=tls_material.ssl_context)
+            app.run(host, selected_port, ssl_context=tls_material.ssl_context, **HTTP_SERVER_OPTIONS)
         else:
-            app.run(host, selected_port)
+            app.run(host, selected_port, **HTTP_SERVER_OPTIONS)
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
             _print_address_in_use_error(host, requested_port)
@@ -1233,10 +1234,10 @@ def main_web():
             if desktop_mode:
                 _emit_desktop_ready(host, selected_port, http3=http3_server is not None,
                                     discovery=mdns_service.metadata() if mdns_service else None)
-            app.run(host, selected_port, ssl_context=tls_material.ssl_context)
+            app.run(host, selected_port, ssl_context=tls_material.ssl_context, **HTTP_SERVER_OPTIONS)
         else:
             mdns_service = mdns.publish("runtime", host, selected_port, tls=False)
-            app.run(host, selected_port)
+            app.run(host, selected_port, **HTTP_SERVER_OPTIONS)
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
             _print_address_in_use_error(host, requested_port)

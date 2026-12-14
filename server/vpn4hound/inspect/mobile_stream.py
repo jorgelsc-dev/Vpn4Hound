@@ -20,6 +20,7 @@ from wsbuilder import App, Request, Response
 from wsbuilder.server import HTTPServer
 
 from . import http3_listener, log_setup, mdns
+from .settings import HTTP_SERVER_OPTIONS
 from .tls import ca_fingerprint_sha256, ensure_mobile_tls, public_mobile_ca_pem
 from .utils import safe_int, utc_now
 
@@ -398,7 +399,7 @@ class MobileStreamService:
         h3_server, h3_reason = http3_listener.open_http3(app, tls_material, address, port)
         if h3_server is not None:
             advertised["alt_svc"] = http3_listener.alt_svc_for(h3_server)
-        tcp_server = HTTPServer(address, port, app, ssl_context=tls_material.ssl_context)
+        tcp_server = HTTPServer(address, port, app, ssl_context=tls_material.ssl_context, **HTTP_SERVER_OPTIONS)
         thread = threading.Thread(target=tcp_server.serve_forever, name="sniff4hound-mobile-stream", daemon=True)
         thread.start()
         deadline = time.monotonic() + _LISTEN_TIMEOUT_SECONDS

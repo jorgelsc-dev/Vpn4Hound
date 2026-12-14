@@ -357,6 +357,18 @@ RETENTION_MAX_PACKETS = max(1000, _as_int(_env("SNIFF4HOUND_RETENTION_MAX_PACKET
 # most once per this interval.
 RETENTION_INTERVAL_SECONDS = max(5, _as_int(_env("SNIFF4HOUND_RETENTION_INTERVAL_SECONDS", "60"), 60))
 
+# wsbuilder 2.x HTTPServer options for the dashboard and the mobile stream.
+# The dashboard polls every few seconds over TLS: keeping connections alive
+# longer (wsbuilder default 5 s / 100 requests) avoids a fresh TLS handshake,
+# now a larger hybrid X25519MLKEM768 one, on almost every poll. WebSockets no
+# longer hold HTTP worker slots in 2.x; the local UI needs few of them, so the
+# 1024 default is bounded to 64.
+HTTP_SERVER_OPTIONS = {
+    "keepalive_timeout": max(1.0, _as_float(_env("SNIFF4HOUND_KEEPALIVE_TIMEOUT", "15"), 15.0)),
+    "max_keepalive_requests": max(1, _as_int(_env("SNIFF4HOUND_MAX_KEEPALIVE_REQUESTS", "1000"), 1000)),
+    "max_ws_connections": max(1, _as_int(_env("SNIFF4HOUND_MAX_WS_CONNECTIONS", "64"), 64)),
+}
+
 # Ceiling for `limit` on the paginated list endpoints. The old hard-coded
 # 1000 meant a client could never retrieve more than 1000 rows of the
 # history retention now actually keeps.

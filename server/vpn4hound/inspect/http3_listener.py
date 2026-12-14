@@ -93,6 +93,9 @@ def open_http3(app, tls_material, host: str, port: int) -> tuple[Http3Server | N
         # in wsbuilder, the 3x anti-amplification budget still bounds what an
         # unvalidated address can make us send.
         require_address_validation=False,
+        # Explicit: offer and prefer hybrid X25519MLKEM768 (post-quantum) while
+        # still accepting classical clients. "pq" would refuse older phones.
+        key_exchange="hybrid",
     )
     thread = threading.Thread(target=server.serve_forever, name="sniff4hound-http3", daemon=True)
     thread.start()
