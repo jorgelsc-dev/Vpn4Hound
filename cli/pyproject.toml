@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=82.0.1", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpn4hound-cli"
+version = "0.1.0"
+description = "Independent full-tunnel client for Vpn4HoundServer"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["cryptography>=43"]
+
+[project.scripts]
+Vpn4HoundCli = "vpn4hound_cli.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["vpn4hound_cli*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
