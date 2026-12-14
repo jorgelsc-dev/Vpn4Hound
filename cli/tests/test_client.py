@@ -545,7 +545,7 @@ def test_emsgsize_drops_the_packet_and_warns_once_with_a_hint(profile, caplog):
 
     class Socket:
         def send(self, message):
-            if len(message) > 1000:
+            if len(message) > 1350:  # the post-quantum Msg1 (1293 bytes) fits; a 1400-byte packet does not
                 raise OSError(errno.EMSGSIZE, "Message too long")
             sent.append(message)
 
@@ -587,4 +587,15 @@ def test_package_has_no_server_dependency():
     import tomllib
     from pathlib import Path
     project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
-    assert project["project"]["dependencies"] == ["cryptography>=43"]
+    assert project["project"]["dependencies"] == ["cryptography>=47"]  # ML-KEM
+
+
+def test_handshake_that_does_not_fit_the_path_warns_with_the_needed_size(profile, caplog):
+    class Socket:
+        def send(self, message):
+            raise OSError(errno.EMSGSIZE, "Message too long")
+
+    peer = client.Client(config.validate(profile[1]), 123, Socket())
+    peer.start_handshake()
+    peer.start_handshake()
+    assert caplog.text.count(f"{crypto.INIT_LEN}-byte post-quantum handshake") == 1

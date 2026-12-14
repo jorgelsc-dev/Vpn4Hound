@@ -1,8 +1,15 @@
-"""Handshake tipo Noise_IK + transporte AEAD. Solo primitivas estándar de `cryptography`.
+"""Handshake híbrido post-cuántico tipo Noise_IK + transporte AEAD. Solo primitivas de `cryptography`.
 
-Msg1 (init): 1 | idx_i(4) | e_i(32) | enc(s_i)(48) | enc(timestamp)(24)
-Msg2 (resp): 2 | idx_r(4) | idx_i(4) | e_r(32) | enc(empty)(16)
+Msg1 (init): 1 | idx_i(4) | e_i(32) | ek_i ML-KEM-768(1184) | enc(s_i)(48) | enc(timestamp)(24)
+Msg2 (resp): 2 | idx_r(4) | idx_i(4) | e_r(32) | ct ML-KEM-768(1088) | enc(empty)(16)
 Data:        3 | idx_receptor(4) | contador(8) | ciphertext+tag
+
+Cada handshake genera un par ML-KEM-768 efímero (FIPS 203) además de los X25519 efímeros. El secreto
+ML-KEM se mezcla en la cadena de claves junto con los cuatro DH, de modo que las claves de transporte
+dependen de los dos: grabar el tráfico hoy y romper X25519 con un ordenador cuántico no basta para
+descifrarlo. ek_i y ct entran en el hash de transcripción (los autentica el DH estático-estático de
+enc(timestamp) y la confirmación de Msg2). La autenticación de los peers sigue siendo X25519 (clásica).
+El handshake clásico v1 (Msg1 de 109 bytes) se rechaza: no hay degradación silenciosa.
 """
 import base64
 import hashlib
@@ -10,14 +17,19 @@ import os
 import struct
 import time
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PrivateKey, MLKEM768PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-PROTO = b"Vpn4hound_IK_25519_ChaChaPoly_SHA256"
+PROTO = b"Vpn4hound_IK_25519+MLKEM768_ChaChaPoly_SHA256"
+KEM = "ML-KEM-768"
 MSG_INIT, MSG_RESP, MSG_DATA, MSG_CTRL = 1, 2, 3, 4
-INIT_LEN, RESP_LEN, DATA_HDR = 1 + 4 + 32 + 48 + 24, 1 + 4 + 4 + 32 + 16, 13
+KEM_PUB_LEN, KEM_CT_LEN = 1184, 1088
+INIT_LEN, RESP_LEN, DATA_HDR = 1 + 4 + 32 + KEM_PUB_LEN + 48 + 24, 1 + 4 + 4 + 32 + KEM_CT_LEN + 16, 13
+LEGACY_INIT_LEN, LEGACY_RESP_LEN = 1 + 4 + 32 + 48 + 24, 1 + 4 + 4 + 32 + 16  # v1 clásico, rechazado
 WINDOW = 2048
 MAX_COUNTER = 2**60
 HANDSHAKE_SKEW_NS = 120 * 10**9  # explicit clock tolerance for Msg1 timestamps (±120 s)
@@ -25,6 +37,15 @@ HANDSHAKE_SKEW_NS = 120 * 10**9  # explicit clock tolerance for Msg1 timestamps 
 
 class HandshakeError(Exception):
     pass
+
+
+def require_pq() -> None:
+    """Falla al arrancar, no en el primer handshake, si `cryptography`/OpenSSL no traen ML-KEM."""
+    try:
+        MLKEM768PrivateKey.generate()
+    except (UnsupportedAlgorithm, AttributeError) as exc:
+        raise RuntimeError("ML-KEM-768 no disponible: se requiere cryptography>=47 con OpenSSL 3.5+ "
+                           "(handshake post-cuántico obligatorio)") from exc
 
 
 def generate_keypair() -> tuple[str, str]:
@@ -147,23 +168,27 @@ class Initiator:
         self.idx = os.urandom(4)
         e = X25519PrivateKey.generate()
         self.e_priv, e_pub = e.private_bytes_raw(), e.public_key().public_bytes_raw()
+        self.kem = MLKEM768PrivateKey.generate()
+        ek = self.kem.public_key().public_bytes_raw()
         h = _hash(_hash(PROTO), self.server_pub)
         h = _hash(h, e_pub)
+        h = _hash(h, ek)
         ck, k = _kdf(_hash(PROTO), _dh(self.e_priv, self.server_pub))
         enc_s = _seal(k, 0, self.pub, h)
         h = _hash(h, enc_s)
         ck, k = _kdf(ck, _dh(self.priv, self.server_pub))
         enc_t = _seal(k, 0, struct.pack(">Q", time.time_ns()), h)
         self._ck, self._h = ck, _hash(h, enc_t)
-        return bytes([MSG_INIT]) + self.idx + e_pub + enc_s + enc_t
+        return bytes([MSG_INIT]) + self.idx + e_pub + ek + enc_s + enc_t
 
     def consume(self, msg: bytes) -> Session:
         if len(msg) != RESP_LEN or msg[0] != MSG_RESP or msg[5:9] != self.idx:
             raise HandshakeError("respuesta inválida")
-        idx_r, e_r, enc = msg[1:5], msg[9:41], msg[41:]
-        h = _hash(self._h, e_r)
+        idx_r, e_r, ct, enc = msg[1:5], msg[9:41], msg[41:41 + KEM_CT_LEN], msg[41 + KEM_CT_LEN:]
+        h = _hash(_hash(self._h, e_r), ct)
         ck, = _kdf(self._ck, _dh(self.e_priv, e_r), 1)
-        ck, k = _kdf(ck, _dh(self.priv, e_r))
+        ck, = _kdf(ck, _dh(self.priv, e_r), 1)
+        ck, k = _kdf(ck, self.kem.decapsulate(ct))  # ct alterado -> secreto aleatorio -> _open falla
         _open(k, 0, enc, h)
         send, recv = _kdf(ck, b"")
         return Session(self.idx, idx_r, send, recv)
@@ -172,11 +197,14 @@ class Initiator:
 def respond(priv: bytes, msg: bytes, peers: dict[bytes, int], now_ns: int | None = None):
     """Procesa Msg1. `peers` mapea clave pública autorizada -> último timestamp visto.
     Devuelve (Msg2, Session, clave_pública_del_peer, timestamp). No muta `peers`."""
+    if msg[:1] == bytes([MSG_INIT]) and len(msg) == LEGACY_INIT_LEN:
+        raise HandshakeError("handshake clásico v1 sin ML-KEM rechazado: actualiza el cliente")
     if len(msg) != INIT_LEN or msg[0] != MSG_INIT:
         raise HandshakeError("init malformado")
     pub = X25519PrivateKey.from_private_bytes(priv).public_key().public_bytes_raw()
-    idx_i, e_i, enc_s, enc_t = msg[1:5], msg[5:37], msg[37:85], msg[85:]
-    h = _hash(_hash(_hash(PROTO), pub), e_i)
+    idx_i, e_i, ek = msg[1:5], msg[5:37], msg[37:37 + KEM_PUB_LEN]
+    enc_s, enc_t = msg[37 + KEM_PUB_LEN:85 + KEM_PUB_LEN], msg[85 + KEM_PUB_LEN:]
+    h = _hash(_hash(_hash(_hash(PROTO), pub), e_i), ek)
     ck, k = _kdf(_hash(PROTO), _dh(priv, e_i))
     s_i = _open(k, 0, enc_s, h)
     if s_i not in peers:
@@ -189,12 +217,17 @@ def respond(priv: bytes, msg: bytes, peers: dict[bytes, int], now_ns: int | None
     if ts <= peers[s_i]:
         raise HandshakeError("handshake repetido")
     h = _hash(h, enc_t)
+    try:  # solo tras autenticar al peer: el coste ML-KEM no queda expuesto a Msg1 anónimos
+        shared, ct = MLKEM768PublicKey.from_public_bytes(ek).encapsulate()
+    except ValueError as exc:
+        raise HandshakeError("clave ML-KEM inválida") from exc
     e = X25519PrivateKey.generate()
     e_priv, e_r = e.private_bytes_raw(), e.public_key().public_bytes_raw()
-    h = _hash(h, e_r)
+    h = _hash(_hash(h, e_r), ct)
     ck, = _kdf(ck, _dh(e_priv, e_i), 1)
-    ck, k = _kdf(ck, _dh(e_priv, s_i))
+    ck, = _kdf(ck, _dh(e_priv, s_i), 1)
+    ck, k = _kdf(ck, shared)
     idx_r = os.urandom(4)
-    reply = bytes([MSG_RESP]) + idx_r + idx_i + e_r + _seal(k, 0, b"", h)
+    reply = bytes([MSG_RESP]) + idx_r + idx_i + e_r + ct + _seal(k, 0, b"", h)
     recv, send = _kdf(ck, b"")
     return reply, Session(idx_r, idx_i, send, recv), s_i, ts

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Independent full-tunnel client for Vpn4HoundServer"
 requires-python = ">=3.12"
 license = "MIT"
-dependencies = ["cryptography>=43"]
+dependencies = ["cryptography>=47"]
 
 [project.scripts]
 Vpn4HoundCli = "vpn4hound_cli.cli:main"

@@ -98,7 +98,9 @@ class Server:
         self.by_idx = {}
         self.traffic = dict.fromkeys(("udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession", "decryptRejected",
                                       "invalidIpv4", "invalidIpv6", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun", "mirrorWritten", "mirrorDropped",
-                                      "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors", "policyDropped"), 0)
+                                      "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors", "policyDropped",
+                                      "handshakesClassicRefused"), 0)
+        self.classic_warned = float("-inf")
         self.capture = None
         self.evidence = evidence.Recorder()
         self.policy, self.policy_mtime = policy.Enforcer(), None
@@ -284,6 +286,12 @@ class Server:
         except crypto.HandshakeError as exc:
             self.traffic["handshakesRejected"] += 1
             log.debug("handshake rechazado desde %s: %s", addr, exc)
+            if len(data) == crypto.LEGACY_INIT_LEN:  # old client without ML-KEM: say so, never downgrade
+                self.traffic["handshakesClassicRefused"] += 1
+                if time.monotonic() - self.classic_warned >= 60:
+                    self.classic_warned = time.monotonic()
+                    log.warning("Refused a classical (pre-quantum) handshake from %s: update that client to the "
+                                "post-quantum X25519+ML-KEM-768 protocol.", addr[0])
             return
         peer = self.auth_peers[pub]
         now = int(time.time())
@@ -476,6 +484,7 @@ class Server:
     def status(self) -> dict:
         now = time.time()
         return {"updated": now, "started": self.started, "pid": os.getpid(), "role": "server", "network_namespace": self.network_namespace, "network": dict(self.network_info),
+                "handshake": {"protocol": crypto.PROTO.decode(), "kem": crypto.KEM, "postQuantum": True},
                 "traffic": dict(self.traffic), "policy": self.policy.status(),
                 "dns": {"enabled": self.dns is not None, "error": self.dns_error, **(self.dns.status() if self.dns else {})}, "capture": {"pid": self.capture.pid if self.capture else None,
                 "exitCode": self.capture.poll() if self.capture else None, "database": str(packet_db())}, "peers": [
@@ -600,6 +609,7 @@ def start_capture(cfg: dict, network_namespace=None):
 def serve(cfg: dict) -> None:
     if os.geteuid() != 0:
         raise PermissionError("el servidor necesita root (TUN, iptables)")
+    crypto.require_pq()
     host, port = config.split_endpoint(cfg["listen"])
     try:
         family = socket.AF_INET6 if ipaddress.ip_address(host).version == 6 else socket.AF_INET

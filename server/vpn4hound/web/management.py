@@ -88,7 +88,8 @@ class Manager:
                     "web": {**self.inspector.state, "packetsDb": str(self.inspector.packets.path),
                             "nextPort": saved.get("port", self.inspector.server_port),
                             "nextProxyPort": saved.get("proxy_port", self.inspector.proxy.server_port)},
-                    "capabilities": {"ipv4FullTunnel": True, "ipv6Transport": True, "clientRepository": "Vpn4houndCli"}}
+                    "capabilities": {"ipv4FullTunnel": True, "ipv6Transport": True, "clientRepository": "Vpn4houndCli",
+                                     "postQuantumHandshake": "X25519+ML-KEM-768"}}
 
     def initialize(self, data):
         if data.keys() - {"listen", "subnet", "subnet6"}:

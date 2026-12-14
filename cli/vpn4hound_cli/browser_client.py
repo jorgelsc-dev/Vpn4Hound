@@ -15,7 +15,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import netlink, platforms, telemetry, tun
+from . import crypto, netlink, platforms, telemetry, tun
 from .client import Client, open_transport
 
 
@@ -153,6 +153,7 @@ def socks_connection(conn, resolvers, online, stopped):
 
 
 def connect_browser(cfg):
+    crypto.require_pq()
     platforms.require("socks")
     if os.geteuid() != 0:
         raise PermissionError("The isolated SOCKS client requires Linux and root for TUN setup.")

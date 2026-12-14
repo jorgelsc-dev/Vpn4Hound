@@ -9,7 +9,7 @@ description = "VPN mínima en Python con inspección de tráfico propio (basada 
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-  "cryptography>=43",
+  "cryptography>=47",
   "h11>=0.16,<1",
   "hpack>=4,<5",
   "hyperframe>=6,<7",

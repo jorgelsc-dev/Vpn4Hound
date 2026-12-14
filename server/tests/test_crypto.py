@@ -69,3 +69,64 @@ def test_handshake_outside_clock_window_is_rejected():
         with pytest.raises(c.HandshakeError, match="ventana"):
             c.respond(s_priv, msg, {c_pub: 0}, now_ns=now + skew)
     c.respond(s_priv, msg, {c_pub: 0}, now_ns=now + c.HANDSHAKE_SKEW_NS // 2)
+
+
+# --- post-quantum hybrid handshake (X25519 + ML-KEM-768) ---
+
+def test_handshake_is_hybrid_post_quantum_and_sizes_are_fixed():
+    s_priv, s_pub, c_priv, c_pub = pair()
+    ini = c.Initiator(c_priv, s_pub)
+    msg1 = ini.create()
+    reply, *_ = c.respond(s_priv, msg1, {c_pub: 0})
+    assert b"MLKEM768" in c.PROTO and c.KEM == "ML-KEM-768"
+    assert (len(msg1), len(reply)) == (c.INIT_LEN, c.RESP_LEN) == (1293, 1145)
+    assert len(reply) < len(msg1)  # the server never answers with more bytes than it received
+    ini.consume(reply)
+
+
+def test_every_handshake_uses_a_fresh_ml_kem_key():
+    s_priv, s_pub, c_priv, c_pub = pair()
+    ini = c.Initiator(c_priv, s_pub)
+    ek = slice(37, 37 + c.KEM_PUB_LEN)
+    assert ini.create()[ek] != ini.create()[ek]
+
+
+def test_classical_v1_handshake_is_refused_not_downgraded():
+    s_priv, s_pub, c_priv, c_pub = pair()
+    legacy = bytes([c.MSG_INIT]) + bytes(c.LEGACY_INIT_LEN - 1)
+    with pytest.raises(c.HandshakeError, match="clásico"):
+        c.respond(s_priv, legacy, {c_pub: 0})
+    ini = c.Initiator(c_priv, s_pub)
+    msg1 = ini.create()
+    v1_reply = bytes([c.MSG_RESP]) + bytes(4) + msg1[1:5] + bytes(c.LEGACY_RESP_LEN - 9)
+    with pytest.raises(c.HandshakeError):
+        ini.consume(v1_reply)
+
+
+def test_tampered_ml_kem_public_key_is_rejected():
+    s_priv, s_pub, c_priv, c_pub = pair()
+    msg1 = bytearray(c.Initiator(c_priv, s_pub).create())
+    msg1[37 + 100] ^= 1
+    with pytest.raises(c.HandshakeError):
+        c.respond(s_priv, bytes(msg1), {c_pub: 0})
+
+
+def test_tampered_or_substituted_ml_kem_ciphertext_is_rejected():
+    from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PublicKey
+    s_priv, s_pub, c_priv, c_pub = pair()
+    ct = slice(41, 41 + c.KEM_CT_LEN)
+    for change in ("flip", "substitute"):
+        ini = c.Initiator(c_priv, s_pub)
+        msg1 = ini.create()
+        reply = bytearray(c.respond(s_priv, msg1, {c_pub: 0})[0])
+        if change == "flip":
+            reply[41] ^= 1
+        else:  # an attacker can encapsulate to the public ek; without the DH secrets the reply still fails
+            _, own_ct = MLKEM768PublicKey.from_public_bytes(msg1[37:37 + c.KEM_PUB_LEN]).encapsulate()
+            reply[ct] = own_ct
+        with pytest.raises(c.HandshakeError):
+            ini.consume(bytes(reply))
+
+
+def test_require_pq_passes_with_ml_kem_available():
+    c.require_pq()

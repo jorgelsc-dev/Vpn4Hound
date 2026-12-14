@@ -45,6 +45,7 @@ class Client:
         self.reported_flows = set()
         self.last_rx = self.last_tx = self.last_hs = self.next_hs = self.last_health = 0.0
         self.last_mtu_warning = float("-inf")
+        self.hs_too_big_warned = False
         self.state, self.reason, self.attempt = "disconnected", "", 0
         # Plain integer counters: the only telemetry work done per packet.
         self.metrics = dict.fromkeys(("handshakes", "rekeys", "reconnects", "tx_packets", "tx_bytes", "rx_packets", "rx_bytes",
@@ -84,6 +85,11 @@ class Client:
             self.sock.send(self.pending.create())
         except OSError as exc:  # network gone (Wi-Fi change, suspend): count it and keep the routes
             log.debug("handshake send failed: %s", exc)
+            if exc.errno == errno.EMSGSIZE and not self.hs_too_big_warned:
+                self.hs_too_big_warned = True
+                log.warning("The %d-byte post-quantum handshake does not fit the network path to the server "
+                            "(it needs a path MTU of at least %d bytes over IPv4, %d over IPv6).",
+                            crypto.INIT_LEN, crypto.INIT_LEN + 28, crypto.INIT_LEN + 48)
             if not self.session and self.state != "degraded":
                 self._set(self.state, exc.strerror or str(exc))
 
@@ -419,6 +425,7 @@ def _network_changes(cfg: dict, server_ip: str, transport_family: int) -> list[d
 
 def connect(cfg: dict) -> None:
     platforms.require("full_tunnel")
+    crypto.require_pq()
     if os.geteuid() != 0:
         raise PermissionError("VPN requires root for TUN and temporary routes.")
     _repair_orphans()

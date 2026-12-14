@@ -7,8 +7,13 @@
 - Tests: `cd server|cli && .venv/bin/python -m pytest -q` (al importar: server 421, cli 126 + interop).
 - Remoto: `git@github.com:jorgelsc-dev/Vpn4Hound.git`; identidad git local jorgelsc-dev (noreply). Push solo con confirmación.
 
+- Cripto (2026-12-13): handshake híbrido X25519 + ML-KEM-768 (`PROTO` "...+MLKEM768..."), v1 clásico rechazado, `require_pq()` al arrancar (cryptography>=47, OpenSSL 3.5+). Autenticación sigue clásica (X25519 estático); PSK por peer sería la opción para autenticación PQ.
+- wsbuilder 2.1.0 (solo lo usa `server/vpn4hound/inspect/`, el dashboard legado; el panel actual es stdlib `http.server`). Opciones en `inspect/settings.py` `HTTP_SERVER_OPTIONS`.
+
 ## Pendientes
 1. Al hacer push a main, construir `vpn4hound-server_X_all.deb` y `vpn4hound-cli_X_all.deb` y publicarlos en un GitHub Release.
 2. Mostrar en las apps si hay actualización y poder actualizar desde ellas: el servidor desde el panel web, el cliente con un comando.
 3. Los cambios sin commitear del repo viejo del servidor (docs/audit-2026-11-02*, vistas Vue, dns_service, etc.) NO se migraron.
 4. #11 canal de control (ver `cli/context.md`).
+5. Empaquetado .deb: Debian/Ubuntu traen python3-cryptography < 47 (sin ML-KEM): el .deb debe llevar su propio venv/wheels.
+6. Fallos previos (no del PQ): `cli/tests/test_integration.py::test_socks_remote_dns_limit_link_loss_and_parent_exit`; el guard de `server/scripts/e2e_server_isolation.py` no puede leer `/proc/1/ns/*` en este kernel (PermissionError).
