@@ -26,7 +26,7 @@ exclude = ["vpn4hound.web.viewer*"]
 
 [tool.setuptools.package-data]
 "vpn4hound.inspect.data" = ["*.json", "*.dat"]
-"vpn4hound.web" = ["assets/*.html", "assets/viewer/*.js", "assets/viewer/*.css"]
+"vpn4hound.web" = ["assets/*.html", "assets/*.svg", "assets/viewer/*.js", "assets/viewer/*.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

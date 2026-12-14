@@ -6,6 +6,7 @@ import MapView from './MapView.vue';
 import TrafficView from './TrafficView.vue';
 import TrafficHealth from './TrafficHealth.vue';
 
+const logo = '/icon.svg'; // served by the Python backend, not bundled
 const vpn = computed(() => live.state?.services?.vpn), mitm = computed(() => live.state?.services?.mitm);
 const online = computed(() => (vpn.value?.peers || []).filter(peer => peer.online).length);
 const listener = computed(() => !live.state ? ['Connecting…', 'idle'] : !live.state.initialized ? ['Not initialized', 'warn'] : vpn.value.running || vpn.value.external ? ['Listener running', 'on'] : ['Listener stopped', 'off']);
@@ -16,7 +17,7 @@ onUnmounted(stopPolling);
 <template>
   <v-app class="v4h-app">
     <v-app-bar flat class="v4h-bar" height="56">
-      <a class="v4h-brand" href="/">V4H<span>SERVER</span></a>
+      <a class="v4h-brand" href="/" title="Vpn4HoundServer"><img class="v4h-logo" :src="logo" alt="" width="32" height="32"><span class="v4h-brand-text">V4H<span>SERVER</span></span></a>
       <v-tabs v-model="view" color="primary" class="v4h-tabs" aria-label="Views">
         <v-tab value="map" :prepend-icon="mdiGraphOutline">Map</v-tab>
         <v-tab value="traffic" :prepend-icon="mdiTable">Traffic</v-tab>

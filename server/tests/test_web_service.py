@@ -335,3 +335,22 @@ def test_interactive_web_requires_explicit_start(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
     monkeypatch.setattr(interactive, "_perform", lambda *_args: pytest.fail("started without confirmation"))
     interactive._web()
+
+
+def test_app_icon_is_public_but_the_panel_still_needs_the_token(lab):
+    with lab() as (ui, _proxy, _origin):
+        connection = http.client.HTTPConnection(*ui.server_address, timeout=5)
+        try:
+            connection.request("GET", "/icon.svg")
+            response = connection.getresponse()
+            body = response.read()
+            assert response.status == 200 and response.getheader("Content-Type") == "image/svg+xml"
+            assert body.startswith(b"<svg") and b"<script" not in body
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            response.read()
+            assert response.status in (401, 403)
+        finally:
+            connection.close()
+        status, _headers, page = web_request(ui, "/")
+        assert status == 200 and b'href="/icon.svg"' in page

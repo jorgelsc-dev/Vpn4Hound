@@ -27,7 +27,9 @@ from .proxy import Connector, ProxyServer, target
 ASSETS = Path(__file__).parent / "assets"
 CONTENT_TYPES = {"/": ("index.html", "text/html; charset=utf-8"),
                  "/viewer/viewer.js": ("viewer/viewer.js", "text/javascript; charset=utf-8"),
-                 "/viewer/viewer.css": ("viewer/viewer.css", "text/css; charset=utf-8")}
+                 "/viewer/viewer.css": ("viewer/viewer.css", "text/css; charset=utf-8"),
+                 "/icon.svg": ("icon.svg", "image/svg+xml")}
+PUBLIC_PATHS = {"/favicon.ico", "/icon.svg"}  # served before the session check: no data, just the app icon
 
 
 def loopback(value):
@@ -70,7 +72,7 @@ class InspectorHandler(BaseHTTPRequestHandler):
             self._reply(403, {"error": "Cross-origin access denied."})
             return False
         parsed = urlsplit(self.path)
-        if parsed.path == "/favicon.ico":
+        if parsed.path in PUBLIC_PATHS:
             return True
         access, cookie_name = self.server.access, f"vpn4hound_{self.server.server_port}"  # cookies ignore ports
         if self.command == "POST" and parsed.path == "/api/auth/redeem":

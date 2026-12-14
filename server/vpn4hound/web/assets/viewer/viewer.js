@@ -29555,7 +29555,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			})])]);
 		};
 	}
-}, FR = { class: "v4h-pills" }, IR = { class: "v4h-pill" }, LR = { class: "v4h-pill" }, RR = { class: "v4h-pill" }, zR = ["title"], BR = {
+}, FR = { class: "v4h-pills" }, IR = { class: "v4h-pill" }, LR = { class: "v4h-pill" }, RR = { class: "v4h-pill" }, zR = ["title"], BR = "/icon.svg", VR = {
 	__name: "App",
 	setup(e) {
 		let t = X(() => oO.state?.services?.vpn), n = X(() => oO.state?.services?.mitm), r = X(() => (t.value?.peers || []).filter((e) => e.online).length), i = X(() => oO.state ? oO.state.initialized ? t.value.running || t.value.external ? ["Listener running", "on"] : ["Listener stopped", "off"] : ["Not initialized", "warn"] : ["Connecting…", "idle"]);
@@ -29569,10 +29569,17 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 						height: "56"
 					}, {
 						default: B(() => [
-							t[5] ||= K("a", {
+							K("a", {
 								class: "v4h-brand",
-								href: "/"
-							}, [J("V4H"), K("span", null, "SERVER")], -1),
+								href: "/",
+								title: "Vpn4HoundServer"
+							}, [K("img", {
+								class: "v4h-logo",
+								src: BR,
+								alt: "",
+								width: "32",
+								height: "32"
+							}), t[3] ||= K("span", { class: "v4h-brand-text" }, [J("V4H"), K("span", null, "SERVER")], -1)]),
 							q(o, {
 								modelValue: L(XD),
 								"onUpdate:modelValue": t[0] ||= (e) => /* @__PURE__ */ ln(XD) ? XD.value = e : null,
@@ -29584,13 +29591,13 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 									value: "map",
 									"prepend-icon": L(CD)
 								}, {
-									default: B(() => [...t[3] ||= [J("Map", -1)]]),
+									default: B(() => [...t[4] ||= [J("Map", -1)]]),
 									_: 1
 								}, 8, ["prepend-icon"]), q(a, {
 									value: "traffic",
 									"prepend-icon": L(VD)
 								}, {
-									default: B(() => [...t[4] ||= [J("Traffic", -1)]]),
+									default: B(() => [...t[5] ||= [J("Traffic", -1)]]),
 									_: 1
 								}, 8, ["prepend-icon"])]),
 								_: 1
@@ -29639,7 +29646,7 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 			});
 		};
 	}
-}, VR = A_({
+}, HR = A_({
 	components: {
 		VApp: N_,
 		VAppBar: Lv,
@@ -29718,4 +29725,4 @@ var jF = { class: "v4h-panel" }, MF = { class: "v4h-panel-head" }, NF = { class:
 		}
 	}
 });
-xu(BR).use(VR).mount("#app");
+xu(VR).use(HR).mount("#app");
