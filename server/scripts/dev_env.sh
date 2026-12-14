@@ -11,7 +11,7 @@ mount -t tmpfs tmpfs /run
 ip link set lo up
 cd "$(dirname "$0")/.."
 export VPN4HOUND_CLI="$PWD/.venv/bin/Vpn4HoundServer"
-export VPN4HOUND_CLIENT="${VPN4HOUND_CLIENT:-$PWD/../Vpn4houndCli/.venv/bin/Vpn4HoundCli}"
+export VPN4HOUND_CLIENT="${VPN4HOUND_CLIENT:-$PWD/../cli/.venv/bin/Vpn4HoundCli}"
 D=$(mktemp -d -t v4h-dev-XXXXXX); mkdir -p $D/run $D/xdg; chmod 755 $D $D/run
 export XDG_DATA_HOME=$D/xdg VPN4HOUND_HOME=$D/home VPN4HOUND_RUN=$D/run SUDO_UID=${SUDO_UID:-1000}
 cleanup() { kill $(jobs -p) 2>/dev/null || true; ip netns del v4h-cli 2>/dev/null || true; ip netns del v4h-net 2>/dev/null || true; }

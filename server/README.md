@@ -1,6 +1,6 @@
 # Vpn4HoundServer
 
-Linux VPN server, browser control panel and traffic inspector. The independent client lives in [Vpn4houndCli](../Vpn4houndCli/README.md). Electron is separate and is never launched by the server.
+Linux VPN server, browser control panel and traffic inspector. The independent client lives in [cli/](../cli/README.md). Electron is separate and is never launched by the server.
 
 ## Install
 
@@ -72,7 +72,7 @@ SQLite retains historical HTTP metadata. **Retain bounded MITM bodies in SQLite*
 Optional manual isolated SOCKS transport (the former `browser-connect` functionality now belongs to the independent client):
 
 ```sh
-../Vpn4houndCli/.venv/bin/Vpn4HoundCli /secure/path/peer.json --socks
+../cli/.venv/bin/Vpn4HoundCli /secure/path/peer.json --socks
 ```
 
 After a real handshake its stdout includes `VPN4HOUND_CLIENT_STATE` JSON with `proxyHost` and `proxyPort`. Enter `127.0.0.1:PORT` in the **External egress** card of the Internet / destination node. It never starts/restarts the server and does not change the host's system VPN routes. It routes only applications using that SOCKS proxy. A reachable SOCKS listener is not proof of a VPN connection; the panel always labels it **VPN unverified**, and never silently falls back to direct transport.
@@ -172,7 +172,7 @@ The CLI's full-tunnel policy covers locally generated IPv4 in its own network na
 .venv/bin/python -m pytest -q
 ```
 
-Current server tests live in [tests/](tests/) and use temporary configuration, certificates, databases, loopback fixtures and simulated service/routing actions. Independent client tests live in [Vpn4houndCli/tests](../Vpn4houndCli/tests/). No production service needs to run for these tests.
+Current server tests live in [tests/](tests/) and use temporary configuration, certificates, databases, loopback fixtures and simulated service/routing actions. Independent client tests live in [cli/tests](../cli/tests/). No production service needs to run for these tests.
 
 The offline integration test [e2e_server_isolation.py](scripts/e2e_server_isolation.py) exercises the real independent CLI, authenticated transport, DNS query/reply, both isolated NAT gateways and transparent MITM against temporary HTTP/TLS origins. Its disposable parent firewall drops forwarding unless the server's scoped rules allow it. It waits for capture readiness before sending traffic and verifies persistence of ordinary packets; mirror background traffic cannot make the test pass. It asserts that the parent default route/rules remain unchanged, only the CLI installs full-tunnel rules, the parent has no server TUN and direct parent HTTPS keeps the origin certificate. It refuses the actual host network/mount/user namespaces:
 

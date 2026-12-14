@@ -9,7 +9,7 @@ fi
 mount -t tmpfs tmpfs /run
 cd "$(dirname "$0")/.."
 export VPN4HOUND_CLI="$PWD/.venv/bin/Vpn4HoundServer"
-export VPN4HOUND_CLIENT="${VPN4HOUND_CLIENT:-$PWD/../Vpn4houndCli/.venv/bin/Vpn4HoundCli}"
+export VPN4HOUND_CLIENT="${VPN4HOUND_CLIENT:-$PWD/../cli/.venv/bin/Vpn4HoundCli}"
 H=$(mktemp -d); export VPN4HOUND_HOME=$H VPN4HOUND_RUN=$H/run
 export XDG_DATA_HOME=$H/xdg
 unset SUDO_UID SUDO_GID SNIFF4HOUND_INVOKING_UID VPN4HOUND_UID

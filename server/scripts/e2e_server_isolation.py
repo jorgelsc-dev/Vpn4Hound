@@ -162,7 +162,7 @@ def main():
         for origin in (httpd, tlsd):
             threading.Thread(target=origin.serve_forever, daemon=True).start()
         listener = client = mitm = remote_client = None
-        client_binary = Path(os.environ.get("VPN4HOUND_CLIENT", str(ROOT.parent / "Vpn4houndCli/.venv/bin/Vpn4HoundCli")))
+        client_binary = Path(os.environ.get("VPN4HOUND_CLIENT", str(ROOT.parent / "cli/.venv/bin/Vpn4HoundCli")))
         client_prefix = [] if options.same_host else ["ip", "netns", "exec", "v4h-e2e-client"]
         def launch_client():
             with (directory / "client.log").open("wb") as log:

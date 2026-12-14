@@ -8,7 +8,7 @@ from vpn4hound_cli import crypto
 
 
 def test_wire_interoperability_with_sibling_server():
-    source = Path(__file__).resolve().parents[2] / "Vpn4houndServer/vpn4hound/tunnel/crypto.py"
+    source = Path(__file__).resolve().parents[2] / "server/vpn4hound/tunnel/crypto.py"
     if not source.is_file():
         pytest.skip("Sibling server is optional for standalone client tests")
     spec = importlib.util.spec_from_file_location("server_wire_reference", source)

@@ -1,6 +1,6 @@
 # Vpn4HoundCli
 
-Independent Linux client for [Vpn4HoundServer](../Vpn4houndServer/README.md). No Electron, server package or server management code is required.
+Independent Linux client for [the server](../server/README.md). No Electron, server package or server management code is required.
 
 ## Install
 

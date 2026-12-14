@@ -122,7 +122,7 @@ def main():
         env["SNIFF4HOUND_DESKTOP"] = "1"
         def launch(args):
             return subprocess.Popen([str(Path(sys.executable).with_name("Vpn4HoundServer")), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        client_binary = os.environ.get("VPN4HOUND_CLIENT", str(Path(__file__).resolve().parents[2] / "Vpn4houndCli/.venv/bin/Vpn4HoundCli"))
+        client_binary = os.environ.get("VPN4HOUND_CLIENT", str(Path(__file__).resolve().parents[2] / "cli/.venv/bin/Vpn4HoundCli"))
         def launch_client():
             return subprocess.Popen([client_binary, str(peer_file), "--socks"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         try:

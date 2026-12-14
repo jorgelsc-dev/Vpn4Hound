@@ -1,8 +1,10 @@
-name: acceptance
+name: cli
 
 on:
   push:
+    paths: ["cli/**", "server/vpn4hound/tunnel/crypto.py", ".github/workflows/cli.yml"]
   pull_request:
+    paths: ["cli/**", "server/vpn4hound/tunnel/crypto.py", ".github/workflows/cli.yml"]
 
 permissions:
   contents: read
@@ -10,6 +12,9 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cli
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
