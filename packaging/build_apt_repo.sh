@@ -34,6 +34,7 @@ cat > "$out/index.html" <<HTML
 <pre>curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server</pre>
 <h2>Client</h2><p>Each machine that connects to the VPN:</p>
 <pre>curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- cli</pre>
+<p>Logged in as root on a machine without sudo: drop <code>sudo</code> (<code>... | sh -s -- server</code>).</p>
 <p>Updates on either machine arrive with <code>sudo apt update &amp;&amp; sudo apt upgrade</code>. Signing key fingerprint: <code>$key</code></p>
 <h2>Packages</h2><ul>$versions</ul>
 <p><a href="https://github.com/jorgelsc-dev/Vpn4Hound">Source and releases</a></p></body></html>
