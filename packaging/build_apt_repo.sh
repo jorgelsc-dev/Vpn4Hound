@@ -29,9 +29,12 @@ cat > "$out/index.html" <<HTML
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Vpn4Hound APT repository</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px">
 <h1>Vpn4Hound APT repository</h1>
-<pre>curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh
-sudo apt install vpn4hound-server vpn4hound-cli</pre>
-<p>Updates arrive with <code>sudo apt update &amp;&amp; sudo apt upgrade</code>. Signing key fingerprint: <code>$key</code></p>
+<p>The server and the client go on different machines; install only what each one needs.</p>
+<h2>Server</h2><p>The machine that runs the VPN and the control panel:</p>
+<pre>curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server</pre>
+<h2>Client</h2><p>Each machine that connects to the VPN:</p>
+<pre>curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- cli</pre>
+<p>Updates on either machine arrive with <code>sudo apt update &amp;&amp; sudo apt upgrade</code>. Signing key fingerprint: <code>$key</code></p>
 <h2>Packages</h2><ul>$versions</ul>
 <p><a href="https://github.com/jorgelsc-dev/Vpn4Hound">Source and releases</a></p></body></html>
 HTML

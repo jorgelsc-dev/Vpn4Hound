@@ -1,7 +1,8 @@
 #!/bin/sh
-# Adds the Vpn4Hound APT repository (signed) and, optionally, installs packages:
-#   curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh
-#   curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server cli
+# Adds the Vpn4Hound APT repository (signed) and installs the package for this machine:
+#   server machine:  curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server
+#   client machine:  curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- cli
+#   repository only: curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh
 set -eu
 BASE=${VPN4HOUND_APT_BASE:-https://jorgelsc-dev.github.io/Vpn4Hound}
 FINGERPRINT=24D64BC3CFB1033052DD8C75FD0E569842C5AD6D
@@ -33,6 +34,6 @@ done
 if [ -n "$packages" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y $packages
 else
-    echo "Repository added. Install with: sudo apt install vpn4hound-server vpn4hound-cli"
+    echo "Repository added. Install on the server: sudo apt install vpn4hound-server; on a client: sudo apt install vpn4hound-cli"
 fi
 echo "Updates: sudo apt update && sudo apt upgrade"

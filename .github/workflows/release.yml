@@ -63,7 +63,11 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           {
-            echo "Install: \`sudo apt install ./vpn4hound-server_${VERSION}_amd64.deb\` or \`./vpn4hound-cli_${VERSION}_amd64.deb\`"
+            echo "Server machine: \`curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server\`"
+            echo
+            echo "Client machine: \`curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- cli\`"
+            echo
+            echo "Or download the package for that machine below and \`sudo apt install ./<file>.deb\`."
             echo
             cat notes.md
           } > release-notes.md

@@ -11,14 +11,23 @@ Neither package imports the other. The wire protocol (`crypto.py`) is copied in 
 
 ## Install
 
-With apt (recommended; `apt upgrade` then brings every new release):
+The server and the client are installed separately, usually on different machines. With apt (recommended; `apt upgrade` then brings every new release):
+
+**Server** (the machine that runs the VPN and the control panel):
 
 ```sh
-curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server cli
-sudo apt update && sudo apt upgrade        # later: updates
+curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- server
 ```
 
-The script adds `/etc/apt/keyrings/vpn4hound.gpg` (fingerprint `24D64BC3CFB1033052DD8C75FD0E569842C5AD6D`, checked when gpg is present) and `/etc/apt/sources.list.d/vpn4hound.sources`. Omit `-s -- server cli` to only add the repository. Without apt repo: download the `.deb` files from [Releases](https://github.com/jorgelsc-dev/Vpn4Hound/releases) and `sudo apt install ./vpn4hound-server_X.Y.Z_amd64.deb`.
+**Client** (each machine that connects to the VPN):
+
+```sh
+curl -fsSL https://jorgelsc-dev.github.io/Vpn4Hound/install.sh | sudo sh -s -- cli
+```
+
+Updates on either machine: `sudo apt update && sudo apt upgrade`.
+
+The script adds `/etc/apt/keyrings/vpn4hound.gpg` (fingerprint `24D64BC3CFB1033052DD8C75FD0E569842C5AD6D`, checked when gpg is present) and `/etc/apt/sources.list.d/vpn4hound.sources`. Without an argument it only adds the repository (`sudo apt install vpn4hound-server` or `vpn4hound-cli` later). Without the apt repository: download the package for that machine from [Releases](https://github.com/jorgelsc-dev/Vpn4Hound/releases) and `sudo apt install ./vpn4hound-server_X.Y.Z_amd64.deb` (server) or `./vpn4hound-cli_X.Y.Z_amd64.deb` (client).
 
 Targets: x86_64, Debian 13, Ubuntu 24.04+, Kali; CPython 3.12-3.14. Each package bundles its Python wheels and builds a private venv in `/opt/<package>` at install time, offline. Removing a package keeps `/etc/vpn4hound` and data.
 
