@@ -26,7 +26,7 @@ _FIELDS = {"state", "errorType", "namespace", "interface", "pid", "peer", "rx", 
            "persistMode", "udpReceived", "handshakesAccepted", "handshakesRejected", "unknownSession",
            "decryptRejected", "invalidIpv4", "spoofRejected", "tunWriteDropped", "tunReceived", "unroutableTun",
            "mirrorWritten", "mirrorDropped", "mode", "upBytes", "downBytes", "port", "allDomains", "domainCount",
-           "status", "method", "action", "paused", "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors", "errorStage", "errorNumber", "policyDropped"}
+           "status", "method", "action", "paused", "dnsQueries", "dnsReplies", "tcpSyn", "tcpSynAck", "icmpErrors", "errorStage", "errorNumber", "policyDropped", "version"}
 
 
 class _PrivateHandler(RotatingFileHandler):

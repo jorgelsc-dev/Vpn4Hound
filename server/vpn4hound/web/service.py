@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sys
 import secrets
 import ssl
 import threading
@@ -199,6 +200,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
                     return self._reply(200, manager.datastore())
                 if path == "/api/manage/keylog":
                     return self._reply(200, keylog.status())
+                if path == "/api/manage/update":
+                    return self._reply(200, manager.update_status(refresh=parse_qs(parsed.query).get("refresh") == ["1"]))
                 if path == "/api/manage/ca":
                     return self._reply(200, {"inventory": ca_info(self.server.ca.dir), "issuance": dict(self.server.ca.stats)})
                 if path == "/api/manage/export":
@@ -325,7 +328,8 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 actions = {"/api/manage/init": manager.initialize, "/api/manage/peers": manager.add_peer,
                            "/api/manage/server": manager.server_settings, "/api/manage/mitm": manager.mitm_settings,
                            "/api/manage/web": manager.web_settings, "/api/manage/keylog": manager.keylog,
-                           "/api/manage/ca": manager.rotate_ca, "/api/manage/sessions": self.server.access.invite}
+                           "/api/manage/ca": manager.rotate_ca, "/api/manage/sessions": self.server.access.invite,
+                           "/api/manage/update": manager.update_start}
                 if self.path == "/api/manage/sessions/revoke":
                     return self._reply(200, self.server.access.revoke(data, self.session["id"]))
                 if self.path in actions:
@@ -383,8 +387,39 @@ class InspectorHandler(BaseHTTPRequestHandler):
         self._reply(200, result)
 
 
+HANDOFF_FD = "VPN4HOUND_PANEL_HANDOFF_FD"
+
+
+def _read_handoff() -> dict:
+    """State a panel passes to its upgraded successor through an inherited pipe (never argv or environ values)."""
+    fd = os.environ.pop(HANDOFF_FD, None)
+    if not fd:
+        return {}
+    try:
+        with os.fdopen(int(fd), "rb") as stream:
+            data = json.loads(stream.read(65536))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _restart_upgraded(inspector) -> None:
+    """Replace this process with the upgraded executable: same URL, token and browser sessions."""
+    handoff = {"token": inspector.token, "host": inspector.server_address[0], "port": inspector.server_port,
+               "sessions": dict(list(inspector.access.sessions.items())[-200:]), "services": inspector.restart["services"]}
+    payload = json.dumps(handoff).encode()
+    read_end, write_end = os.pipe()
+    os.write(write_end, payload)  # < 64 KiB: fits the pipe buffer, so this never blocks
+    os.close(write_end)
+    os.set_inheritable(read_end, True)
+    print("Update installed: restarting the control panel with the new version…", flush=True)
+    os.execve("/usr/bin/Vpn4HoundServer", ["Vpn4HoundServer", *sys.argv[1:]], {**os.environ, HANDOFF_FD: str(read_end)})
+
+
 def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all_domains=None, packets_db=None,
-                   ca=None, upstream_ctx=None):
+                   ca=None, upstream_ctx=None, handoff=None):
+    handoff = handoff or {}
+    host, port = handoff.get("host", host), handoff.get("port", port)
     host = loopback(host)
     saved_path = config.home() / "web.json"
     saved = json.loads(saved_path.read_text()) if saved_path.exists() else {}
@@ -414,8 +449,13 @@ def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all
         proxy.server_close()
         raise
     inspector.proxy, inspector.captures = proxy, captures
-    inspector.token = secrets.token_urlsafe(32)  # per-process admin credential; never persisted or logged
+    # Per-process admin credential, never persisted or logged; an upgraded panel inherits it (and the sessions).
+    inspector.token = handoff.get("token") if isinstance(handoff.get("token"), str) else secrets.token_urlsafe(32)
     inspector.access = Access(inspector.token, config.home() / "logs" / "audit.ndjson", os.environ.get("VPN4HOUND_MFA_SECRET"))
+    if isinstance(handoff.get("sessions"), dict):
+        inspector.access.sessions.update({sid: value for sid, value in handoff["sessions"].items()
+                                          if isinstance(value, dict) and value.get("role") in ROLES})
+    inspector.restart = None
     inspector.ca, inspector.public_ca = ca, ca.cert.public_bytes(serialization.Encoding.PEM)
     inspector.packets = Packets(packets_db or saved.get("packets_db") or default_packet_db())
     inspector.mitm_requests = MitmRequests(Path(os.environ.get("VPN4HOUND_DATA", "/var/lib/vpn4hound")) / "mitm.db")
@@ -432,7 +472,8 @@ def create_servers(host="127.0.0.1", port=None, proxy_port=None, socks=None, all
 
 
 def run(**options):
-    inspector, proxy = create_servers(**options)
+    handoff = _read_handoff()
+    inspector, proxy = create_servers(**options, handoff=handoff)
     emit("web", "service.started", port=inspector.server_port)
     thread = threading.Thread(target=proxy.serve_forever, daemon=True)
     thread.start()
@@ -441,6 +482,12 @@ def run(**options):
     print(f"Browser HTTP/HTTPS proxy: {proxy.server_address[0]}:{proxy.server_port}", flush=True)
     print(f"Transport: {inspector.state['transport']}. SOCKS availability does not verify a VPN.", flush=True)
     print("Trust the public CA in your test browser to inspect HTTPS. Ctrl+C stops this service.", flush=True)
+    if handoff:
+        from .. import updates
+        print(f"Running the updated version {updates.current('vpn4hound')}; same URL and sessions as before.", flush=True)
+        resume = [name for name in handoff.get("services", []) if name in ("vpn", "mitm")]
+        if resume:
+            threading.Thread(target=inspector.manager.resume, args=(resume,), daemon=True).start()
     def stop(*_args):
         raise KeyboardInterrupt
     previous_term = signal.signal(signal.SIGTERM, stop)
@@ -459,3 +506,5 @@ def run(**options):
         proxy.server_close()
         inspector.server_close()
         thread.join(timeout=5)
+    if inspector.restart is not None:
+        _restart_upgraded(inspector)

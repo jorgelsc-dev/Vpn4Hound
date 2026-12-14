@@ -53,7 +53,11 @@ def test_no_shell_firewall_or_permanent_dns_changes_in_the_code():
         for name, node in _calls(ast.parse(source)):
             if name == "open" and node.args and isinstance(node.args[0], ast.Constant):
                 assert "resolv.conf" not in str(node.args[0].value) or path.name == "browser_client.py", path.name
-            if name == "run" and path.name != "tun.py":
+            if name == "run" and path.name == "updates.py":  # package management only, never network config
+                command = node.args[0]
+                assert isinstance(command, ast.List) and isinstance(command.elts[0], ast.Constant) \
+                    and command.elts[0].value in ("dpkg-deb", "apt-get"), f"updates.py:{node.lineno}"
+            elif name == "run" and path.name != "tun.py":
                 raise AssertionError(f"subprocess in {path.name}")
             if name == "sh":  # tun.sh is reserved for resolvectl (systemd-resolved is D-Bus only)
                 assert isinstance(node.args[0], ast.Constant) and node.args[0].value == "resolvectl", f"{path.name}:{node.lineno}"

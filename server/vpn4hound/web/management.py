@@ -16,6 +16,7 @@ from ..mitm.proxy import DEFAULT_BYPASS
 from ..tunnel.endpoint import endpoint_suggestion
 from .proxy import Connector
 from ..diagnostics import emit
+from .. import updates
 
 
 class Manager:
@@ -24,6 +25,9 @@ class Manager:
         self.spawn = spawn or subprocess.Popen
         self.children = {}
         self.lock = threading.RLock()
+        self.update_lock = threading.Lock()
+        self.update_cache = None  # (checked_at, result)
+        self.update_job = {"state": "idle"}
 
     def _server(self):
         try:
@@ -369,6 +373,77 @@ class Manager:
             except sqlite3.Error:
                 result["error"] = "Datastore unavailable or incompatible."
         return result
+
+    # --- self-update from GitHub Releases (.deb installs only)
+    UPDATE_TTL = 6 * 3600
+    PACKAGE = "vpn4hound-server"
+
+    def update_status(self, refresh=False):
+        cached = self.update_cache
+        if refresh or cached is None or time.time() - cached[0] > self.UPDATE_TTL:
+            result = updates.check(updates.current("vpn4hound"), self.PACKAGE)
+            cached = self.update_cache = (time.time(), result)
+        return {**cached[1], "checked": cached[0], "job": dict(self.update_job)}
+
+    def update_start(self, data):
+        if data.keys() - {"confirm", "version"} or data.get("confirm") != "install":
+            raise ValueError('Send {"confirm": "install", "version": "X.Y.Z"}.')
+        with self.update_lock:
+            if self.update_job["state"] not in ("idle", "failed"):
+                raise ValueError("An update is already in progress.")
+            status = self.update_status(refresh=True)
+            if not status["installable"] or status["latest"] != data.get("version"):
+                raise ValueError(status.get("error") or status["reason"] or f"Version {data.get('version')} is not the installable latest release.")
+            self.update_job = {"state": "downloading", "version": status["latest"], "from": status["current"], "started": time.time()}
+        threading.Thread(target=self._run_update, args=(status["latest"],), name="vpn4hound-update", daemon=True).start()
+        return {"ok": True, "job": dict(self.update_job),
+                "message": f"Updating to {status['latest']}: the panel restarts and resumes the VPN/MITM services that are running now."}
+
+    def _run_update(self, version):
+        path = None
+        try:
+            path = updates.download(self.PACKAGE, version)
+            services = self.services()
+            running = [name for name in ("vpn", "mitm") if services[name]["running"]]
+            self.update_job["state"] = "stopping"
+            for name in ("mitm", "vpn"):  # their code is replaced next; external processes are left alone
+                if name in running:
+                    self.service(name, "stop")
+            self.update_job["state"] = "installing"
+            try:
+                updates.install(path)
+            except updates.UpdateError:
+                self.resume(running)  # the previous version is still installed
+                raise
+            emit("web", "update.installed", version=version)
+            self.update_job["state"] = "restarting"
+            self.inspector.restart = {"services": running}
+            threading.Thread(target=self.inspector.shutdown, daemon=True).start()
+        except Exception as exc:  # reported to the UI; the running version keeps serving
+            self.update_job.update(state="failed", error=str(exc)[:600])
+            emit("web", "update.failed", "ERROR", version=version, errorType=type(exc).__name__)
+        finally:
+            if path is not None:
+                import shutil
+                shutil.rmtree(path.parent, ignore_errors=True)
+
+    def resume(self, names, wait=30.0):
+        """Start the services that were running before an update; MITM waits for the isolated backend."""
+        for name in ("vpn", "mitm"):
+            if name not in names:
+                continue
+            if name == "mitm":
+                deadline = time.monotonic() + wait
+                while time.monotonic() < deadline and not self._fresh_vpn_status():
+                    time.sleep(0.5)
+            try:
+                self.service(name, "start")
+            except (ValueError, OSError) as exc:
+                emit("web", "update.resume_failed", "ERROR", state=name, errorType=type(exc).__name__)
+
+    def _fresh_vpn_status(self):
+        status, child = self._external_status(), self.children.get("vpn")
+        return bool(status and (child is None or status.get("pid") == child.pid))
 
     def close(self):
         for name in ("mitm", "vpn"):

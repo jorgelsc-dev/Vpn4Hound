@@ -354,3 +354,24 @@ def test_app_icon_is_public_but_the_panel_still_needs_the_token(lab):
             connection.close()
         status, _headers, page = web_request(ui, "/")
         assert status == 200 and b'href="/icon.svg"' in page
+
+
+def test_upgraded_panel_keeps_the_token_and_browser_sessions(tmp_path, monkeypatch, certificates):
+    monkeypatch.setenv("VPN4HOUND_HOME", str(tmp_path))
+    monkeypatch.setenv("VPN4HOUND_RUN", str(tmp_path / "run"))
+    monkeypatch.setenv("VPN4HOUND_DATA", str(tmp_path / "data"))
+    now = time.time()
+    handoff = {"token": "previous-token", "port": 0, "sessions": {"sid1": {"role": "admin", "created": now, "seen": now},
+                                                                  "bad": {"role": "root"}}}
+    inspector, proxy = create_servers(port=8765, proxy_port=0, ca=certificates[0], packets_db=tmp_path / "missing.db", handoff=handoff)
+    with serving(proxy), serving(inspector):
+        assert inspector.token == "previous-token" and inspector.server_port != 8765  # handoff port wins
+        assert set(inspector.access.sessions) == {"sid1"}  # unknown roles are dropped
+        connection = http.client.HTTPConnection(*inspector.server_address, timeout=5)  # cookie only, no bearer token
+        try:
+            connection.request("GET", "/api/manage/state", headers={"Cookie": f"vpn4hound_{inspector.server_port}=sid1"})
+            response = connection.getresponse()
+            response.read()
+            assert response.status == 200
+        finally:
+            connection.close()

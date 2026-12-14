@@ -67,3 +67,5 @@ html,body{margin:0;background:#0a0f16;color:#e7eef6;font-family:Inter,ui-sans-se
 .v4h-app .v-label{font-size:13px;opacity:1}.v4h-app .v-switch .v-selection-control{min-height:40px}
 .v4h-exchange{margin-top:12px;padding-top:10px;border-top:1px solid #1b2836;display:grid;gap:6px}.v4h-exchange strong{overflow-wrap:anywhere;font-size:12px}
 .v4h-exchange .v-chip{justify-self:start}
+
+.v4h-update{text-transform:none;letter-spacing:0}.v4h-notes{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;max-height:320px;overflow:auto;background:#0d141d;border:1px solid #1f2d3d;border-radius:6px;padding:10px;color:#c3d3e2}

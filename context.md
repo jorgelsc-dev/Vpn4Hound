@@ -14,7 +14,7 @@
 
 ## Pendientes
 1. (hecho) .deb + Releases automáticos. Opcional: repo APT en GitHub Pages para `apt upgrade`; arm64.
-2. Mostrar en las apps si hay actualización y poder actualizar desde ellas: el servidor desde el panel web, el cliente con un comando.
+2. (hecho) Auto-update: `updates.py` (idéntico en server/cli) contra la API de Releases; panel `GET/POST /api/manage/update` (POST = destructive/admin) + `UpdateControl.vue`; tras apt el panel hace execve de `/usr/bin/Vpn4HoundServer` pasando token/sesiones/servicios por un pipe heredado (`VPN4HOUND_PANEL_HANDOFF_FD`). CLI `--check-update/--update`. Probado e2e en contenedor (0.0.9 → 0.1.0 real).
 3. Los cambios sin commitear del repo viejo del servidor (docs/audit-2026-11-02*, vistas Vue, dns_service, etc.) NO se migraron.
 4. #11 canal de control (ver `cli/context.md`).
 5. Fallo previo: el guard de `server/scripts/e2e_server_isolation.py` no puede leer `/proc/1/ns/*` en este kernel (PermissionError).

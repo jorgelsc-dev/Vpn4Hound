@@ -5,6 +5,7 @@ import { live, startPolling, stopPolling, toast, view } from './store.js';
 import MapView from './MapView.vue';
 import TrafficView from './TrafficView.vue';
 import TrafficHealth from './TrafficHealth.vue';
+import UpdateControl from './UpdateControl.vue';
 
 const logo = '/icon.svg'; // served by the Python backend, not bundled
 const vpn = computed(() => live.state?.services?.vpn), mitm = computed(() => live.state?.services?.mitm);
@@ -24,6 +25,7 @@ onUnmounted(stopPolling);
       </v-tabs>
       <v-spacer />
       <div class="v4h-pills">
+        <UpdateControl />
         <span class="v4h-pill"><i class="v4h-dot" :class="listener[1]"></i>{{ listener[0] }}</span>
         <span class="v4h-pill"><i class="v4h-dot" :class="mitm?.running ? 'on' : 'off'"></i>MITM {{ mitm?.running ? 'on' : 'off' }}</span>
         <span class="v4h-pill"><i class="v4h-dot" :class="online ? 'on' : 'idle'"></i>{{ online }} peer{{ online === 1 ? '' : 's' }} online</span>

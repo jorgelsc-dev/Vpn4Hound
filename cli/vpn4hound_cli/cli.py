@@ -5,15 +5,50 @@ import os
 from pathlib import Path
 import sys
 
-from . import config, telemetry
+from . import config, telemetry, updates
+
+PACKAGE = "vpn4hound-cli"
 
 
 def _version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
+    return updates.current(PACKAGE)
+
+
+def _update(check_only: bool) -> int:
+    status = updates.check(_version(), PACKAGE)
+    if status.get("error"):
+        print(f"Update check failed: {status['error']}", file=sys.stderr)
+        return 1
+    if not status["available"]:
+        print(f"Vpn4HoundCli {status['current']} is up to date (latest release {status['latest']}).")
+        return 0
+    print(f"Vpn4HoundCli {status['latest']} is available (installed {status['current']}): {status['releaseUrl']}")
+    if check_only:
+        return 0
+    if not status["installable"]:
+        print(status["reason"], file=sys.stderr)
+        return 1
+    if os.geteuid() != 0:
+        print("Requesting sudo to install the update…", file=sys.stderr, flush=True)
+        os.execvp("sudo", ["sudo", "--", sys.executable, "-m", "vpn4hound_cli.cli", "--update"])
+    path = updates.download(PACKAGE, status["latest"])
     try:
-        return version("vpn4hound-cli")
-    except PackageNotFoundError:
-        return "dev"
+        updates.install(path)
+    finally:
+        import shutil
+        shutil.rmtree(path.parent, ignore_errors=True)
+    print(f"Updated to {status['latest']}.")
+    return 0
+
+
+def _notice() -> None:
+    """One line when a newer release exists; interactive terminals only, 3 s at most, silent on failure."""
+    if os.environ.get("VPN4HOUND_NO_UPDATE_CHECK") or not sys.stderr.isatty():
+        return
+    status = updates.check(_version(), PACKAGE, timeout=3)
+    if status["available"]:
+        hint = "sudo Vpn4HoundCli --update" if status["installable"] else status["releaseUrl"]
+        print(f"Update available: Vpn4HoundCli {status['latest']} (installed {status['current']}): {hint}", file=sys.stderr, flush=True)
 
 
 def main(argv=None):
@@ -23,7 +58,17 @@ def main(argv=None):
     parser.add_argument("--protocol", type=int, choices=(1, 2), default=2, help="wire protocol generation (1 disables control-plane negotiation)")
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
+    parser.add_argument("--check-update", action="store_true", help="show whether a newer release exists and exit")
+    parser.add_argument("--update", action="store_true", help="install the latest release (.deb installs; asks for sudo)")
+    parser.add_argument("--no-update-check", action="store_true", help="skip the release check at start (also VPN4HOUND_NO_UPDATE_CHECK=1)")
     args = parser.parse_args(argv)
+    if args.check_update or args.update:
+        try:
+            return _update(check_only=args.check_update)
+        except updates.UpdateError as exc:
+            parser.exit(1, f"error: {exc}\n")
+    if not args.no_update_check and os.geteuid() != 0:
+        _notice()  # before sudo and before any route changes: a direct, unprivileged HTTPS request
     try:
         source = args.peer or input("[peer file or URL] > ").strip()
         if not source:
@@ -35,7 +80,7 @@ def main(argv=None):
             command = ["sudo", "--", sys.executable, "-m", "vpn4hound_cli.cli", source,
                        *(["--socks"] if args.socks else []),
                        *(["--protocol", str(args.protocol)] if args.protocol != 2 else []),
-                       *(["-v"] if args.verbose else [])]
+                       *(["-v"] if args.verbose else []), "--no-update-check"]
             print("Requesting sudo for the VPN…", file=sys.stderr, flush=True)
             os.execvp("sudo", command)
             return
@@ -58,4 +103,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

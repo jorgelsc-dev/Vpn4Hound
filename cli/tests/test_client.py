@@ -633,3 +633,22 @@ def test_socks_names_go_to_the_vpn_resolver_instead_of_failing_as_non_ip(monkeyp
     assert browser_client.resolve_ip("echo.test", ["10.77.0.1"]) == "10.77.0.1"
     assert asked == [("10.77.0.1", 53)]
     assert browser_client.dns_servers({"dns": ["not-an-ip", "10.77.0.1"]}) == ["10.77.0.1"]
+
+
+def test_update_check_never_runs_for_non_interactive_or_privileged_starts(monkeypatch):
+    from vpn4hound_cli import updates
+    monkeypatch.setattr(updates, "check", lambda *a, **k: pytest.fail("no network check expected"))
+    monkeypatch.setattr(cli.sys.stderr, "isatty", lambda: False, raising=False)
+    cli._notice()  # pytest's stderr is not a terminal
+    monkeypatch.setenv("VPN4HOUND_NO_UPDATE_CHECK", "1")
+    cli._notice()
+
+
+def test_check_update_reports_without_installing(monkeypatch, capsys):
+    from vpn4hound_cli import updates
+    monkeypatch.setattr(updates, "check", lambda current, package, timeout=5: {
+        "current": "0.1.0", "latest": "0.2.0", "available": True, "installable": True, "reason": "",
+        "releaseUrl": "https://github.com/x/releases/tag/v0.2.0"})
+    monkeypatch.setattr(updates, "download", lambda *a: pytest.fail("--check-update must not download"))
+    assert cli.main(["--check-update"]) == 0
+    assert "0.2.0 is available (installed 0.1.0)" in capsys.readouterr().out

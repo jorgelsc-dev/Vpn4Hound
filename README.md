@@ -20,6 +20,12 @@ sudo apt install ./vpn4hound-cli_X.Y.Z_amd64.deb      # Vpn4HoundCli
 
 Each package bundles its Python wheels and builds a private venv in `/opt/<package>` at install time, offline. Removing the package keeps `/etc/vpn4hound` and data.
 
+## Updates
+
+- **Server panel:** the toolbar shows the installed version; when a newer release exists an **Update to vX.Y.Z** button opens the notes and installs it (admin only): download, size + SHA-256 (release `SHA256SUMS`) + control-field check, stop the panel-owned VPN/MITM, `apt-get install`, re-exec on the same URL with the same token and sessions, and resume the services. Checked every 6 h (cached), `GET /api/manage/update?refresh=1` forces it.
+- **Client:** `Vpn4HoundCli --check-update`, `sudo Vpn4HoundCli --update`; interactive starts print one line when a newer release exists (3 s timeout, before any route change; `--no-update-check` or `VPN4HOUND_NO_UPDATE_CHECK=1` disables it).
+- Only `.deb` installations update themselves; source checkouts use `git pull`. Integrity relies on GitHub (HTTPS + the release checksums).
+
 ## Versioning and releases
 
 Every push to `main` runs `.github/workflows/release.yml`: tests, next version, both `.deb`, an install test on Debian/Ubuntu/Kali, and a GitHub Release `vX.Y.Z` (one version for both packages). The version comes from [Conventional Commits](https://www.conventionalcommits.org/) since the last tag (`packaging/next_version.py`):
