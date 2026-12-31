@@ -32,6 +32,8 @@ pub fn load() -> Json {
         "socks" => Some(text(&saved, "socks")).filter(|socks| socks_address(socks).is_ok()).unwrap_or(""),
         "interfaces" => Choice::read(saved.get("interfaces")).to_json(),
         "proxy_interfaces" => Choice::read(saved.get("proxy_interfaces")).to_json(),
+        "tunnel_panel" => saved.get("tunnel_panel") != Some(&Json::Bool(false)),
+        "tunnel_key_exchange" => if text(&saved, "tunnel_key_exchange") == "hybrid" { "hybrid" } else { "pq" },
     };
     for (name, default, least, most) in NUMBERS {
         result.set(name, int(&saved, name, default).clamp(least, most));
@@ -45,7 +47,7 @@ pub fn load() -> Json {
 
 /// Applies the fields of `changes`. Fields that this version does not know stay in the file.
 pub fn edit(changes: &Json) -> Res<()> {
-    let known: Vec<&str> = NUMBERS.iter().map(|number| number.0).chain(["socks", "interfaces", "proxy_interfaces"]).collect();
+    let known: Vec<&str> = NUMBERS.iter().map(|number| number.0).chain(["socks", "interfaces", "proxy_interfaces", "tunnel_panel", "tunnel_key_exchange"]).collect();
     let Json::Object(fields) = changes else { return Err("Send an object.".into()) };
     if !only_fields(changes, &known) {
         return Err(format!("Only these can be changed: {}.", known.join(", ")));
@@ -56,6 +58,9 @@ pub fn edit(changes: &Json) -> Res<()> {
             Some((_, _, least, most)) if !value.as_i64().is_some_and(|value| (*least..=*most).contains(&value)) => {
                 return Err(format!("{name} must be between {least} and {most}."));
             }
+            None if name == "tunnel_panel" && value.as_bool().is_none() => return Err("tunnel_panel must be true or false.".into()),
+            None if name == "tunnel_key_exchange" => drop(crate::panel_tls::policy(value.as_str().unwrap_or("?"))?),
+            None if name == "tunnel_panel" => {}
             None if name == "interfaces" || name == "proxy_interfaces" => {
                 merged.set(name, Choice::parse(value)?.to_json());
                 continue;

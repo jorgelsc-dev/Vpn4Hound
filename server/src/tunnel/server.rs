@@ -7,6 +7,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,7 @@ use crate::files::{flag, home, int, items, num, operator_uid, read_json, read_ob
 use crate::packet::{self, ICMP, ICMP6, TCP, UDP};
 use crate::policy::{Enforcer, Policy};
 use crate::security::{self, commands, Guard};
-use crate::tunnel::config;
+use crate::tunnel::{catalog, config};
 use crate::tunnel::dns::{self, Device, Resolver, Service, Zone};
 use crate::tunnel::network::{self, inside, Network};
 use crate::tunnel::udp::{Local, Udp};
@@ -271,6 +272,8 @@ pub struct Server {
     /// The interfaces of this computer that may reach the listener (`interfaces` in server.json).
     gate: Gate,
     dns: Option<Service>,
+    /// The thread that keeps the DNS-SD catalog of the private network, and how to end it.
+    catalog: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
     dns_file: Watched,
     dns_error: String,
     /// When `dns.json` says that devices may ask no other resolver: the addresses of the server, and its upstreams.
@@ -292,6 +295,8 @@ struct Isolation {
     resolvers: Vec<IpAddr>,
     /// Addresses of this computer and of the devices, some of which may be public.
     own: HashSet<IpAddr>,
+    /// Addresses of the server in the tunnel, where the panel listens on port 443.
+    panel: Vec<IpAddr>,
 }
 
 impl Isolation {
@@ -303,12 +308,14 @@ impl Isolation {
         // The VPN may use addresses that would pass for public ones.
         let peers = items(server, "peers").iter().flat_map(|peer| [text(peer, "ip"), text(peer, "ip6")]);
         let vpn = peers.chain([text(server, "server_ip"), text(server, "server_ip6")]).filter_map(|ip| ip.parse().ok());
-        Isolation { is_on: true, own: own_addresses().into_iter().chain(vpn).collect(), resolvers: servers.filter_map(|ip| ip.parse().ok()).collect() }
+        let panel = [text(server, "server_ip"), text(server, "server_ip6")].iter().filter_map(|ip| ip.parse().ok()).collect();
+        Isolation { is_on: true, own: own_addresses().into_iter().chain(vpn).collect(), resolvers: servers.filter_map(|ip| ip.parse().ok()).collect(), panel }
     }
 
     fn forbids(&self, info: &packet::Packet, ports: Option<(u16, u16)>) -> bool {
-        let is_dns = matches!(info.protocol, UDP | TCP) && ports.is_some_and(|(_, target)| target == 53);
-        self.is_on && !(is_dns && self.resolvers.contains(&info.dst)) && (!is_internet(info.dst) || self.own.contains(&info.dst))
+        let to = |port: u16| matches!(info.protocol, UDP | TCP) && ports.is_some_and(|(_, target)| target == port);
+        let is_allowed = to(53) && self.resolvers.contains(&info.dst) || to(crate::web::tunnel::PORT) && self.panel.contains(&info.dst);
+        self.is_on && !is_allowed && (!is_internet(info.dst) || self.own.contains(&info.dst))
     }
 }
 
@@ -343,6 +350,7 @@ impl Server {
             isolation: Isolation::default(),
             gate: Gate::default(),
             dns: None,
+            catalog: None,
             dns_file: Watched::new(dns::path()),
             dns_error: String::new(),
             dns_enforced: None,
@@ -478,7 +486,31 @@ impl Server {
         self.name_devices();
     }
 
+    /// Starts or ends the catalog of the private network as `dns.json` says.
+    fn follow_catalog(&mut self, wanted: bool) {
+        match (&self.catalog, &self.dns) {
+            (None, Some(dns)) if wanted => {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.catalog = Some((stop.clone(), catalog::follow(dns.resolver.clone(), stop)));
+            }
+            (Some(_), _) if !wanted || self.dns.is_none() => {
+                if let Some((stop, thread)) = self.catalog.take() {
+                    stop.store(true, Ordering::Relaxed);
+                    let _ = thread.join();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn apply_dns(&mut self, zone: Zone) -> Res<()> {
+        let wanted = zone.enabled && zone.catalog;
+        let result = self.start_dns(zone);
+        self.follow_catalog(wanted && self.dns.is_some());
+        result
+    }
+
+    fn start_dns(&mut self, zone: Zone) -> Res<()> {
         if !zone.enabled {
             self.dns_enforced = None;
             if self.dns.take().is_some() {
@@ -487,6 +519,7 @@ impl Server {
             return Ok(());
         }
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
+        let zone = zone.with_server(&servers);
         self.dns_enforced = zone.enforce.then(|| (servers, zone.upstream_addresses()));
         let sources = zone.blocklists.clone();
         if let Some(dns) = &self.dns {

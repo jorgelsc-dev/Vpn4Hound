@@ -182,6 +182,9 @@ pub fn list_peers() -> Res<Vec<Json>> {
             if !text(peer, "ip6").is_empty() {
                 row.set("ip6", text(peer, "ip6"));
             }
+            if !text(peer, "panel").is_empty() {
+                row.set("panel", text(peer, "panel"));
+            }
             row
         })
         .collect())
@@ -247,6 +250,13 @@ pub fn add_peer(name: &str, endpoint: &str) -> Res<Json> {
     }
     if let Some(dns) = server.get("client_dns").filter(|dns| dns.truthy()) {
         client.set("dns", dns.clone());
+    } else if crate::tunnel::dns::Zone::load().is_ok_and(|zone| zone.enabled) {
+        // The private DNS answers the panel, the devices and the catalog: the peer asks it.
+        let own = [text(&server, "server_ip"), text(&server, "server_ip6")];
+        client.set("dns", own.iter().filter(|ip| !ip.is_empty()).map(|ip| Json::from(*ip)).collect::<Vec<_>>());
+    }
+    if let Some(panel) = panel_for_profiles() {
+        client.set("panel", panel);
     }
     profile::validate(&client)?;
     edit_peers(&mut server, |peers| peers.push(peer));
@@ -254,6 +264,21 @@ pub fn add_peer(name: &str, endpoint: &str) -> Res<Json> {
     write_json(&path, &client)?;
     write_json(&server_path(), &server).inspect_err(|_| drop(remove_if_exists(&path)))?;
     Ok(client)
+}
+
+/// What a profile says about the panel in the tunnel; `None` when the operator turned it off (`"panel": ""` in
+/// `dns.json`) or its authority cannot be created.
+pub fn panel_for_profiles() -> Option<Json> {
+    let zone = crate::tunnel::dns::Zone::load().ok()?;
+    let name = zone.panel_name()?.to_string();
+    let domain = zone.zones().first().cloned().unwrap_or_else(|| "home.arpa".into());
+    match crate::panel_tls::ca_pem() {
+        Ok(ca) => Some(obj! { "name" => name, "domain" => domain, "ca" => ca }),
+        Err(error) => {
+            eprintln!("The profile has no panel: {error}");
+            None
+        }
+    }
 }
 
 /// Changes the address of the server or the DNS in the profile of a peer; its keys stay the same.
@@ -346,6 +371,41 @@ pub fn remove_peer(name: &str) -> Res<()> {
         let _ = write_json(&server_path(), &original);
         format!("Cannot delete {}: {e}", path.display())
     })
+}
+
+/// Lets a peer use the panel in the tunnel without signing in, with `role`, or takes that away with `off`. Its profile
+/// gets the current name and authority of the panel, so the device can open it.
+pub fn set_panel_access(name: &str, role: &str) -> Res<()> {
+    const ROLES: [&str; 4] = ["admin", "operator", "analyst", "auditor"];
+    if role != "off" && !ROLES.contains(&role) {
+        return Err(format!("The panel access must be off or a role: {}.", ROLES.join(", ")));
+    }
+    let server = edit_peer(name, |peer| {
+        if role == "off" {
+            if let Json::Object(fields) = peer {
+                fields.retain(|(field, _)| field != "panel");
+            }
+        } else {
+            peer.set("panel", role);
+        }
+    })?;
+    refresh_panel(name)?;
+    write_json(&server_path(), &server)
+}
+
+/// Writes the current panel block into the profile of a peer.
+pub fn refresh_panel(name: &str) -> Res<()> {
+    let mut client = Json::parse(&export_peer(name)?).map_err(|_| "Invalid peer file.")?;
+    match panel_for_profiles() {
+        Some(panel) => drop(client.set("panel", panel)),
+        None => {
+            if let Json::Object(fields) = &mut client {
+                fields.retain(|(field, _)| field != "panel");
+            }
+        }
+    }
+    profile::validate(&client)?;
+    write_json(&peer_path(name)?, &client)
 }
 
 /// Disables a credential but keeps its record and profile.

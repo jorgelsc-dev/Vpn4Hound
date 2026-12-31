@@ -136,7 +136,8 @@ fn rules(settings: &Json, subnet: &str) -> Vec<(&'static str, Vec<String>)> {
     let ports: &[&str] = if flag(settings, "all_tcp") { &[""] } else { &[" --dport 80", " --dport 443"] };
     let mut rules: Vec<_> = ports
         .iter()
-        .map(|only| ("nat", split(format!("PREROUTING -s {subnet} -p tcp{only} -j REDIRECT --to-ports {port} -m comment --comment vpn4hound-mitm"))))
+        // Connections to the server itself, such as the panel at its address in the tunnel, are never inspected.
+        .map(|only| ("nat", split(format!("PREROUTING -s {subnet} -p tcp{only} -m addrtype ! --dst-type LOCAL -j REDIRECT --to-ports {port} -m comment --comment vpn4hound-mitm"))))
         .collect();
     if flag(settings, "block_quic") {
         // Without QUIC and DNS over TLS, apps fall back to protocols that can be read.
@@ -320,7 +321,7 @@ mod tests {
     #[test]
     fn rules_follow_the_settings() {
         let all = rules(&obj! { "port" => 8443, "all_tcp" => true, "block_quic" => true }, "10.77.0.0/24");
-        assert_eq!(all[0].1.join(" "), "PREROUTING -s 10.77.0.0/24 -p tcp -j REDIRECT --to-ports 8443 -m comment --comment vpn4hound-mitm");
+        assert_eq!(all[0].1.join(" "), "PREROUTING -s 10.77.0.0/24 -p tcp -m addrtype ! --dst-type LOCAL -j REDIRECT --to-ports 8443 -m comment --comment vpn4hound-mitm");
         assert_eq!(all.iter().map(|rule| rule.0).collect::<Vec<_>>(), ["nat", "filter", "filter"]);
         assert_eq!(rules(&obj! { "port" => 1 }, "10.0.0.0/8").len(), 2);
     }

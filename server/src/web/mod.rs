@@ -10,6 +10,7 @@ pub mod proxy;
 mod routes;
 pub mod services;
 pub mod settings;
+pub mod tunnel;
 pub mod unit;
 pub mod update;
 
@@ -33,6 +34,7 @@ use crate::web::captures::Captures;
 use crate::web::gate::{links, Choice, Gate, Table};
 use crate::web::proxy::{socks_address, BrowserProxy, Settings};
 use crate::web::services::{Service, Services};
+use crate::web::tunnel::Tunnel;
 use crate::web::update::Updater;
 use crate::analyst::{self, Analyst};
 use crate::{diagnostics, mitm, Res};
@@ -65,6 +67,8 @@ pub struct Panel {
     pub updater: Updater,
     /// The local model that helps to read the traffic.
     pub analyst: Analyst,
+    /// The same panel at https://panel.home.arpa inside the VPN.
+    pub tunnel: Arc<Tunnel>,
     proxy: Arc<BrowserProxy>,
     ca_pem: String,
     overrides: Mutex<Overrides>,
@@ -102,6 +106,7 @@ impl Panel {
             services,
             updater: Updater::default(),
             analyst: Analyst::new(analyst::gguf()),
+            tunnel: Arc::default(),
             proxy: BrowserProxy::new(proxy, ca, captures, proxy_settings(&overrides)?),
             ca_pem: ca::public_pem(&ca::dir())?,
             overrides: Mutex::new(overrides),
@@ -162,6 +167,7 @@ impl Panel {
             obj! {
                 "name" => text(&peer, "name"), "ip" => text(&peer, "ip"), "endpoint" => field("server"),
                 "dns" => field("dns").unwrap_or_else(Json::array), "full_tunnel" => true,
+                "panel" => Some(text(&peer, "panel")).filter(|role| !role.is_empty()).unwrap_or("off"), "trustsPanel" => field("panel").is_some(),
             }
         };
         obj! {
@@ -169,6 +175,7 @@ impl Panel {
             "peers" => config::list_peers().unwrap_or_default().into_iter().map(peer).collect::<Vec<_>>(),
             "services" => self.services.status(), "endpointHint" => config::endpoint_suggestion(shown), "mitm" => mitm::settings(),
             "access" => self.reach(shown),
+            "tunnelPanel" => self.tunnel.status(),
             "web" => self.state(),
             "capabilities" => obj! {
                 "ipv4FullTunnel" => true, "ipv6Transport" => true, "clientRepository" => "Vpn4HoundCli", "postQuantumHandshake" => "X25519+ML-KEM-768",
@@ -235,12 +242,14 @@ pub fn run(options: &Options) -> Res<()> {
     let panel = Panel::new(address, proxy_address, access, overrides, Services::new(program))?;
     panel.analyst.autoload();
     let limits = ServerConfig { max_request_body_bytes: routes::MAX_UPLOAD, max_keepalive_requests: 1, enable_http2: false, ..ServerConfig::default() };
-    let server = Server::bind(routes::app(&panel), address, limits).map_err(busy(host, address.port()))?;
+    let app = routes::app(&panel);
+    let server = Server::bind(app.clone(), address, limits).map_err(busy(host, address.port()))?;
 
     handle_signals();
     let stop = Arc::new(AtomicBool::new(false));
     let (proxy, stopped) = (panel.proxy.clone(), stop.clone());
     let browsing = std::thread::spawn(move || proxy.run(&listener, &stopped));
+    let inside = panel.tunnel.follow(app, stop.clone());
     let (handle, _, serving) = server.spawn();
     emit("web", Level::Info, "service.started", obj! { "port" => i64::from(address.port()) });
     codes::announce(&host.to_string(), address.port());
@@ -262,7 +271,7 @@ pub fn run(options: &Options) -> Res<()> {
     emit("web", Level::Info, "service.stopping", Json::object());
     stop.store(true, Ordering::Relaxed);
     handle.stop();
-    let _ = (browsing.join(), serving.join());
+    let _ = (browsing.join(), serving.join(), inside.join());
     panel.services.close(); // last, when no request can start them again
     if successor().is_none() {
         codes::withdraw();

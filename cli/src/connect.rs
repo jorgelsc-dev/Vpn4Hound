@@ -421,8 +421,17 @@ fn new_resolv_conf(profile: &Profile, original: &str) -> Option<String> {
         return None;
     }
     let servers = vpn_resolvers(profile).into_iter().take(3).map(|ip| format!("nameserver {ip}\n"));
-    let kept = original.lines().filter(|line| ["search ", "domain ", "options "].iter().any(|word| line.starts_with(word)));
-    Some(format!("{RESOLV_MARK}\n") + &servers.chain(kept.map(|line| format!("{line}\n"))).collect::<String>())
+    let mut kept: Vec<String> =
+        original.lines().filter(|line| ["search ", "domain ", "options "].iter().any(|word| line.starts_with(word))).map(String::from).collect();
+    // The domain of the private network comes first, so its catalog of services is found by DNS-SD.
+    if let Some(panel) = &profile.panel {
+        match kept.iter_mut().find(|line| line.starts_with("search ")) {
+            Some(line) if !line.split_whitespace().any(|domain| domain == panel.domain) => *line = format!("search {} {}", panel.domain, &line[7..]),
+            Some(_) => {}
+            None => kept.push(format!("search {}", panel.domain)),
+        }
+    }
+    Some(format!("{RESOLV_MARK}\n") + &servers.chain(kept.into_iter().map(|line| line + "\n")).collect::<String>())
 }
 
 /// Without systemd-resolved the whole computer reads `/etc/resolv.conf`.
@@ -457,10 +466,30 @@ fn configure_dns(profile: &Profile, undo: &mut Undo) -> Result<(), String> {
     undo.apply(Change::Dns { iface: iface.into() })?; // recorded first so a partial setup is always reverted
     let mut dns = vec!["dns", iface];
     dns.extend(servers.iter().map(String::as_str));
-    [&dns[..], &["domain", iface, "~."], &["default-route", iface, "yes"]]
+    let mut domains = vec!["domain", iface, "~."];
+    domains.extend(profile.panel.as_ref().map(|panel| panel.domain.as_str()));
+    [&dns[..], &domains[..], &["default-route", iface, "yes"]]
         .iter()
         .try_for_each(|args| resolvectl(args))
         .map_err(|e| format!("DNS configuration through systemd-resolved failed (the tunnel itself was not at fault): {e}"))
+}
+
+/// Where the copy of the authority of the panel is kept while the VPN runs.
+pub const PANEL_CA: &str = "/run/vpn4hound-cli/panel-ca.pem";
+
+/// Says where the panel of the server answers, and keeps its authority where tools can use it (`curl --cacert`).
+fn announce_panel(profile: &Profile) {
+    let Some(panel) = &profile.panel else { return };
+    let saved = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(PANEL_CA, &panel.ca).and_then(|()| fs::set_permissions(PANEL_CA, fs::Permissions::from_mode(0o644)))
+    };
+    let trusted = Path::new(crate::trust::SYSTEM_FILE).exists();
+    let hint = if trusted { String::new() } else { format!(" Trust its CA once with: Vpn4HoundCli --trust-panel <peer> (copy in {PANEL_CA})") };
+    match saved {
+        Ok(()) => log(format_args!("Panel of the server: https://{}/ (TLS 1.3 and HTTP/3, post-quantum key exchange).{hint}", panel.name)),
+        Err(error) => log(format_args!("Panel of the server: https://{}/. Its CA could not be saved ({error}).", panel.name)),
+    }
 }
 
 /// The real network behind [`Client`].
@@ -622,6 +651,7 @@ pub fn connect(profile: &Profile, protocol: u8, lan: bool, serve: &[Service]) ->
         }
     }
     configure_dns(profile, &mut undo)?;
+    announce_panel(profile);
     let events = Telemetry::stdout();
     let extra = obj! { "fullTunnel" => true };
     let link = System { undo: Some(undo), transport, finder, stamps, tun, events: &events, extra, started: Instant::now() };
@@ -709,6 +739,10 @@ mod tests {
         assert!(new_resolv_conf(&profile, "").is_some() && new_resolv_conf(&profile, "nameserver 127.0.0.1\n").is_none());
         profile.dns = vec!["10.77.0.1".parse().unwrap()];
         assert!(new_resolv_conf(&profile, "nameserver 127.0.0.1\n").unwrap().contains("\nnameserver 10.77.0.1\n"));
+        let ca = wsbuilder::pki::CertificateAuthority::create("Panel").unwrap().certificate_pem().to_string();
+        profile.panel = Some(vpn4hound_common::profile::Panel { name: "panel.home.arpa".into(), domain: "home.arpa".into(), ca });
+        assert!(new_resolv_conf(&profile, original).unwrap().contains("\nsearch home.arpa home.example\n"), "the private domain comes first");
+        assert!(new_resolv_conf(&profile, "").unwrap().ends_with("search home.arpa\n"));
     }
 
     #[test]

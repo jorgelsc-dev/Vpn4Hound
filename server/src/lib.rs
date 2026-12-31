@@ -13,6 +13,7 @@ pub mod evidence;
 pub mod files;
 pub mod mitm;
 pub mod packet;
+pub mod panel_tls;
 pub mod policy;
 pub mod security;
 pub mod snapshots;
