@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use vpn4hound_common::contracts::{self, Inbox};
 use vpn4hound_common::crypto::{self, Key, Refused, Session, MSG_CTRL, MSG_DATA, MSG_INIT};
-use vpn4hound_common::net::{is_internet, own_addresses};
+use vpn4hound_common::net::{is_internet, own_addresses, Cidr};
 use vpn4hound_common::process::{handle_signals, is_root, is_stopping, wait_readable};
 use wsbuilder::{obj, Json};
 
@@ -24,6 +24,8 @@ use crate::files::{flag, home, int, items, num, operator_uid, read_json, read_ob
 use crate::packet::{self, ICMP, ICMP6, TCP, UDP};
 use crate::policy::{Enforcer, Policy};
 use crate::security::{self, commands, Guard};
+use crate::sniffer::honeypot::{self, Honeypot};
+use crate::sniffer::{self, signatures};
 use crate::tunnel::{catalog, config};
 use crate::tunnel::dns::{self, Device, Resolver, Service, Zone};
 use crate::tunnel::network::{self, inside, Network};
@@ -281,6 +283,13 @@ pub struct Server {
     dns_enforced: Option<(Vec<IpAddr>, Vec<IpAddr>)>,
     guard: Guard,
     security_file: Watched,
+    /// The decoys of the honeypot, with the settings they were opened with.
+    honeypot: Option<(honeypot::Settings, Honeypot)>,
+    /// The networks of the devices (`subnet`, `subnet6`).
+    devices: Vec<Cidr>,
+    sniffer_file: Watched,
+    sniffer: sniffer::Config,
+    sniffer_error: String,
     /// New connections and DNS questions of the devices since anything last came back, and when the first was.
     unanswered: (i64, Option<Instant>),
     warned_classic: Option<Instant>,
@@ -297,6 +306,8 @@ struct Isolation {
     own: HashSet<IpAddr>,
     /// Addresses of the server in the tunnel, where the panel listens on port 443.
     panel: Vec<IpAddr>,
+    /// TCP and UDP ports of the honeypot on those addresses: a probe must reach the decoy to be seen.
+    decoys: (Vec<u16>, Vec<u16>),
 }
 
 impl Isolation {
@@ -309,12 +320,18 @@ impl Isolation {
         let peers = items(server, "peers").iter().flat_map(|peer| [text(peer, "ip"), text(peer, "ip6")]);
         let vpn = peers.chain([text(server, "server_ip"), text(server, "server_ip6")]).filter_map(|ip| ip.parse().ok());
         let panel = [text(server, "server_ip"), text(server, "server_ip6")].iter().filter_map(|ip| ip.parse().ok()).collect();
-        Isolation { is_on: true, own: own_addresses().into_iter().chain(vpn).collect(), resolvers: servers.filter_map(|ip| ip.parse().ok()).collect(), panel }
+        let resolvers = servers.filter_map(|ip| ip.parse().ok()).collect();
+        Isolation { is_on: true, own: own_addresses().into_iter().chain(vpn).collect(), resolvers, panel, decoys: (vec![], vec![]) }
     }
 
     fn forbids(&self, info: &packet::Packet, ports: Option<(u16, u16)>) -> bool {
         let to = |port: u16| matches!(info.protocol, UDP | TCP) && ports.is_some_and(|(_, target)| target == port);
-        let is_allowed = to(53) && self.resolvers.contains(&info.dst) || to(crate::web::tunnel::PORT) && self.panel.contains(&info.dst);
+        let decoy = ports.is_some_and(|(_, port)| match info.protocol {
+            TCP => self.decoys.0.contains(&port),
+            UDP => self.decoys.1.contains(&port),
+            _ => false,
+        });
+        let is_allowed = to(53) && self.resolvers.contains(&info.dst) || (to(crate::web::tunnel::PORT) || decoy) && self.panel.contains(&info.dst);
         self.is_on && !is_allowed && (!is_internet(info.dst) || self.own.contains(&info.dst))
     }
 }
@@ -356,6 +373,11 @@ impl Server {
             dns_enforced: None,
             guard: Guard::new(),
             security_file: Watched::new(security::path()),
+            honeypot: None,
+            devices: Vec::new(),
+            sniffer_file: Watched::new(sniffer::path()),
+            sniffer: sniffer::Config::default(),
+            sniffer_error: String::new(),
             unanswered: (0, None),
             warned_classic: None,
         };
@@ -363,6 +385,7 @@ impl Server {
         result.load_policy();
         result.load_security();
         result.load_dns();
+        result.load_sniffer();
         Ok(result)
     }
 
@@ -372,6 +395,9 @@ impl Server {
             return Err("The server identity changed: restart it to apply the new one.".into());
         }
         self.isolation = Isolation::load(server);
+        self.isolation.decoys = self.decoys();
+        self.devices = ["subnet", "subnet6"].iter().filter_map(|name| config::network(text(server, name))).collect();
+        signatures::set_devices(self.devices.clone());
         self.gate.set(Choice::read(server.get("interfaces")));
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
         self.guard.set_addresses(own_addresses().into_iter().collect(), servers);
@@ -473,6 +499,74 @@ impl Server {
     }
 
     /// An invalid document keeps the active resolver.
+    /// Reads `sniffer.json` again when it changed, and opens or closes the decoys as it says.
+    fn load_sniffer(&mut self) {
+        if self.sniffer_file.changed() {
+            match sniffer::Config::load() {
+                Ok(config) => {
+                    config.apply();
+                    emit("sniffer", Level::Info, "sniffer.configured", config.describe());
+                    self.sniffer = config;
+                    self.sniffer_error.clear();
+                }
+                Err(error) => {
+                    eprintln!("sniffer.json rejected, the previous settings stay active: {error}");
+                    emit("sniffer", Level::Error, "sniffer.rejected", Json::object());
+                    self.sniffer_error = error;
+                }
+            }
+        }
+        let wanted = self.sniffer.honeypot.enabled.then(|| self.sniffer.honeypot.clone());
+        if self.honeypot.as_ref().map(|(settings, _)| settings) == wanted.as_ref() {
+            return;
+        }
+        if self.honeypot.take().is_some() {
+            emit("sniffer", Level::Info, "honeypot.stopped", Json::object());
+        }
+        self.isolation.decoys = (vec![], vec![]);
+        let Some(settings) = wanted else { return };
+        let addresses: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
+        let open = || Ok(honeypot::bind(&settings, &addresses));
+        let sockets = match &self.links.network {
+            Some(network) => inside(&network.name, open),
+            None => open(),
+        };
+        match sockets.and_then(|sockets| Honeypot::start(sockets, self.devices.clone())) {
+            Ok(started) => {
+                emit("sniffer", Level::Info, "honeypot.started", started.status());
+                self.honeypot = Some((settings, started));
+                self.isolation.decoys = self.decoys();
+            }
+            Err(error) => {
+                eprintln!("The honeypot did not start: {error}");
+                self.sniffer_error = error;
+                // Not again every round: only when sniffer.json changes.
+                self.sniffer.honeypot.enabled = false;
+            }
+        }
+    }
+
+    fn decoys(&self) -> (Vec<u16>, Vec<u16>) {
+        self.honeypot.as_ref().map_or_else(Default::default, |(settings, _)| (settings.tcp.clone(), settings.udp.clone()))
+    }
+
+    /// Status of the sniffer for the panel.
+    fn sniffer_status(&self) -> Json {
+        let mut status = self.sniffer.describe();
+        let honeypot = self.honeypot.as_ref().map_or_else(|| obj! { "running" => false }, |(_, honeypot)| honeypot.status());
+        status.set("honeypotStatus", honeypot).set("error", self.sniffer_error.as_str());
+        status
+    }
+
+    /// Turns what the sniffer and the honeypot saw into alerts of the device that did it.
+    fn take_findings(&mut self, now: Instant) {
+        for finding in sniffer::take() {
+            let Some(at) = self.routes.get(&finding.ip) else { continue };
+            let name = self.peers[*at].name.clone();
+            self.guard.found(&name, finding.kind, finding.severity, finding.details, now);
+        }
+    }
+
     fn load_dns(&mut self) {
         if !self.dns_file.changed() {
             return;
@@ -849,7 +943,7 @@ impl Server {
             "handshake" => obj! { "protocol" => String::from_utf8_lossy(crypto::PROTO).into_owned(), "kem" => "ML-KEM-768", "postQuantum" => true },
             "traffic" => self.counters.json(),
             "unanswered" => obj! { "requests" => self.unanswered.0, "seconds" => self.unanswered.1.map_or(0, |since| since.elapsed().as_secs() as i64) },
-            "policy" => self.policy.status(), "isolated" => self.isolation.is_on, "dns" => dns, "security" => self.guard.status(),
+            "policy" => self.policy.status(), "isolated" => self.isolation.is_on, "dns" => dns, "security" => self.guard.status(), "sniffer" => self.sniffer_status(),
             "capture" => self.links.capture.as_ref().map_or_else(|| obj! { "running" => false }, Capture::status),
             "peers" => peers.collect::<Vec<_>>(),
         }
@@ -882,6 +976,7 @@ impl Server {
         self.load_policy();
         self.load_security();
         self.load_dns();
+        self.load_sniffer();
         self.run_commands();
         let now = Instant::now();
         if let Some(dns) = &self.dns {
@@ -891,6 +986,7 @@ impl Server {
                 }
             }
         }
+        self.take_findings(now);
         let names: Vec<String> = self.peers.iter().map(|peer| peer.name.clone()).collect();
         self.guard.tick(now, &names);
         let status = self.status().dump();

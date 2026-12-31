@@ -43,7 +43,8 @@ fn validate(file: &str, document: &Json) -> Res<()> {
         "policy.json" => Policy::compile(document).map(drop),
         "dns.json" => Zone::compile(document).map(drop),
         "security.json" => crate::security::Config::compile(document).map(drop),
-        _ => Err("Staged changes cover policy.json, dns.json and security.json.".into()),
+        "sniffer.json" => crate::sniffer::Config::compile(document).map(drop),
+        _ => Err("Staged changes cover policy.json, dns.json, security.json and sniffer.json.".into()),
     }
 }
 

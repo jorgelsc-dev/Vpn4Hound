@@ -113,6 +113,18 @@ A firewall with its own drop policy for forwarded traffic, such as firewalld, ca
 
 Nothing of this touches the network of the computer, its firewall or the panel: it all happens in the packet loop of the server. A device in quarantine still reaches SSH (TCP 22) of this computer, the DNS of the server and the `protected` destinations of `security.json`; rate limits never apply to them either. The ACL of each device stays in `policy.json`.
 
+**Sniffer and honeypot.** `sniffer.json` (the Security node, or `changes prepare sniffer.json`) adds three things, all on the copy of the traffic or on sockets of their own, so the packet loop never waits for them:
+
+- `decoders` (on): the packet list names the application protocol of packets that were plain TCP or UDP (SSH, SMB, SIP, NTP, Redis, LDAP, Kerberos, QUIC, STUN, WireGuard, DHCP, SNMP, Syslog, TFTP, RADIUS, Modbus, DNP3, MQTT and more), with a one-line summary.
+- `signatures` (on): about thirty attack strings (Log4Shell, Shellshock, web shells, path traversal, SQL and command injection, reverse shells, miners, known scanners) in what devices send, plus `extra_signatures` of your own (`{"name", "pattern", "severity", "category"}`). Each device is reported once per signature every ten minutes.
+- `honeypot` (off): decoys on the address of the server in the tunnel (by default TCP 21, 22, 23, 25, 110, 139, 445, 1433, 3306, 3389, 5432, 5900, 6379, 8080, 8443, 9200, 11211, 27017 and UDP 69, 123, 161, 1900, 5060; never 53 or 443). They answer only devices of the VPN, like the service they pretend to be. No device has a reason to open one, so whoever does is probing the server. With `isolate` on, the decoy ports stay reachable.
+
+Findings are alerts of the device (kinds `signature` and `honeypot`) with what it sent, and they follow the cooldown and responses of `security.json`; `"detection": {"signature": {"enabled": false}}` there silences a kind.
+
+**Panel in the tunnel.** While the server runs, the panel also answers inside the VPN at `https://panel.home.arpa` (and the address of the server), over TLS 1.3 on TCP 443 and HTTP/3 on UDP 443, with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `Vpn4HoundCli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be the name or an address of the server, and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
+
+**Private DNS zones and catalog.** `dns.json` also takes `panel` (the name, `""` turns it off), `zones` (local zones, `home.arpa` by default, never sent upstream) and `catalog`: with `true`, the server browses the network of the computer with mDNS every 2 minutes (printers, scanners, storage, TVs, speakers, SSH and web services) and publishes what it finds as DNS-SD under the first zone, so devices of the VPN can find them by unicast DNS (`_ipp._tcp.home.arpa`).
+
 **Analyst: a local model for the traffic.** `analyst.json` names a GGUF file (`model`, an absolute path; `fast` for the int8 mode, `max_context`, `max_tokens`, `temperature`, `autoload`). wsbuilder runs it on this computer: the weights are memory-mapped and the chat template comes from the file (Qwen, Llama 3, Gemma, Phi-3, Mistral and DeepSeek). Small instruct models of 1 to 4 B parameters work well.
 
 The panel (node 16) also manages the files, in `/var/lib/vpn4hound/models`: download a `.gguf` over HTTPS (suggested Qwen 2.5 and Llama 3.2 models, any address, an optional SHA-256 checked at the end; only public addresses, every redirect checked again, no proxy), upload one from the browser in 4 MiB pieces, choose one, load or unload it, and delete the others (never the one in use). A file only takes its name when it is complete and starts as a GGUF, and a new model must leave 2 GiB free on the disk. Downloading, finishing an upload and deleting need the configuration permission and are in the audit log.
@@ -144,7 +156,7 @@ Scripts send the token as `Authorization: Bearer`. `VPN4HOUND_MFA_SECRET` (base3
 
 | Path | Variable | Content |
 |---|---|---|
-| `/etc/vpn4hound` | `VPN4HOUND_HOME` | `server.json`, `peers/`, `mitm.json`, `web.json`, `policy.json`, `dns.json`, `security.json`, `analyst.json`, `mitm/` (CA), `snapshots/`, `logs/` |
+| `/etc/vpn4hound` | `VPN4HOUND_HOME` | `server.json`, `peers/`, `mitm.json`, `web.json`, `policy.json`, `dns.json`, `security.json`, `sniffer.json`, `analyst.json`, `mitm/` (CA), `panel-tls/` (CA of the panel), `snapshots/`, `logs/` |
 | `/var/lib/vpn4hound` | `VPN4HOUND_DATA` | `packets.db`, `inspection.db`, `evidence/` |
 | `/run/vpn4hound` | `VPN4HOUND_RUN` | state of the running server |
 
@@ -158,7 +170,7 @@ The configuration, devices, keys and CA are kept, and clients do not notice. Wha
 
 - Old packet and inspection databases are not read. They stay on the disk and can be deleted: `mitm.db` in `/var/lib/vpn4hound` and `~/.local/share/vpn4hound/Vpn4hound.db`.
 - HTTPS inspection opens only TLS 1.3.
-- The old dashboard (`dashboard`), the honeypot, `desktop-export` and the archived Electron client are gone.
+- The old dashboard (`dashboard`), `desktop-export` and the archived Electron client are gone. The honeypot is back, inside the tunnel (`sniffer.json`).
 - The capture reads the tunnel directly: there is no mirror interface, and the packet database has a fixed place (`--packets-db` is ignored).
 
 ## Development

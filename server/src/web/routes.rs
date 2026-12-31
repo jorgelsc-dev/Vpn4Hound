@@ -27,7 +27,7 @@ use crate::web::access::{audit, is_audited, needed, read_audit, Permission, Sess
 use crate::web::services::{self, Service};
 use crate::web::gate::Choice;
 use crate::web::{settings, update, Panel};
-use crate::{changes, db, diagnostics, evidence, mitm, snapshots, Res};
+use crate::{changes, db, diagnostics, evidence, mitm, sniffer, snapshots, Res};
 
 /// Only a key log is this large.
 pub const MAX_UPLOAD: usize = 6 * 1024 * 1024;
@@ -252,6 +252,10 @@ impl Panel {
             ["viewer", "viewer.js"] => Ok(Response::bytes(200, SCRIPT, "text/javascript; charset=utf-8")),
             ["viewer", "viewer.css"] => Ok(Response::bytes(200, STYLE, "text/css; charset=utf-8")),
             ["ca.pem"] => Ok(Response::bytes(200, self.ca_pem.as_str(), "application/x-pem-file")),
+            ["panel-ca.pem"] => {
+                let pem = std::fs::read_to_string(crate::panel_tls::dir().join("ca.pem")).map_err(|_| missing("The panel CA appears when the panel listens in the tunnel."))?;
+                Ok(Response::bytes(200, pem, "application/x-pem-file"))
+            }
             ["ca-next.pem"] => {
                 let pem = ca::public_pem(&ca::dir().join("next")).map_err(|_| missing("No CA is prepared. Prepare a rotation first."))?;
                 Ok(Response::bytes(200, pem, "application/x-pem-file"))
@@ -316,6 +320,18 @@ impl Panel {
                 let version = security::Config::compile(&document).map(|config| config.version).unwrap_or_default();
                 let live = active("security").map(without_alert_details);
                 json(obj! { "version" => version, "document" => document, "example" => security::example(), "active" => live })
+            }
+            ["sniffer"] => {
+                let document = changes::document("sniffer.json", Json::object());
+                let saved = sniffer::Config::compile(&document).map(|config| config.describe());
+                let built_in: Vec<Json> = sniffer::signatures::BUILT_IN
+                    .iter()
+                    .map(|(name, category, severity, _)| obj! { "name" => *name, "category" => *category, "severity" => severity.name() })
+                    .collect();
+                json(obj! {
+                    "document" => document, "settings" => saved.unwrap_or(Json::Null), "active" => active("sniffer"),
+                    "signatures" => Json::Array(built_in), "example" => sniffer::example(),
+                })
             }
             ["alerts"] => json(obj! { "alerts" => security::recent_alerts(number(request, "limit", 100)?.clamp(1, 1000)) }),
             ["analyst"] => {
@@ -533,6 +549,18 @@ impl Panel {
                 accept(data, &["id"])?;
                 let only = Some(text(data, "id").to_string()).filter(|id| !id.is_empty());
                 start_list_update(blocklists::configured()?, only)
+            }
+            ["sniffer"] => {
+                accept(data, &["document"])?;
+                let document = data.get("document").unwrap_or(&Json::Null);
+                let config = sniffer::Config::compile(document)?;
+                changes::replace("sniffer.json", document)?;
+                let message = if config.honeypot.enabled {
+                    "Saved. The server applies it within 3 s; the decoys answer only devices of the VPN."
+                } else {
+                    "Saved. The server applies it within 3 s."
+                };
+                json(obj! { "ok" => true, "settings" => config.describe(), "message" => message })
             }
             ["dns"] => {
                 accept(data, &["document"])?;
@@ -866,6 +894,23 @@ mod tests {
     }
 
     #[test]
+    fn the_sniffer_and_its_honeypot_are_set_from_the_panel() {
+        let bench = bench();
+        let (status, view) = bench.get("/api/manage/sniffer");
+        assert_eq!(status, 200);
+        assert!(!items(&view, "signatures").is_empty() && view.get("settings").and_then(|s| s.get("honeypot")).and_then(|h| h.get("enabled")) == Some(&Json::Bool(false)));
+        // Without a server yet, a refused document answers 404 with the reason.
+        let refused = bench.post("/api/manage/sniffer", r#"{"document": {"honeypot": {"enabled": true, "tcp": [443]}}}"#);
+        assert!(refused.0 == 404 && refused.1.dump().contains("Port 443"), "{}", refused.1.dump());
+        assert_ne!(bench.post("/api/manage/sniffer", r#"{"document": {"surprise": 1}}"#).0, 200);
+        let (status, saved) = bench.post("/api/manage/sniffer", r#"{"document": {"signatures": false, "honeypot": {"enabled": true, "tcp": [22, 3389]}}}"#);
+        assert_eq!(status, 200, "{}", saved.dump());
+        let stored = crate::files::read_object(&crate::files::home().join("sniffer.json"));
+        assert_eq!(stored.get("signatures"), Some(&Json::Bool(false)));
+        assert!(crate::snapshots::FILES.contains(&"sniffer.json"));
+    }
+
+    #[test]
     fn the_analyst_reads_its_settings_and_only_queues_questions_with_a_model() {
         let bench = bench();
         assert_eq!(bench.post("/api/manage/init", "{}").0, 200);
@@ -1015,7 +1060,7 @@ mod tests {
             "/api/manage/state", "/api/manage/diagnostics", "/api/manage/events?limit=5", "/api/manage/logs/vpn", "/api/manage/audit",
             "/api/manage/sessions", "/api/manage/snapshots", "/api/manage/evidence", "/api/manage/changes", "/api/manage/dns", "/api/manage/policy",
             "/api/manage/datastore", "/api/manage/keylog", "/api/manage/ca", "/api/manage/export", "/api/manage/security", "/api/manage/alerts",
-            "/api/manage/dns/blocklists",
+            "/api/manage/dns/blocklists", "/api/manage/sniffer",
         ] {
             let (status, body) = bench.get(path);
             assert!(status == 200 && !body.is_null(), "{path}: {status} {}", body.dump());

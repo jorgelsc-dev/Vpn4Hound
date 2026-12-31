@@ -19,6 +19,9 @@ function startEdit(peer) { Object.assign(edit, {name: peer.name, endpoint: peer.
 async function saveEdit() {
   if (await act(`/api/manage/peers/${encodeURIComponent(edit.name)}/edit`, {endpoint: edit.endpoint.trim(), dns: edit.dns.split(/[,\n]/).map(item => item.trim()).filter(Boolean)})) editing.value = false;
 }
+// Who signs in to https://panel.home.arpa by the tunnel address alone; "off" still asks for a sign-in code.
+const ROLES = ['off', 'admin', 'operator', 'analyst', 'auditor'];
+const setPanel = (peer, role) => act(`/api/manage/peers/${encodeURIComponent(peer.name)}/edit`, {panel: role});
 async function remove() {
   const name = removing.value; removing.value = null;
   await act(`/api/manage/peers/${encodeURIComponent(name)}/remove`, {confirm: name});
@@ -36,7 +39,9 @@ async function remove() {
           <div class="v4h-muted v4h-mono">{{ peer.endpoint }} · full tunnel</div>
           <div v-if="status(peer.name)" class="v4h-muted v4h-mono">rx {{ bytes(status(peer.name).rx) }} · tx {{ bytes(status(peer.name).tx) }}</div>
           <v-chip v-if="status(peer.name)?.shared" size="x-small" color="error" variant="tonal">Profile in use on two computers: create one for each</v-chip>
-          <v-chip v-if="status(peer.name)?.clockBehind" size="x-small" color="error" variant="tonal">Refused: its clock is behind its last connection</v-chip></div>
+          <v-chip v-if="status(peer.name)?.clockBehind" size="x-small" color="error" variant="tonal">Refused: its clock is behind its last connection</v-chip>
+          <v-select class="v4h-peer-role" :model-value="peer.panel || 'off'" :items="ROLES" label="Panel in the tunnel" density="compact" :hide-details="peer.trustsPanel" persistent-hint
+            :hint="peer.trustsPanel ? '' : 'Download the profile again so it carries the panel CA'" @update:model-value="role => setPanel(peer, role)" /></div>
       </div>
       <div class="v4h-peer-actions">
         <v-btn icon size="small" variant="text" :href="`/api/manage/peers/${encodeURIComponent(peer.name)}/download`" :download="`${peer.name}.json`" aria-label="Download peer profile" title="Download peer.json"><v-icon :icon="mdiDownload" /></v-btn>

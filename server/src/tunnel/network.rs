@@ -34,7 +34,17 @@ pub fn run(command: &[&str]) -> Res<String> {
 
 /// Runs `work` in a thread moved to the network namespace; this thread stays where it is.
 pub fn inside<T: Send>(namespace: &str, work: impl FnOnce() -> Res<T> + Send) -> Res<T> {
-    let handle = File::open(namespace_path(namespace)).map_err(|e| format!("Cannot open the server network: {e}"))?;
+    inside_of(&open(namespace)?, work)
+}
+
+/// A handle of the network namespace: it still enters the namespace after its name is removed, while sockets
+/// opened there keep it alive.
+pub fn open(namespace: &str) -> Res<File> {
+    File::open(namespace_path(namespace)).map_err(|e| format!("Cannot open the server network: {e}"))
+}
+
+/// [`inside`] with a handle from [`open`].
+pub fn inside_of<T: Send>(handle: &File, work: impl FnOnce() -> Res<T> + Send) -> Res<T> {
     let enter = move || {
         // SAFETY: `handle` is an open namespace descriptor; only this short-lived thread changes namespace.
         if unsafe { libc::setns(handle.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {

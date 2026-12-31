@@ -43,6 +43,8 @@ struct Wanted {
 
 struct Running {
     wanted: Wanted,
+    /// The listeners are inside: stopping them needs a connection from there, also once the server removed it.
+    namespace: Option<std::fs::File>,
     provider: Arc<Provider>,
     tcp: Vec<(StopHandle, JoinHandle<std::io::Result<()>>)>,
     quic: Vec<(Arc<Http3Server>, JoinHandle<()>)>,
@@ -53,8 +55,17 @@ impl Running {
         for (server, _) in &self.quic {
             server.stop();
         }
-        for (handle, _) in &self.tcp {
-            handle.stop();
+        // The library wakes its accept() by connecting to the listener, which only works from its namespace.
+        let wake = || {
+            self.tcp.iter().for_each(|(handle, _)| handle.stop());
+            Ok(())
+        };
+        let woken = match &self.namespace {
+            Some(namespace) => network::inside_of(namespace, wake),
+            None => wake(),
+        };
+        if woken.is_err() {
+            return; // never wait for a listener that cannot be woken: the threads end with the panel
         }
         for (_, join) in self.quic {
             let _ = join.join();
@@ -121,7 +132,8 @@ fn read_peers() -> Peers {
 fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     let provider = Arc::new(Provider::new(wanted.identity.clone(), panel_tls::policy(&wanted.exchange)?)?);
     let tls: Arc<dyn TlsProvider> = provider.clone();
-    let mut running = Running { wanted: wanted.clone(), provider, tcp: vec![], quic: vec![] };
+    let namespace = if wanted.namespace.is_empty() { None } else { Some(network::open(&wanted.namespace)?) };
+    let mut running = Running { wanted: wanted.clone(), namespace, provider, tcp: vec![], quic: vec![] };
     for ip in &wanted.identity.addresses {
         let address = SocketAddr::new(*ip, PORT);
         let limits = ServerConfig { max_keepalive_requests: 100, enable_http2: false, tls: Some(tls.clone()), ..ServerConfig::default() };

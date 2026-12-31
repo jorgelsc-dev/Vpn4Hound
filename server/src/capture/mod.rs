@@ -17,7 +17,8 @@ use crate::capture::dissect::{Dissector, Record};
 use crate::events::{emit, Level};
 use crate::evidence::Frame;
 use crate::files::{home, int, packet_db, read_object};
-use crate::{db, Res};
+use crate::packet::{TCP, UDP};
+use crate::{db, sniffer, Res};
 
 const QUEUE: usize = 8192;
 const BATCH: usize = 1000;
@@ -98,6 +99,23 @@ impl Drop for Capture {
     }
 }
 
+/// What the sniffer adds to a packet: the application protocol the dissector does not know, and attack strings.
+fn sniff(record: &mut Record) {
+    let number = match record.protocol.as_ref() {
+        "tcp" => Some(TCP),
+        "udp" => Some(UDP),
+        _ => None,
+    };
+    if let (Some(number), Some(ports)) = (number, record.ports) {
+        if let Some((name, summary)) = sniffer::enrich(number, ports, record.payload) {
+            (record.protocol, record.summary) = (name.into(), summary);
+        }
+    }
+    if !record.payload.is_empty() {
+        sniffer::signatures::inspect(record.src, record.dst, record.ports, &record.protocol, record.payload);
+    }
+}
+
 fn write(mut db: Connection, frames: &Receiver<Frame>, shared: &Shared) {
     let mut dissector = Dissector::default();
     if let Err(error) = db::modernize(&mut db, quota(), TABLES) {
@@ -126,7 +144,8 @@ fn write(mut db: Connection, frames: &Receiver<Frame>, shared: &Shared) {
                 }
             }
         }
-        let records: Vec<Record> = batch.iter().filter_map(|(time, data)| dissector.read(*time, data)).collect();
+        let mut records: Vec<Record> = batch.iter().filter_map(|(time, data)| dissector.read(*time, data)).collect();
+        records.iter_mut().for_each(sniff);
         let quota = quota();
         let result = db::transaction(&mut db, |db| {
             for record in &records {
