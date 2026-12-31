@@ -17,6 +17,11 @@ for image in "${images[@]}"; do
     ls /usr/lib/*/libsqlite3.so.0 >/dev/null                 # loaded at run time by the capture
     test -f /usr/lib/systemd/system/vpn4hound-server.service -a -f /usr/lib/systemd/system/vpn4hound-web.service -a -f /usr/lib/systemd/system/vpn4hound-mitm.service -a -f /usr/lib/systemd/system/vpn4hound-cli@.service
     Vpn4HoundServer list-peers 2>&1 | grep -q init   # runs, and says what is missing
+    vpn4hound-server init >/dev/null
+    vpn4hound-server add phone 192.0.2.1:51821 >/dev/null 2>&1
+    vpn4hound-server list | grep -q phone
+    vpn4hound-server view phone 2>/dev/null | grep -q private_key
+    vpn4hound-server del phone >/dev/null
     test ! -e /opt/vpn4hound-cli
     test -x /opt/vpn4hound-server/desktop-launch
     test -f /usr/share/applications/vpn4hound-server.desktop -a -f /usr/share/icons/hicolor/scalable/apps/vpn4hound-server.svg
@@ -24,7 +29,7 @@ for image in "${images[@]}"; do
     dpkg-reconfigure vpn4hound-server
     test "$(ls /opt/vpn4hound-server)" = desktop-launch
     apt-get purge -y -qq vpn4hound-cli vpn4hound-server >/dev/null
-    test ! -e /opt/vpn4hound-cli -a ! -e /opt/vpn4hound-server -a ! -e /usr/bin/Vpn4HoundCli -a ! -e /usr/bin/Vpn4HoundServer
+    test ! -e /opt/vpn4hound-cli -a ! -e /opt/vpn4hound-server -a ! -e /usr/bin/Vpn4HoundCli -a ! -e /usr/bin/Vpn4HoundServer -a ! -L /usr/bin/vpn4hound-server
     echo "install/run/purge ok"
   '
 done

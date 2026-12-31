@@ -47,12 +47,22 @@ Over SSH, forward the same port: `ssh -L 8765:127.0.0.1:8765 host`. Do not publi
 
 `Vpn4HoundServer --help` lists them and `Vpn4HoundServer COMMAND --help` shows the options of one.
 
+The package also installs it as `vpn4hound-server`, with short names for the devices:
+
+```sh
+vpn4hound-server init                          # once: creates the server
+vpn4hound-server list                          # where it listens (UDP), and the devices
+vpn4hound-server add phone 203.0.113.5:51821   # the address that the device will call; without it, the local one
+vpn4hound-server view phone                    # its profile (.json), with its private key
+vpn4hound-server del phone
+```
+
 | Command | What it does |
 |---|---|
 | `web` | control panel and browser proxy (default) |
 | `chat` | assistant that asks what to do |
 | `up` | VPN server only |
-| `init`, `add-peer`, `list-peers`, `show-peer`, `show-client`, `rotate-peer`, `revoke-peer`, `remove-peer`, `suggest-endpoint` | server and devices |
+| `init`, `add-peer`, `list-peers`, `show-peer`, `show-client`, `rotate-peer`, `revoke-peer`, `remove-peer`, `suggest-endpoint` (short: `add`, `list`, `view`, `del`) | server and devices |
 | `isolate on`, `isolate off` | whether devices reach only the Internet |
 | `mitm`, `show-ca` | HTTPS inspection and its CA |
 | `snapshots`, `changes`, `evidence` | copies of the configuration, staged changes, sealed captures |

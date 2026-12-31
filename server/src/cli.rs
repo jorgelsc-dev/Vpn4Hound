@@ -44,13 +44,13 @@ const COMMANDS: &[Command] = &[
     Command { name: "chat", usage: "", help: "assistant that asks what to do", run: |_| assistant::chat() },
     Command { name: "up", usage: "", help: "VPN server; creates its configuration the first time", run: up },
     Command { name: "init", usage: "[--listen IP:PORT] [--subnet CIDR] [--subnet6 CIDR] [--force] [--backup] [--discard-peers]", help: "create the server keys and configuration", run: init },
-    Command { name: "list-peers", usage: "[--json]", help: "devices and their VPN addresses", run: list_peers },
+    Command { name: "list-peers", usage: "[--json]", help: "where the VPN listens, and the devices with their VPN addresses (also list)", run: list_peers },
     Command { name: "suggest-endpoint", usage: "[--json]", help: "local address and UDP port of this server", run: suggest_endpoint },
-    Command { name: "add-peer", usage: "NAME ADDRESS:PORT", help: "create the profile of a device", run: add_peer },
-    Command { name: "show-peer", usage: "NAME", help: "profile of a device, with its private key (also export-peer)", run: show_peer },
+    Command { name: "add-peer", usage: "NAME [ADDRESS:PORT]", help: "create the profile of a device, for the address of this server that it will call; the local one by default (also add)", run: add_peer },
+    Command { name: "show-peer", usage: "NAME", help: "profile of a device, with its private key (also view, export-peer)", run: show_peer },
     Command { name: "show-ca", usage: "", help: "public CA of the inspection", run: |_| show_ca(&ca::dir()) },
     Command { name: "show-client", usage: "NAME", help: "public CA and profile of a device", run: show_client },
-    Command { name: "remove-peer", usage: "NAME", help: "delete a device", run: |given| config::remove_peer(given.value(0)) },
+    Command { name: "remove-peer", usage: "NAME", help: "delete a device (also del)", run: remove_peer },
     Command { name: "revoke-peer", usage: "NAME [--reason TEXT]", help: "refuse a device but keep its record", run: revoke_peer },
     Command { name: "peer-panel", usage: "NAME off|admin|operator|analyst|auditor", help: "let a device open https://panel.home.arpa in the VPN without signing in, with that role", run: peer_panel },
     Command { name: "rotate-peer", usage: "NAME [--grace SECONDS]", help: "new key for a device; the old one works for a while (300 s)", run: rotate_peer },
@@ -69,7 +69,12 @@ const COMMANDS: &[Command] = &[
     Command { name: "watchdog", usage: "", help: "watch the change being applied (started by changes activate)", run: |_| watchdog() },
 ];
 
-const ALIASES: [(&str, &str); 2] = [("asistente", "chat"), ("export-peer", "show-peer")];
+const ALIASES: [(&str, &str); 6] =
+    [("asistente", "chat"), ("export-peer", "show-peer"), ("list", "list-peers"), ("add", "add-peer"), ("view", "show-peer"), ("del", "remove-peer")];
+
+fn full_name(name: &str) -> &str {
+    ALIASES.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, name)| name)
+}
 
 /// What was written after a command.
 #[derive(Debug, Default, PartialEq)]
@@ -142,7 +147,7 @@ fn usage() -> String {
 
 /// Runs one command in this process; the assistant uses it too.
 pub fn run(name: &str, arguments: &[String]) -> Res<()> {
-    let name = ALIASES.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, name)| name);
+    let name = full_name(name);
     let command = COMMANDS.iter().find(|command| command.name == name).ok_or_else(|| format!("Unknown command {name:?}. See Vpn4HoundServer --help."))?;
     (command.run)(&parse(command.usage, arguments)?)
 }
@@ -202,7 +207,7 @@ pub fn main() -> ExitCode {
         arguments.insert(0, "web".into());
     }
     let (name, rest) = (arguments[0].clone(), &arguments[1..]);
-    if let Some(command) = COMMANDS.iter().find(|command| command.name == name).filter(|_| rest.iter().any(is_help)) {
+    if let Some(command) = COMMANDS.iter().find(|command| command.name == full_name(&name)).filter(|_| rest.iter().any(is_help)) {
         println!("usage: Vpn4HoundServer {name} {}\n\n{}", command.usage, command.help);
         return ExitCode::SUCCESS;
     }
@@ -324,8 +329,10 @@ fn list_peers(given: &Given) -> Res<()> {
         println!("{}", Json::Array(peers).dump());
         return Ok(());
     }
+    let state = if live_status().is_some() { "running" } else { "stopped; start it with: systemctl enable --now vpn4hound-server" };
+    println!("VPN: UDP {} ({state})\n", text(&config::load()?, "listen"));
     if peers.is_empty() {
-        println!("No devices yet. Add one with: Vpn4HoundServer add-peer phone ADDRESS:PORT");
+        println!("No devices yet. Add one with: Vpn4HoundServer add phone ADDRESS:PORT");
     }
     for peer in peers {
         println!("{:<20} {}", text(&peer, "name"), text(&peer, "ip"));
@@ -363,8 +370,15 @@ fn warn_about_key() {
 }
 
 fn add_peer(given: &Given) -> Res<()> {
-    let (name, endpoint) = (given.value(0), given.value(1));
-    let client = config::add_peer(name, endpoint)?;
+    let (name, mut endpoint) = (given.value(0), given.value(1).to_string());
+    if endpoint.is_empty() {
+        let found = config::endpoint_suggestion(&config::load()?);
+        let host = Some(text(&found, "suggestedHost")).filter(|host| !host.is_empty()).ok_or("No local address was found: write ADDRESS:PORT after the name.")?;
+        let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
+        endpoint = format!("{host}:{}", int(&found, "suggestedPort", 0));
+        println!("The device will call {endpoint}. From outside your network it needs your public address: del {name}, then add {name} ADDRESS:PORT.");
+    }
+    let client = config::add_peer(name, &endpoint)?;
     println!("Device {name} created ({}): {}", text(&client, "address"), home().join(format!("peers/{name}.json")).display());
     warn_about_key();
     Ok(())
@@ -374,6 +388,15 @@ fn show_peer(given: &Given) -> Res<()> {
     let profile = config::export_peer(given.value(0))?;
     warn_about_key();
     print!("{profile}");
+    Ok(())
+}
+
+fn remove_peer(given: &Given) -> Res<()> {
+    let name = given.value(0);
+    let is_known = config::find_peer(&config::load()?, name).is_some();
+    // Also when it is not registered: it cleans up a leftover profile.
+    config::remove_peer(name)?;
+    println!("{}", if is_known { format!("Device {name} deleted.") } else { format!("There was no device {name}.") });
     Ok(())
 }
 
@@ -841,13 +864,13 @@ mod tests {
             "init --listen 0.0.0.0:5000", "add-peer phone vpn.example:5000", "list-peers", "list-peers --json", "suggest-endpoint", "isolate on", "isolate off", "show-peer phone",
             "export-peer phone", "rotate-peer phone --grace 60", "revoke-peer phone --reason lost", "mitm add Example.com", "mitm list", "mitm log",
             "snapshots take", "snapshots list", "changes list", "changes history", "evidence list", "diagnostics", "diagnostics --json", "logs --limit 5",
-            "remove-peer phone",
+            "remove-peer phone", "add laptop 192.0.2.1:5000", "list", "view laptop", "del laptop",
         ] {
             command(line).unwrap_or_else(|error| panic!("{line}: {error}"));
         }
         assert_eq!(mitm::names(&mitm::settings(), "domains"), ["example.com"]);
         for line in [
-            "init", "init --backup --discard-peers", "show-peer phone", "mitm add", "mitm list --all-domains", "mitm fly", "snapshots verify",
+            "init", "init --backup --discard-peers", "show-peer phone", "view laptop", "add", "del", "view", "mitm add", "mitm list --all-domains", "mitm fly", "snapshots verify",
             "snapshots verify nope", "changes prepare policy.json", "changes activate", "evidence verify x", "logs --limit 0", "watchdog", "rotate-peer x --grace soon",
         ] {
             assert!(command(line).is_err(), "{line}");

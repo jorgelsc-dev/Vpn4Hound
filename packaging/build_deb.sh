@@ -36,6 +36,11 @@ mkdir -p "$work/pkg/usr/bin" "$work/pkg/DEBIAN" "$work/pkg/usr/share/doc/$pkg"
 # The shared target directory only caches dependencies; the sources come from HEAD.
 (cd "$work" && VPN4HOUND_VERSION=$version CARGO_TARGET_DIR="$root/target/deb" cargo build --quiet --locked --release -p "$pkg")
 install -m0755 "$root/target/deb/release/$exe" "$work/pkg/usr/bin/$exe"
+programs=("$exe")
+if [[ "$component" == server ]]; then   # the same program, by the name of the package
+  ln -s "$exe" "$work/pkg/usr/bin/$pkg"
+  programs+=("$pkg")
+fi
 [[ "$("$work/pkg/usr/bin/$exe" --version)" == "$exe $version" ]]
 # Weak symbols are optional: the program works without them.
 glibc=$(objdump -T "$work/pkg/usr/bin/$exe" | awk '$2 != "w"' | grep -oE 'GLIBC_[0-9.]+' | cut -d_ -f2 | sort -uV | tail -1)
@@ -65,5 +70,5 @@ Description: $summary
 $details
 EOF
 dpkg-deb --root-owner-group --build "$work/pkg" "$out/${pkg}_${version}_${arch}.deb" >/dev/null
-tar -C "$work/pkg/usr/bin" --owner=0 --group=0 -czf "$out/${pkg}_${version}_linux_${arch}.tar.gz" "$exe"
+tar -C "$work/pkg/usr/bin" --owner=0 --group=0 -czf "$out/${pkg}_${version}_linux_${arch}.tar.gz" "${programs[@]}"
 echo "$out/${pkg}_${version}_${arch}.deb"
