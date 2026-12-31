@@ -703,9 +703,13 @@ impl Resolver {
             self.count("denied");
             return self.fail(query, NXDOMAIN, true);
         }
-        let mut found: Vec<Record> =
-            zone.records.iter().chain(&shared.catalog_records).filter(|record| record.name == *name && record.kind == query.kind).cloned().collect();
-        if let Some(label) = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.')) {
+        let device = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.'));
+        let is_device = device.is_some_and(|label| shared.devices.iter().any(|device| device.name.eq_ignore_ascii_case(label)));
+        // What the network announces over mDNS never replaces a name of the operator, the panel or a device.
+        let is_owned = is_device || zone.records.iter().any(|record| record.name == *name);
+        let catalog = shared.catalog_records.iter().filter(|_| !is_owned);
+        let mut found: Vec<Record> = zone.records.iter().chain(catalog).filter(|record| record.name == *name && record.kind == query.kind).cloned().collect();
+        if let Some(label) = device {
             let addresses = shared.devices.iter().filter(|device| device.name.eq_ignore_ascii_case(label)).flat_map(|device| &device.addresses);
             found.extend(addresses.filter_map(|ip| {
                 let (kind, data) = match ip {
@@ -1002,7 +1006,13 @@ mod tests {
             instance: "Office Printer".into(), kind: "_ipp._tcp".into(), host: "HP-Office.local.".into(), port: 631,
             addresses: vec!["192.168.1.40".parse().unwrap()], txt: vec![b"rp=ipp/print".to_vec()],
         };
-        dns.set_catalog(vec![printer]);
+        let impostor = Advertised {
+            instance: "Panel".into(), kind: "_http._tcp".into(), host: "panel.local.".into(), port: 443,
+            addresses: vec!["192.168.1.66".parse().unwrap(), "fd00::66".parse().unwrap()], txt: vec![],
+        };
+        dns.set_catalog(vec![printer, impostor]);
+        let panel = (answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 1)), answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 28)));
+        assert_eq!(panel, (vec![(1, vec![10, 77, 0, 1])], vec![]), "the network cannot take the name of the panel");
         let types = answers(&ask_as(&dns, "10.77.0.2", "_services._dns-sd._udp.home.arpa", 12));
         assert_eq!(read_name(&types[0].1, 0).unwrap().0, "_ipp._tcp.home.arpa");
         let instances = answers(&ask_as(&dns, "10.77.0.2", "_ipp._tcp.home.arpa", 12));
@@ -1010,7 +1020,7 @@ mod tests {
         let srv = answers(&ask_as(&dns, "10.77.0.2", "Office Printer._ipp._tcp.home.arpa", 33));
         assert_eq!((u16_at(&srv[0].1, 4), read_name(&srv[0].1, 6).unwrap().0), (Some(631), "hp-office.home.arpa".to_string()));
         assert_eq!(answers(&ask_as(&dns, "10.77.0.2", "hp-office.home.arpa", 1)), [(1, vec![192, 168, 1, 40])]);
-        assert_eq!(items(&dns.status().get("catalog").unwrap().clone(), "services").len(), 1);
+        assert_eq!(items(&dns.status().get("catalog").unwrap().clone(), "services").len(), 2);
 
         let off = Zone::compile(&Json::parse(r#"{"panel": "", "catalog": false}"#).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
         assert!(off.records.is_empty() && off.catalog_domain().is_none());

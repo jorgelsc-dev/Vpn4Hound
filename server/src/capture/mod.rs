@@ -145,7 +145,12 @@ fn write(mut db: Connection, frames: &Receiver<Frame>, shared: &Shared) {
             }
         }
         let mut records: Vec<Record> = batch.iter().filter_map(|(time, data)| dissector.read(*time, data)).collect();
-        records.iter_mut().for_each(sniff);
+        // A decoder that fails on a strange packet must never end the capture.
+        records.iter_mut().for_each(|record| {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sniff(record))).is_err() {
+                eprintln!("The sniffer failed on one packet; it was stored without its decoding.");
+            }
+        });
         let quota = quota();
         let result = db::transaction(&mut db, |db| {
             for record in &records {

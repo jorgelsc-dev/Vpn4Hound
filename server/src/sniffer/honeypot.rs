@@ -31,6 +31,8 @@ pub const DEFAULT_UDP: [u16; 5] = [69, 123, 161, 1900, 5060];
 const RESERVED: [u16; 2] = [53, crate::web::tunnel::PORT];
 const MAX_PORTS: usize = 64;
 const MAX_SESSIONS: usize = 32;
+/// Sessions of one device at once, so that one device cannot take every slot.
+const PER_DEVICE: usize = 4;
 const SESSION_BUDGET: Duration = Duration::from_secs(30);
 /// Bytes of what a device sent that go into the finding.
 const KEPT: usize = 512;
@@ -132,6 +134,40 @@ struct Shared {
     tls: Option<Arc<TlsServerConfig>>,
     /// UDP replies of each device in the current minute.
     replies: Mutex<Replies>,
+    /// Open TCP sessions: their id, device, end and a handle to close them when it passes, also mid-handshake.
+    open: Mutex<Vec<(u64, IpAddr, Instant, TcpStream)>>,
+    next_id: std::sync::atomic::AtomicU64,
+}
+
+impl Shared {
+    /// Takes a slot for a session of `peer`, or `None` when it has too many or there are none left.
+    fn admit(&self, stream: &TcpStream, peer: IpAddr) -> Option<u64> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.len() >= MAX_SESSIONS || open.iter().filter(|(_, ip, _, _)| *ip == peer).count() >= PER_DEVICE {
+            return None;
+        }
+        let handle = stream.try_clone().ok()?;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        open.push((id, peer, Instant::now() + SESSION_BUDGET, handle));
+        self.sessions.store(open.len(), Ordering::Relaxed);
+        Some(id)
+    }
+
+    fn release(&self, id: u64) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|(own, ..)| *own != id);
+        self.sessions.store(open.len(), Ordering::Relaxed);
+    }
+
+    /// Closes the sessions whose time is over; their threads then end on the next read or write.
+    fn reap(&self) {
+        let now = Instant::now();
+        for (.., end, stream) in self.open.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            if *end <= now {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
 }
 
 /// Dropping it closes the decoys.
@@ -203,22 +239,23 @@ fn serve(shared: &Arc<Shared>, tcp: &[(u16, TcpListener)], udp: &[(u16, UdpSocke
     let mut buffer = [0u8; MAX_PACKET_SIZE];
     while !shared.stop.load(Ordering::Relaxed) {
         let mut busy = false;
+        shared.reap();
         for (port, listener) in tcp {
             let Ok((stream, peer)) = listener.accept() else { continue };
             busy = true;
-            if !allowed(peer.ip()) || shared.sessions.load(Ordering::Relaxed) >= MAX_SESSIONS {
+            let slot = if allowed(peer.ip()) { shared.admit(&stream, peer.ip()) } else { None };
+            let Some(id) = slot else {
                 shared.refused.fetch_add(1, Ordering::Relaxed);
                 continue;
-            }
-            shared.sessions.fetch_add(1, Ordering::Relaxed);
+            };
             shared.seen.fetch_add(1, Ordering::Relaxed);
             let (theirs, port) = (shared.clone(), *port);
             let spawned = std::thread::Builder::new().name("decoy".into()).spawn(move || {
                 tcp_session(&theirs, stream, peer, port);
-                theirs.sessions.fetch_sub(1, Ordering::Relaxed);
+                theirs.release(id);
             });
             if spawned.is_err() {
-                shared.sessions.fetch_sub(1, Ordering::Relaxed);
+                shared.release(id);
             }
         }
         for (port, socket) in udp {
@@ -246,6 +283,8 @@ fn serve(shared: &Arc<Shared>, tcp: &[(u16, TcpListener)], udp: &[(u16, UdpSocke
 
 fn tcp_session(shared: &Shared, stream: TcpStream, peer: SocketAddr, port: u16) {
     let _ = stream.set_nonblocking(false);
+    // Also during the TLS handshake: the whole session is closed by `reap` when its budget is over.
+    let _ = stream.set_read_timeout(Some(services::READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(services::READ_TIMEOUT));
     let local = stream.local_addr().map_or_else(|_| String::new(), |address| address.ip().to_string());
     let (session, tls) = if is_tls(port) {

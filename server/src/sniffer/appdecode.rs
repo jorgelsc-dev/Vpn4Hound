@@ -1013,13 +1013,23 @@ fn read_ber_length(data: &[u8], offset: usize) -> (Option<usize>, usize) {
         return (Some(first as usize), offset);
     }
     let count = (first & 0x7F) as usize;
-    if count == 0 || offset + count > data.len() || count > 8 {
+    if count == 0 || count > 4 || offset + count > data.len() {
         return (None, offset);
     }
     let length = data[offset..offset + count].iter().fold(0usize, |acc, &b| {
         acc.saturating_mul(256).saturating_add(b as usize)
     });
     (Some(length), offset + count)
+}
+
+#[cfg(test)]
+#[test]
+fn huge_ber_lengths_are_refused() {
+    // A length of 2^64 - 1 once overflowed the bounds check of the community.
+    let packet = [0x30, 0x10, 0x02, 0x01, 0x00, 0x04, 0x88, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x41];
+    let _ = parse_snmp(&packet);
+    let packet = [0x30, 0x10, 0x02, 0x84, 0xff, 0xff, 0xff, 0xff, 0x00, 0x04, 0x84, 0xff, 0xff, 0xff, 0xff, 0x41];
+    let _ = parse_snmp(&packet);
 }
 
 /// SNMPv1/v2c: SEQUENCE { INTEGER version, OCTET STRING community, PDU }.
@@ -1034,7 +1044,7 @@ pub fn parse_snmp(p: &[u8]) -> Fields {
     if p.get(pos) == Some(&0x02) {
         let (length, next) = read_ber_length(p, pos + 1);
         pos = next;
-        if let Some(length) = length.filter(|&l| l > 0 && pos + l <= p.len()) {
+        if let Some(length) = length.filter(|&l| l > 0 && l <= p.len().saturating_sub(pos)) {
             if length <= 8 {
                 version = Some(
                     p[pos..pos + length]
@@ -1048,7 +1058,7 @@ pub fn parse_snmp(p: &[u8]) -> Fields {
     if p.get(pos) == Some(&0x04) {
         let (length, next) = read_ber_length(p, pos + 1);
         pos = next;
-        if let Some(length) = length.filter(|&l| l > 0 && pos + l <= p.len()) {
+        if let Some(length) = length.filter(|&l| l > 0 && l <= p.len().saturating_sub(pos)) {
             community = String::from_utf8_lossy(&p[pos..pos + length]).into_owned();
         }
     }
