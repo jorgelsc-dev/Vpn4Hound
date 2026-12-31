@@ -56,7 +56,7 @@ impl Role {
         }
     }
 
-    fn parse(name: &str) -> Option<Role> {
+    pub fn parse(name: &str) -> Option<Role> {
         Role::ALL.into_iter().find(|role| role.name() == name)
     }
 

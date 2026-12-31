@@ -27,7 +27,7 @@ use crate::web::access::{audit, is_audited, needed, read_audit, Permission, Sess
 use crate::web::services::{self, Service};
 use crate::web::gate::Choice;
 use crate::web::{settings, update, Panel};
-use crate::{changes, db, diagnostics, evidence, mitm, snapshots, Res};
+use crate::{changes, db, diagnostics, evidence, mitm, sniffer, snapshots, Res};
 
 /// Only a key log is this large.
 pub const MAX_UPLOAD: usize = 6 * 1024 * 1024;
@@ -103,6 +103,11 @@ pub fn app(panel: &Arc<Panel>) -> Arc<App> {
 }
 
 impl Panel {
+    /// A signed-in browser or script, or a peer of the VPN that may use the panel without signing in.
+    fn authenticate(&self, request: &Request) -> Option<Session> {
+        self.access.authenticate(request).or_else(|| request.tls.then(|| self.tunnel.peer_session(request.client.ip()))?)
+    }
+
     fn is_presenting(&self, request: &Request) -> bool {
         credential(request).is_some() || request.header("authorization").is_some() || request.cookie(&self.access.cookie).is_some()
     }
@@ -123,23 +128,28 @@ impl Panel {
 
     /// Runs with only the headers read, so nothing is accepted from a stranger.
     fn guard(&self, request: &Request) -> Result<(), Failure> {
-        if let Err(interface) = self.gate.admits(&self.gate.choice(), request.client) {
-            return Err(Failure(403, format!("The panel does not accept connections through {interface}. Allow it in the panel, from this computer.")));
-        }
-        let table = self.gate.table();
         let host = request.header("host").unwrap_or("");
-        if !table.is_own_host(host, self.address.port()) {
-            return Err(Failure(403, "Open the panel by an address of this computer, as Vpn4HoundServer prints it.".into()));
+        // Only the listeners in the tunnel speak TLS; the panel of this computer is plain HTTP.
+        if request.tls {
+            self.tunnel.admits(request.client.ip(), host).map_err(|reason| Failure(403, reason))?;
+        } else {
+            if let Err(interface) = self.gate.admits(&self.gate.choice(), request.client) {
+                return Err(Failure(403, format!("The panel does not accept connections through {interface}. Allow it in the panel, from this computer.")));
+            }
+            if !self.gate.table().is_own_host(host, self.address.port()) {
+                return Err(Failure(403, "Open the panel by an address of this computer, as Vpn4HoundServer prints it.".into()));
+            }
         }
         let origin = request.header("origin");
-        if origin.is_some_and(|origin| origin != format!("http://{host}")) {
+        let scheme = if request.tls { "https" } else { "http" };
+        if origin.is_some_and(|origin| origin != format!("{scheme}://{host}")) {
             return Err(Failure(403, "Cross-origin access denied.".into()));
         }
         let (method, path) = (request.method.as_str(), request.path.as_str());
         let is_open = matches!((method, path), ("GET", "/favicon.ico" | "/icon.svg") | ("POST", "/api/auth/redeem"))
             || method == "GET" && path == "/" && credential(request).is_some();
         if !is_open {
-            let Some(session) = self.access.authenticate(request) else {
+            let Some(session) = self.authenticate(request) else {
                 if self.is_presenting(request) && self.access.is_throttled() {
                     return Err(Failure(429, "Too many invalid credentials. Wait a minute.".into()));
                 }
@@ -170,7 +180,7 @@ impl Panel {
     fn finish(&self, request: &Request, response: &mut Response) {
         let (status, path) = (response.status, request.path.as_str());
         let action = format!("{} {path}", request.method);
-        let session = self.access.authenticate(request);
+        let session = self.authenticate(request);
         let was_refused = session.is_none() && matches!(status, 401 | 429) && (path == "/api/auth/redeem" || self.is_presenting(request));
         if was_refused || is_audited(&request.method, path) && (session.is_some() || status < 400) {
             let reason = if status < 400 { String::new() } else { Json::parse(&response.body_text()).map(|body| text(&body, "error").to_string()).unwrap_or_default() };
@@ -195,6 +205,10 @@ impl Panel {
             ("Content-Security-Policy", &policy),
         ] {
             response.headers.set(name, value);
+        }
+        if request.tls {
+            response.headers.set("Alt-Svc", crate::web::tunnel::Tunnel::alt_svc());
+            response.headers.set("Strict-Transport-Security", "max-age=31536000");
         }
     }
 
@@ -229,7 +243,7 @@ impl Panel {
                 match self.access.redeem(token, "") {
                     // The token leaves the address bar and becomes a cookie.
                     Some(id) => Ok(self.with_cookie(Response::new(303).header("Location", "/"), &id)),
-                    None if self.access.authenticate(request).is_some() => Ok(Response::new(303).header("Location", "/")),
+                    None if self.authenticate(request).is_some() => Ok(Response::new(303).header("Location", "/")),
                     None => Err(self.reject()),
                 }
             }
@@ -238,6 +252,10 @@ impl Panel {
             ["viewer", "viewer.js"] => Ok(Response::bytes(200, SCRIPT, "text/javascript; charset=utf-8")),
             ["viewer", "viewer.css"] => Ok(Response::bytes(200, STYLE, "text/css; charset=utf-8")),
             ["ca.pem"] => Ok(Response::bytes(200, self.ca_pem.as_str(), "application/x-pem-file")),
+            ["panel-ca.pem"] => {
+                let pem = std::fs::read_to_string(crate::panel_tls::dir().join("ca.pem")).map_err(|_| missing("The panel CA appears when the panel listens in the tunnel."))?;
+                Ok(Response::bytes(200, pem, "application/x-pem-file"))
+            }
             ["ca-next.pem"] => {
                 let pem = ca::public_pem(&ca::dir().join("next")).map_err(|_| missing("No CA is prepared. Prepare a rotation first."))?;
                 Ok(Response::bytes(200, pem, "application/x-pem-file"))
@@ -303,6 +321,18 @@ impl Panel {
                 let live = active("security").map(without_alert_details);
                 json(obj! { "version" => version, "document" => document, "example" => security::example(), "active" => live })
             }
+            ["sniffer"] => {
+                let document = changes::document("sniffer.json", Json::object());
+                let saved = sniffer::Config::compile(&document).map(|config| config.describe());
+                let built_in: Vec<Json> = sniffer::signatures::BUILT_IN
+                    .iter()
+                    .map(|(name, category, severity, _)| obj! { "name" => *name, "category" => *category, "severity" => severity.name() })
+                    .collect();
+                json(obj! {
+                    "document" => document, "settings" => saved.unwrap_or(Json::Null), "active" => active("sniffer"),
+                    "signatures" => Json::Array(built_in), "example" => sniffer::example(),
+                })
+            }
             ["alerts"] => json(obj! { "alerts" => security::recent_alerts(number(request, "limit", 100)?.clamp(1, 1000)) }),
             ["analyst"] => {
                 let in_use = analyst::Settings::load().map(|settings| settings.model).unwrap_or_default();
@@ -325,7 +355,7 @@ impl Panel {
     }
 
     fn session(&self, request: &Request) -> Result<Session, Failure> {
-        self.access.authenticate(request).ok_or_else(|| Failure(401, "The session has ended.".into()))
+        self.authenticate(request).ok_or_else(|| Failure(401, "The session has ended.".into()))
     }
 
     fn reject(&self) -> Failure {
@@ -398,8 +428,11 @@ impl Panel {
                 done("Peer created.")
             }
             ["peers", name, "edit"] => {
-                accept(data, &["endpoint", "dns"])?;
+                accept(data, &["endpoint", "dns", "panel"])?;
                 config::edit_profile(name, data.get("endpoint").map(|endpoint| endpoint.as_str().unwrap_or("")), data.get("dns"))?;
+                if let Some(role) = data.get("panel") {
+                    config::set_panel_access(name, role.as_str().unwrap_or("?"))?;
+                }
                 done("Profile saved. Download it again on the device.")
             }
             ["peers", name, "remove"] => {
@@ -516,6 +549,18 @@ impl Panel {
                 accept(data, &["id"])?;
                 let only = Some(text(data, "id").to_string()).filter(|id| !id.is_empty());
                 start_list_update(blocklists::configured()?, only)
+            }
+            ["sniffer"] => {
+                accept(data, &["document"])?;
+                let document = data.get("document").unwrap_or(&Json::Null);
+                let config = sniffer::Config::compile(document)?;
+                changes::replace("sniffer.json", document)?;
+                let message = if config.honeypot.enabled {
+                    "Saved. The server applies it within 3 s; the decoys answer only devices of the VPN."
+                } else {
+                    "Saved. The server applies it within 3 s."
+                };
+                json(obj! { "ok" => true, "settings" => config.describe(), "message" => message })
             }
             ["dns"] => {
                 accept(data, &["document"])?;
@@ -714,6 +759,32 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_in_the_tunnel_answers_only_peers_and_signs_in_the_chosen_ones() {
+        let bench = bench();
+        let identity = crate::panel_tls::Identity { name: "panel.home.arpa".into(), addresses: vec!["10.77.0.1".parse().unwrap()] };
+        bench.panel.tunnel.pretend(identity, "10.77.0.0/24", &[("10.77.0.2", "laptop", crate::web::access::Role::Analyst)]);
+        let over_tls = |client: &str, host: &str, method: &str, target: &str| {
+            let mut request = Request::new(method, target).with_header("Host", host);
+            request.tls = true;
+            request.client = format!("{client}:40000").parse().unwrap();
+            request
+        };
+        let (status, body, response) = bench.send(over_tls("10.77.0.2", "panel.home.arpa", "GET", "/api/manage/state"));
+        assert_eq!(status, 200, "{}", body.dump());
+        assert!(response.headers.get("Alt-Svc").is_some_and(|value| value.contains("h3")) && response.headers.get("Strict-Transport-Security").is_some());
+        assert_eq!(bench.send(over_tls("10.77.0.3", "panel.home.arpa", "GET", "/api/manage/state")).0, 401, "a peer without a role signs in");
+        assert_eq!(bench.send(over_tls("192.168.1.5", "panel.home.arpa", "GET", "/api/manage/state")).0, 403, "only the VPN");
+        assert_eq!(bench.send(over_tls("10.77.0.2", "evil.example", "GET", "/api/manage/state")).0, 403, "DNS rebinding");
+        assert_eq!(bench.send(over_tls("10.77.0.2", "10.77.0.1:443", "GET", "/api/manage/state")).0, 200);
+        let foreign = with_body(over_tls("10.77.0.2", "panel.home.arpa", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://evil.example");
+        assert_eq!(bench.send(foreign).0, 403, "other sites cannot act with the address of the peer");
+        let blind = with_body(over_tls("10.77.0.2", "panel.home.arpa", "POST", "/api/manage/web"), "{}");
+        assert_eq!(bench.send(blind).0, 403, "a POST needs the Origin of the panel");
+        let own = with_body(over_tls("10.77.0.2", "panel.home.arpa", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://panel.home.arpa");
+        assert_eq!(bench.send(own).0, 403, "an analyst may not change settings");
+    }
+
+    #[test]
     fn strangers_and_other_sites_are_refused() {
         let bench = bench();
         let status = |request: Request| bench.send(request).0;
@@ -823,6 +894,23 @@ mod tests {
     }
 
     #[test]
+    fn the_sniffer_and_its_honeypot_are_set_from_the_panel() {
+        let bench = bench();
+        let (status, view) = bench.get("/api/manage/sniffer");
+        assert_eq!(status, 200);
+        assert!(!items(&view, "signatures").is_empty() && view.get("settings").and_then(|s| s.get("honeypot")).and_then(|h| h.get("enabled")) == Some(&Json::Bool(false)));
+        // Without a server yet, a refused document answers 404 with the reason.
+        let refused = bench.post("/api/manage/sniffer", r#"{"document": {"honeypot": {"enabled": true, "tcp": [443]}}}"#);
+        assert!(refused.0 == 404 && refused.1.dump().contains("Port 443"), "{}", refused.1.dump());
+        assert_ne!(bench.post("/api/manage/sniffer", r#"{"document": {"surprise": 1}}"#).0, 200);
+        let (status, saved) = bench.post("/api/manage/sniffer", r#"{"document": {"signatures": false, "honeypot": {"enabled": true, "tcp": [22, 3389]}}}"#);
+        assert_eq!(status, 200, "{}", saved.dump());
+        let stored = crate::files::read_object(&crate::files::home().join("sniffer.json"));
+        assert_eq!(stored.get("signatures"), Some(&Json::Bool(false)));
+        assert!(crate::snapshots::FILES.contains(&"sniffer.json"));
+    }
+
+    #[test]
     fn the_analyst_reads_its_settings_and_only_queues_questions_with_a_model() {
         let bench = bench();
         assert_eq!(bench.post("/api/manage/init", "{}").0, 200);
@@ -916,7 +1004,13 @@ mod tests {
         let (_, state) = bench.get("/api/manage/state");
         let part = |name: &str| state.get(name).unwrap();
         assert_eq!((int(part("server"), "mtu", 0), int(part("web"), "requestLimit", 0), text(part("web"), "socks")), (1300, 20, "127.0.0.1:9"));
-        assert_eq!(part("peers").at(0).unwrap().dump(), r#"{"name":"phone","ip":"10.77.0.2","endpoint":"vpn.example:51821","dns":["9.9.9.9"],"full_tunnel":true}"#);
+        assert_eq!(
+            part("peers").at(0).unwrap().dump(),
+            r#"{"name":"phone","ip":"10.77.0.2","endpoint":"vpn.example:51821","dns":["9.9.9.9"],"full_tunnel":true,"panel":"off","trustsPanel":true}"#
+        );
+        assert_eq!(bench.post("/api/manage/peers/phone/edit", r#"{"panel": "root"}"#).0, 400);
+        assert_eq!(bench.post("/api/manage/peers/phone/edit", r#"{"panel": "analyst"}"#).0, 200);
+        assert_eq!(text(bench.get("/api/manage/state").1.get("peers").unwrap().at(0).unwrap(), "panel"), "analyst");
         let server = config::load().unwrap();
         assert!(!state.dump().contains(text(&server, "private_key")));
         let (status, profile) = bench.get("/api/manage/peers/phone/download");
@@ -966,7 +1060,7 @@ mod tests {
             "/api/manage/state", "/api/manage/diagnostics", "/api/manage/events?limit=5", "/api/manage/logs/vpn", "/api/manage/audit",
             "/api/manage/sessions", "/api/manage/snapshots", "/api/manage/evidence", "/api/manage/changes", "/api/manage/dns", "/api/manage/policy",
             "/api/manage/datastore", "/api/manage/keylog", "/api/manage/ca", "/api/manage/export", "/api/manage/security", "/api/manage/alerts",
-            "/api/manage/dns/blocklists",
+            "/api/manage/dns/blocklists", "/api/manage/sniffer",
         ] {
             let (status, body) = bench.get(path);
             assert!(status == 200 && !body.is_null(), "{path}: {status} {}", body.dump());

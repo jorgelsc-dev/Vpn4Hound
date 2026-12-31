@@ -1,0 +1,321 @@
+//! The panel inside the tunnel: `https://panel.home.arpa` on the address of the server in the VPN, port 443, over
+//! TLS 1.3 (TCP) and HTTP/3 (QUIC, UDP), with a post-quantum key exchange.
+//!
+//! The sockets are opened in the network of the running server, so they exist only while it runs and only peers reach
+//! them; the requests go to the same application as the panel of this computer. A peer whose entry in `server.json`
+//! has a `panel` role is signed in by its address in the tunnel, which the server never lets another peer use.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use wsbuilder::app::App;
+use wsbuilder::http3_server::{Http3Options, Http3Server};
+use wsbuilder::server::{Server, ServerConfig, StopHandle};
+use wsbuilder::tls::TlsProvider;
+use wsbuilder::{obj, Json};
+
+use vpn4hound_common::net::Cidr;
+
+use crate::events::{emit, Level};
+use crate::files::{items, text};
+use crate::panel_tls::{self, Identity, Provider};
+use crate::tunnel::{config, dns, network};
+use crate::web::access::{Role, Session};
+use crate::web::settings;
+use crate::Res;
+
+pub const PORT: u16 = 443;
+const ROUND: Duration = Duration::from_secs(3);
+/// How long a browser may remember that the panel also speaks HTTP/3.
+const ALT_SVC_AGE: u64 = 86400;
+
+/// What the listeners should be, from the files and the running server.
+#[derive(Clone, PartialEq, Debug)]
+struct Wanted {
+    namespace: String,
+    identity: Identity,
+    exchange: String,
+}
+
+struct Running {
+    wanted: Wanted,
+    /// The listeners are inside: stopping them needs a connection from there, also once the server removed it.
+    namespace: Option<std::fs::File>,
+    provider: Arc<Provider>,
+    tcp: Vec<(StopHandle, JoinHandle<std::io::Result<()>>)>,
+    quic: Vec<(Arc<Http3Server>, JoinHandle<()>)>,
+}
+
+impl Running {
+    fn stop(self) {
+        for (server, _) in &self.quic {
+            server.stop();
+        }
+        // The library wakes its accept() by connecting to the listener, which only works from its namespace.
+        let wake = || {
+            self.tcp.iter().for_each(|(handle, _)| handle.stop());
+            Ok(())
+        };
+        let woken = match &self.namespace {
+            Some(namespace) => network::inside_of(namespace, wake),
+            None => wake(),
+        };
+        if woken.is_err() {
+            return; // never wait for a listener that cannot be woken: the threads end with the panel
+        }
+        for (_, join) in self.quic {
+            let _ = join.join();
+        }
+        for (_, join) in self.tcp {
+            let _ = join.join();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Peers {
+    /// Address in the tunnel → (name, role).
+    by_address: HashMap<IpAddr, (String, Role)>,
+    subnets: Vec<Cidr>,
+    /// What the listeners answer to, while they listen.
+    identity: Option<Identity>,
+}
+
+#[derive(Default)]
+pub struct Tunnel {
+    running: Mutex<Option<Running>>,
+    peers: Mutex<Peers>,
+    error: Mutex<String>,
+}
+
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The listeners wanted now, or why there are none.
+fn wanted() -> Result<Wanted, String> {
+    let web = settings::load();
+    if web.get("tunnel_panel") == Some(&Json::Bool(false)) {
+        return Err("off".into());
+    }
+    let server = config::load().map_err(|_| "The VPN server is not initialized.".to_string())?;
+    let namespace = network::active().map_err(|_| "The VPN server is not running.".to_string())?;
+    let addresses: Vec<IpAddr> = ["server_ip", "server_ip6"].iter().filter_map(|name| text(&server, name).parse().ok()).collect();
+    if addresses.is_empty() {
+        return Err("The VPN server has no address in the tunnel.".into());
+    }
+    Ok(Wanted { namespace, identity: Identity { name: dns::panel_name(), addresses }, exchange: text(&web, "tunnel_key_exchange").to_string() })
+}
+
+fn read_peers() -> Peers {
+    let Ok(server) = config::load() else { return Peers::default() };
+    let mut peers = Peers::default();
+    for peer in items(&server, "peers") {
+        let Some(role) = Role::parse(text(peer, "panel")) else { continue };
+        if peer.get("revoked") == Some(&Json::Bool(true)) {
+            continue;
+        }
+        for field in ["ip", "ip6"] {
+            if let Ok(ip) = text(peer, field).parse::<IpAddr>() {
+                peers.by_address.insert(ip, (text(peer, "name").to_string(), role));
+            }
+        }
+    }
+    peers.subnets = ["subnet", "subnet6"].iter().filter_map(|name| config::network(text(&server, name))).collect();
+    peers
+}
+
+fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
+    let provider = Arc::new(Provider::new(wanted.identity.clone(), panel_tls::policy(&wanted.exchange)?)?);
+    let tls: Arc<dyn TlsProvider> = provider.clone();
+    let namespace = if wanted.namespace.is_empty() { None } else { Some(network::open(&wanted.namespace)?) };
+    let mut running = Running { wanted: wanted.clone(), namespace, provider, tcp: vec![], quic: vec![] };
+    for ip in &wanted.identity.addresses {
+        let address = SocketAddr::new(*ip, PORT);
+        let limits = ServerConfig { max_keepalive_requests: 100, enable_http2: false, tls: Some(tls.clone()), ..ServerConfig::default() };
+        let options = Http3Options { require_address_validation: true, ..Http3Options::default() };
+        let (app_tcp, app_quic, tls_quic) = (app.clone(), app.clone(), tls.clone());
+        let explain = |e: std::io::Error| format!("Cannot listen on {address} in the tunnel: {e}");
+        let bound = network::inside(&wanted.namespace, move || {
+            let tcp = Server::bind(app_tcp, address, limits).map_err(explain)?;
+            let quic = Http3Server::bind(app_quic, address, Some(tls_quic), options).map_err(explain)?;
+            Ok((tcp, quic))
+        });
+        let (tcp, quic) = match bound {
+            Ok(pair) => pair,
+            Err(error) => {
+                running.stop();
+                return Err(error);
+            }
+        };
+        let (handle, _, join) = tcp.spawn();
+        running.tcp.push((handle, join));
+        let join = quic.start().map_err(|e| format!("Cannot start HTTP/3: {e}"))?;
+        running.quic.push((quic, join));
+    }
+    Ok(running)
+}
+
+impl Tunnel {
+    /// Follows the server: opens the listeners when it starts, moves them when its address or name changes.
+    pub fn follow(self: &Arc<Self>, app: Arc<App>, stop: Arc<AtomicBool>) -> JoinHandle<()> {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                me.round(&app);
+                let mut waited = Duration::ZERO;
+                while waited < ROUND && !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(200));
+                    waited += Duration::from_millis(200);
+                }
+            }
+            if let Some(running) = lock(&me.running).take() {
+                running.stop();
+            }
+        })
+    }
+
+    fn round(&self, app: &Arc<App>) {
+        let wanted = wanted();
+        let mut running = lock(&self.running);
+        let mut peers = read_peers();
+        peers.identity = running.as_ref().map(|running| running.wanted.identity.clone());
+        *lock(&self.peers) = peers;
+        if running.as_ref().map(|running| &running.wanted) == wanted.as_ref().ok() {
+            return;
+        }
+        lock(&self.peers).identity = None;
+        if let Some(old) = running.take() {
+            old.stop();
+            emit("web", Level::Info, "tunnel.stopped", Json::object());
+        }
+        let Ok(wanted) = wanted.map_err(|reason| *lock(&self.error) = reason) else { return };
+        match start(app, &wanted) {
+            Ok(started) => {
+                lock(&self.error).clear();
+                emit("web", Level::Info, "tunnel.started", obj! { "name" => wanted.identity.name.as_str() });
+                lock(&self.peers).identity = Some(wanted.identity.clone());
+                *running = Some(started);
+            }
+            Err(error) => {
+                emit("web", Level::Error, "tunnel.failed", Json::object());
+                *lock(&self.error) = error;
+            }
+        }
+    }
+
+    /// Whether a request that came over TLS names the panel and comes from the VPN.
+    pub fn admits(&self, client: IpAddr, host: &str) -> Result<(), String> {
+        let client = client.to_canonical();
+        let peers = lock(&self.peers);
+        if !peers.subnets.iter().any(|net| net.contains(client)) {
+            return Err("The panel in the tunnel only answers devices of the VPN.".into());
+        }
+        let Some(identity) = peers.identity.as_ref() else { return Err("The panel is not listening in the tunnel.".into()) };
+        let bare = host.strip_suffix(&format!(":{PORT}")).unwrap_or(host);
+        let bare = bare.trim_start_matches('[').trim_end_matches(']');
+        let named = bare.eq_ignore_ascii_case(&identity.name) || identity.addresses.iter().any(|ip| ip.to_string() == bare);
+        named.then_some(()).ok_or_else(|| format!("Open the panel at https://{}/.", identity.name))
+    }
+
+    /// The session of a peer that may use the panel without signing in.
+    pub fn peer_session(&self, client: IpAddr) -> Option<Session> {
+        let peers = lock(&self.peers);
+        let (name, role) = peers.by_address.get(&client.to_canonical())?;
+        // Like a cookie, the address is sent by any page the browser opens: POSTs need the Origin of the panel.
+        Some(Session { id: format!("peer:{name}"), role: *role, by_cookie: true })
+    }
+
+    /// The state of [`Tunnel::follow`] without its sockets, for the tests of the panel.
+    #[cfg(test)]
+    pub fn pretend(&self, identity: Identity, subnet: &str, peers: &[(&str, &str, Role)]) {
+        let by_address = peers.iter().map(|(ip, name, role)| (ip.parse().unwrap(), (name.to_string(), *role))).collect();
+        *lock(&self.peers) = Peers { by_address, subnets: vec![config::network(subnet).unwrap()], identity: Some(identity) };
+    }
+
+    pub fn alt_svc() -> String {
+        wsbuilder::http3_server::alt_svc_header(PORT, ALT_SVC_AGE)
+    }
+
+    pub fn status(&self) -> Json {
+        let running = lock(&self.running);
+        let mut out = match running.as_ref() {
+            Some(running) => {
+                let mut described = running.provider.describe();
+                described.set("listening", true).set("port", i64::from(PORT)).set("url", format!("https://{}/", running.wanted.identity.name));
+                described.set("protocols", vec![Json::from("TLS 1.3 (TCP)"), Json::from("HTTP/3 (QUIC)")]);
+                described
+            }
+            None => obj! { "listening" => false, "reason" => lock(&self.error).as_str() },
+        };
+        out.set("ca", panel_tls::info());
+        let peers = lock(&self.peers);
+        let mut signed: Vec<Json> = peers.by_address.values().map(|(name, role)| obj! { "name" => name.as_str(), "role" => role.name() }).collect();
+        signed.dedup();
+        out.set("peers", signed);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    use wsbuilder::http::{Request, Response};
+    use wsbuilder::http3_client::Http3Client;
+    use wsbuilder::tls::{self, NamedGroup, TlsClientConfig};
+    use wsbuilder::x509::CertificateTrust;
+
+    use super::*;
+
+    fn client(ca: &str, groups: Option<Vec<NamedGroup>>, alpn: &[u8]) -> TlsClientConfig {
+        let mut config = TlsClientConfig { trust: Some(Arc::new(CertificateTrust::from_pem(ca))), alpn: vec![alpn.to_vec()], ..TlsClientConfig::default() };
+        if let Some(groups) = groups {
+            config.groups = groups;
+        }
+        config
+    }
+
+    #[test]
+    fn the_panel_speaks_tls_and_http3_with_ml_kem_only() {
+        let directory = std::env::temp_dir().join(format!("v4h-tunnel-tls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let identity = Identity { name: panel_tls::DEFAULT_NAME.into(), addresses: vec!["127.0.0.1".parse().unwrap()] };
+        let provider: Arc<dyn TlsProvider> = Arc::new(Provider::in_dir(identity, panel_tls::policy("pq").unwrap(), directory.clone()).unwrap());
+        let ca = panel_tls::authority_in(&directory).unwrap().certificate_pem().to_string();
+        let mut app = App::new();
+        app.fallback(|request: &Request| Response::text(format!("tls={}", request.tls)));
+        let app = app.finalize();
+
+        let limits = ServerConfig { tls: Some(provider.clone()), ..ServerConfig::default() };
+        let (handle, address, join) = Server::bind(app.clone(), "127.0.0.1:0", limits).unwrap().spawn();
+        let stream = tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, client(&ca, None, b"http/1.1")).unwrap();
+        assert_eq!(stream.info().group, NamedGroup::X25519MlKem768);
+        let mut stream = stream;
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: panel.home.arpa\r\nConnection: close\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("tls=true"), "{answer}");
+        let classical = client(&ca, Some(vec![NamedGroup::X25519]), b"http/1.1");
+        assert!(tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, classical).is_err(), "a classical key exchange is refused");
+        let wrong_name = tls::connect(TcpStream::connect(address).unwrap(), "other.example", client(&ca, None, b"http/1.1"));
+        assert!(wrong_name.is_err(), "the certificate only names the panel");
+        handle.stop();
+        let _ = join.join();
+
+        let quic = Http3Server::bind(app, "127.0.0.1:0", Some(provider), Http3Options::default()).unwrap();
+        let serving = quic.start().unwrap();
+        let h3 = Http3Client::new("127.0.0.1", quic.local_addr().port(), client(&ca, None, b"h3")).with_server_name(panel_tls::DEFAULT_NAME);
+        let response = h3.get("/").unwrap();
+        assert_eq!((response.status, response.text(), h3.post_quantum()), (200, "tls=true".to_string(), true));
+        h3.close();
+        quic.stop();
+        let _ = serving.join();
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

@@ -8,3 +8,4 @@ pub mod names;
 pub mod socks;
 pub mod telemetry;
 pub mod transport;
+pub mod trust;

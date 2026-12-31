@@ -5,7 +5,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-use vpn4hound_cli::{config, connect, socks, telemetry};
+use vpn4hound_cli::{config, connect, socks, telemetry, trust};
 use vpn4hound_common::{process, updates, VERSION};
 
 const PACKAGE: updates::Package = updates::Package { name: "vpn4hound-cli", executable: "Vpn4HoundCli" };
@@ -25,6 +25,9 @@ options:
                      such as 40000,5353/udp,60000-60010/udp (TCP below 32768 already works)
   --protocol 1|2     wire protocol generation (1 disables control-plane negotiation)
   -v, --verbose      show diagnostic messages
+  --trust-panel      trust the CA of the server panel (https://panel.home.arpa) in
+                     this user's browsers and, with sudo, the system; then exit
+  --untrust-panel    take that CA away again and exit
   --check-update     show whether a newer release exists and exit
   --update           install the latest release (.deb installs; asks for sudo)
   --no-update-check  skip the release check at start (also VPN4HOUND_NO_UPDATE_CHECK=1)
@@ -42,6 +45,10 @@ struct Args {
     check_update: bool,
     update: bool,
     no_update_check: bool,
+    trust_panel: bool,
+    untrust_panel: bool,
+    /// Internal second step of `--trust-panel`, under sudo: only the system store.
+    system_only: bool,
     help: bool,
     version: bool,
 }
@@ -49,7 +56,7 @@ struct Args {
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args {
         peer: None, socks: false, lan: false, serve: String::new(), protocol: 2, verbose: false, check_update: false, update: false, no_update_check: false,
-        help: false, version: false,
+        trust_panel: false, untrust_panel: false, system_only: false, help: false, version: false,
     };
     let mut args = args.into_iter();
     let mut only_values = false;
@@ -81,6 +88,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     "--check-update" => &mut out.check_update,
                     "--update" => &mut out.update,
                     "--no-update-check" => &mut out.no_update_check,
+                    "--trust-panel" => &mut out.trust_panel,
+                    "--untrust-panel" => &mut out.untrust_panel,
+                    "--system-store" => &mut out.system_only,
                     "-h" | "--help" => &mut out.help,
                     "--version" => &mut out.version,
                     _ => return Err(format!("unrecognized argument: {arg}")),
@@ -128,6 +138,39 @@ fn update(check_only: bool) -> Result<(), String> {
     updates::install(&file, Duration::from_secs(900))?;
     println!("Updated to {latest}.");
     Ok(())
+}
+
+/// Trusts (or with `remove`, stops trusting) the authority of the panel that the profile names.
+fn trust_panel(source: Option<String>, remove: bool, system_only: bool) -> Result<(), String> {
+    let source = source.or_else(ask_peer).filter(|source| !source.is_empty()).ok_or("Give the peer profile of this server.")?;
+    let source = if config::is_url(&source) { source } else { config::absolute(&source) };
+    let profile = config::load(&source)?;
+    let panel = profile.panel.ok_or("This profile does not name a panel: download it again from the server (Vpn4HoundServer show-peer).")?;
+    if process::is_root() {
+        println!("{}", trust::system(&panel.ca, remove)?);
+        if !system_only {
+            println!("Browsers keep their own list per user: run the same command again without sudo.");
+        }
+        return Ok(());
+    }
+    let cache = std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or("HOME is not set.")?.join(".cache/vpn4hound");
+    std::fs::create_dir_all(&cache).map_err(|e| format!("Cannot create {}: {e}", cache.display()))?;
+    let file = cache.join("panel-ca.pem");
+    std::fs::write(&file, &panel.ca).map_err(|e| format!("Cannot write {}: {e}", file.display()))?;
+    match trust::find_certutil() {
+        Some(tool) => {
+            let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+            let verb = if remove { "Removing" } else { "Adding" };
+            println!("{verb} {} for https://{}/ in the browsers of this user:", trust::NICKNAME, panel.name);
+            for line in trust::browsers(&tool, &home, &file, remove) {
+                println!("{line}");
+            }
+        }
+        None => println!("certutil is missing (sudo apt install libnss3-tools): browsers were left as they are."),
+    }
+    let flag = if remove { "--untrust-panel" } else { "--trust-panel" };
+    eprintln!("Requesting sudo for the system store…");
+    Err(sudo(&[flag, "--system-store", "--", &source]))
 }
 
 /// One line when a newer release exists; interactive terminals only, 3 s at most, silent on failure.
@@ -204,6 +247,8 @@ fn main() -> ExitCode {
         Ok(())
     } else if args.update || args.check_update {
         update(args.check_update)
+    } else if args.trust_panel || args.untrust_panel {
+        trust_panel(args.peer, args.untrust_panel, args.system_only)
     } else {
         start(args)
     };
@@ -232,6 +277,8 @@ mod tests {
         assert_eq!(args("").unwrap().protocol, 2);
         assert_eq!(args("--serve 40000 --serve=5353/udp p").unwrap().serve, "40000,5353/udp");
         assert_eq!(args("-- --serve=x").unwrap().peer.as_deref(), Some("--serve=x"));
+        let trust = args("--trust-panel peer.json").unwrap();
+        assert!(trust.trust_panel && !trust.untrust_panel && trust.peer.as_deref() == Some("peer.json"));
         for bad in ["--serve", "--serve x", "--protocol", "--protocol 3", "--nope", "a b"] {
             assert!(args(bad).is_err(), "{bad}");
         }

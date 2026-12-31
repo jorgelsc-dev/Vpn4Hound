@@ -14,6 +14,8 @@ import OpsPanel from './OpsPanel.vue';
 import SecurityPanel from './SecurityPanel.vue';
 import DnsPanel from './DnsPanel.vue';
 import AnalystPanel from './AnalystPanel.vue';
+import PrivatePanel from './PrivatePanel.vue';
+import SnifferPanel from './SnifferPanel.vue';
 import InterfaceChoice from './InterfaceChoice.vue';
 
 const props = defineProps({node: Object});
@@ -102,6 +104,8 @@ watch(() => props.node.id, () => { if (props.node.panels.some(panel => panel.t =
       <SecurityPanel v-else-if="panel.t === 'security'" />
       <DnsPanel v-else-if="panel.t === 'dnsops'" />
       <AnalystPanel v-else-if="panel.t === 'analyst'" />
+      <PrivatePanel v-else-if="panel.t === 'privatepanel'" />
+      <SnifferPanel v-else-if="panel.t === 'sniffer'" />
       <InterfaceChoice v-else-if="panel.t === 'interfaces'" :service="panel.service" />
       <OpsPanel v-else-if="panel.t === 'ops'" :kind="panel.kind" />
 

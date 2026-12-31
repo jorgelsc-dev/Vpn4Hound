@@ -73,13 +73,17 @@ pub enum Kind {
     Blocklist,
     DnsBypass,
     RateLimit,
+    /// An attack string in the traffic of the device (the sniffer).
+    Signature,
+    /// The device connected to a decoy of the honeypot.
+    Honeypot,
 }
 
 impl Kind {
     #[cfg(test)]
-    const ALL: [Kind; 11] = [
+    const ALL: [Kind; 13] = [
         Kind::PortScan, Kind::Flood, Kind::Volume, Kind::DnsTunnel, Kind::DnsFailures, Kind::Beaconing, Kind::HandshakeFailures,
-        Kind::PolicyDrops, Kind::Blocklist, Kind::DnsBypass, Kind::RateLimit,
+        Kind::PolicyDrops, Kind::Blocklist, Kind::DnsBypass, Kind::RateLimit, Kind::Signature, Kind::Honeypot,
     ];
 
     pub fn name(self) -> &'static str {
@@ -90,7 +94,7 @@ impl Kind {
 type Setting = (&'static str, f64, f64, f64);
 
 /// Name, default severity and settings (name, default, least, most) of each detector.
-const DETECTORS: [(&str, Severity, &[Setting]); 11] = [
+const DETECTORS: [(&str, Severity, &[Setting]); 13] = [
     ("port_scan", Severity::High, &[("ports", 50.0, 5.0, 65535.0), ("hosts", 30.0, 5.0, 100_000.0), ("window", 60.0, 5.0, 3600.0)]),
     ("flood", Severity::High, &[("new_flows", 2000.0, 10.0, 10_000_000.0), ("window", 10.0, 1.0, 600.0)]),
     ("volume", Severity::Medium, &[("upload_mb", 2000.0, 1.0, 1_000_000.0), ("spike", 0.0, 0.0, 1000.0), ("window", 60.0, 10.0, 3600.0)]),
@@ -110,6 +114,8 @@ const DETECTORS: [(&str, Severity, &[Setting]); 11] = [
     ("blocklist", Severity::High, &[]),
     ("dns_bypass", Severity::Low, &[]),
     ("rate_limit", Severity::Low, &[]),
+    ("signature", Severity::High, &[]),
+    ("honeypot", Severity::High, &[]),
 ];
 
 /// A detector as configured: `None` when it is off.

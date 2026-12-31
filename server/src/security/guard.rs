@@ -208,6 +208,8 @@ fn describe(kind: Kind) -> &'static str {
         Kind::Blocklist => "asked for a domain of a block list",
         Kind::DnsBypass => "tried a DNS server other than the one of the VPN",
         Kind::RateLimit => "over its rate limit",
+        Kind::Signature => "sent a known attack string",
+        Kind::Honeypot => "connected to a decoy of the honeypot (probing the server)",
     }
 }
 
@@ -541,6 +543,13 @@ impl Guard {
                 Ok(if removed { format!("{ip} may try handshakes again.") } else { format!("{ip} was not banned.") })
             }
             other => Err(format!("Unknown request {other:?}.")),
+        }
+    }
+
+    /// What the sniffer or the honeypot saw a device do; a detector turned off in `security.json` stays quiet.
+    pub fn found(&mut self, peer: &str, kind: Kind, severity: Option<Severity>, details: Json, now: Instant) {
+        if self.config.detection && self.config.severity(kind).is_some() {
+            self.raise(peer, kind, severity, details, now);
         }
     }
 

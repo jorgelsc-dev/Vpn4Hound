@@ -55,6 +55,8 @@ When `resolvectl` is available, profile DNS (or defaults `1.1.1.1`, `9.9.9.9`) i
 
 If `resolvectl` is missing, or `systemd-resolved` is stopped, a temporary file with the same servers and the search domains of this computer is mounted read-only over `/etc/resolv.conf`. The original is not touched and is back when the client ends; after a crash, the next start (or a reboot) removes the mount. There are two exceptions: if the profile has no `dns` and the resolver runs on this computer (dnsmasq, unbound), it stays; and if there is no `/etc/resolv.conf`, nothing changes. Persistent connection profiles are never rewritten. Upstream reference: [systemd per-link DNS configuration](https://www.freedesktop.org/software/systemd/man/latest/resolvectl.html).
 
+**Panel of the server.** A profile can carry the name of the panel inside the tunnel (`panel.home.arpa`) and its private CA. While connected, the client puts that zone first in the DNS search, saves the CA in `/run/vpn4hound-cli/panel-ca.pem` and prints the address. `Vpn4HoundCli --trust-panel phone.json` adds the CA to the browsers of your user (NSS, with `certutil`) and, with sudo, to the system store; `--untrust-panel` removes it. Profiles with a `panel` block need this version of the client or a newer one.
+
 The public MITM CA is separate from VPN authentication. Trust it explicitly in a test browser only if you intend to inspect compatible HTTPS through the server. VPN transport does not require installing a CA, and full routing does not decrypt every protocol.
 
 ## Optional manual SOCKS mode

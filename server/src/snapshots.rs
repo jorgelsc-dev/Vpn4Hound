@@ -12,7 +12,7 @@ use crate::files::{create_private_dir, home, num, read_json, read_limited, remov
 use crate::tunnel::config::stamp;
 use crate::Res;
 
-pub const FILES: [&str; 7] = ["server.json", "mitm.json", "web.json", "policy.json", "dns.json", "security.json", "analyst.json"];
+pub const FILES: [&str; 8] = ["server.json", "mitm.json", "web.json", "policy.json", "dns.json", "security.json", "analyst.json", "sniffer.json"];
 const KEEP: usize = 20;
 
 fn root() -> PathBuf {

@@ -35,9 +35,21 @@ const MAX_CACHE: usize = 4096;
 /// Names of blocked questions kept for the security alerts of the server.
 const MAX_HITS: usize = 256;
 const DEFAULT_UPSTREAMS: [&str; 2] = ["1.1.1.1", "9.9.9.9"];
+/// Names that never leave the server: `home.arpa` is reserved for home networks (RFC 8375).
+const DEFAULT_ZONES: [&str; 1] = ["home.arpa"];
+const AUTOMATIC_TTL: u32 = 60;
+/// Services of the catalog answered at most, so a noisy network cannot fill the memory of the resolver.
+const MAX_CATALOG: usize = 256;
+const HTTPS: u16 = 65;
 
 pub fn path() -> PathBuf {
     home().join("dns.json")
+}
+
+/// The name of the panel in the tunnel (`panel` in `dns.json`), `panel.home.arpa` unless the operator chose another.
+pub fn panel_name() -> String {
+    let zone = Zone::load().ok();
+    zone.as_ref().and_then(Zone::panel_name).unwrap_or(crate::panel_tls::DEFAULT_NAME).to_string()
 }
 
 /// Lowercase ASCII name without the final dot.
@@ -218,6 +230,95 @@ fn cache_policy(document: &Json) -> Res<CachePolicy> {
     Ok(policy)
 }
 
+/// A service of the private network, found by mDNS, that the resolver also answers by unicast DNS-SD.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Advertised {
+    /// Instance name, as the device chose it (`Office printer`).
+    pub instance: String,
+    /// `_ipp._tcp` and the like.
+    pub kind: String,
+    /// Host name without `.local`.
+    pub host: String,
+    pub port: u16,
+    pub addresses: Vec<IpAddr>,
+    pub txt: Vec<Vec<u8>>,
+}
+
+/// Wire form of a name from its labels; a label longer than 63 bytes is cut at a character boundary.
+fn encode_labels(labels: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for label in labels.iter().filter(|label| !label.is_empty()) {
+        let mut end = label.len().min(63);
+        while !label.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push(end as u8);
+        out.extend(&label.as_bytes()[..end]);
+    }
+    out.push(0);
+    out
+}
+
+/// How [`read_name`] shows the same labels, to compare with questions.
+fn shown(labels: &[&str]) -> String {
+    let wire = encode_labels(labels);
+    read_name(&wire, 0).map(|(name, _)| name).unwrap_or_default()
+}
+
+/// A host label from an mDNS host name: `HP-Office.local.` → `hp-office`.
+fn host_label(host: &str) -> String {
+    let host = host.trim_end_matches('.').trim_end_matches(".local");
+    let label: String = host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '-' }).collect();
+    let label = label.trim_matches('-');
+    if label.is_empty() { "device".into() } else { label.chars().take(63).collect() }
+}
+
+/// The records of DNS-SD (RFC 6763) for the services, under `domain`.
+fn catalog_records(services: &[Advertised], domain: &str) -> Vec<Record> {
+    let mut records = Vec::new();
+    let mut push = |name: String, kind: u16, data: Vec<u8>| {
+        let record = Record { name, kind, ttl: AUTOMATIC_TTL, data, priority: 0 };
+        if !records.contains(&record) {
+            records.push(record);
+        }
+    };
+    let domain_labels: Vec<&str> = domain.split('.').collect();
+    fn under<'a>(first: &[&'a str], domain: &[&'a str]) -> Vec<&'a str> {
+        first.iter().chain(domain).copied().collect()
+    }
+    for browse in ["b", "lb", "db"] {
+        push(shown(&under(&[browse, "_dns-sd", "_udp"], &domain_labels)), 12, encode_labels(&domain_labels));
+    }
+    for service in services.iter().take(MAX_CATALOG) {
+        let kind: Vec<&str> = service.kind.split('.').filter(|label| !label.is_empty()).collect();
+        if kind.len() != 2 || !kind.iter().all(|label| label.starts_with('_')) {
+            continue;
+        }
+        let type_name = under(&kind, &domain_labels);
+        let instance = under(&[&[service.instance.as_str()][..], &kind].concat(), &domain_labels);
+        let host = host_label(&service.host);
+        let host_name = under(&[host.as_str()], &domain_labels);
+        push(shown(&under(&["_services", "_dns-sd", "_udp"], &domain_labels)), 12, encode_labels(&type_name));
+        push(shown(&type_name), 12, encode_labels(&instance));
+        let srv = [&[0, 0, 0, 0][..], &service.port.to_be_bytes(), &encode_labels(&host_name)].concat();
+        push(shown(&instance), 33, srv);
+        let txt: Vec<u8> = if service.txt.is_empty() {
+            vec![0]
+        } else {
+            service.txt.iter().take(32).flat_map(|entry| std::iter::once(entry.len().min(255) as u8).chain(entry.iter().take(255).copied())).collect()
+        };
+        push(shown(&instance), 16, txt);
+        for ip in &service.addresses {
+            let (kind, data) = match ip {
+                IpAddr::V4(ip) => (1, ip.octets().to_vec()),
+                IpAddr::V6(ip) => (28, ip.octets().to_vec()),
+            };
+            push(shown(&host_name), kind, data);
+        }
+    }
+    records
+}
+
 /// A validated `dns.json`.
 pub struct Zone {
     pub enabled: bool,
@@ -231,6 +332,12 @@ pub struct Zone {
     block_rebinding: bool,
     records: Vec<Record>,
     rules: Vec<Rule>,
+    /// Name of the panel in the tunnel; `None` when the operator turned it off with `"panel": ""`.
+    panel: Option<String>,
+    /// Suffixes answered only here, like the suffix of the devices.
+    zones: Vec<String>,
+    /// Whether services found by mDNS on the networks of the server are answered by DNS-SD.
+    pub catalog: bool,
 }
 
 fn priority(item: &Json) -> Res<i64> {
@@ -250,7 +357,9 @@ fn list<'a>(document: &'a Json, key: &str) -> Res<&'a [Json]> {
 
 impl Zone {
     pub fn compile(document: &Json) -> Res<Zone> {
-        const FIELDS: [&str; 10] = ["enabled", "suffix", "upstreams", "timeout", "block_rebinding", "records", "rules", "enforce", "cache", "blocklists"];
+        const FIELDS: [&str; 13] = [
+            "enabled", "suffix", "upstreams", "timeout", "block_rebinding", "records", "rules", "enforce", "cache", "blocklists", "panel", "zones", "catalog",
+        ];
         if !only_fields(document, &FIELDS) {
             return Err(format!("dns.json accepts {}.", FIELDS.join(", ")));
         }
@@ -301,7 +410,23 @@ impl Zone {
             });
         }
         rules.sort_by(|a, b| (b.priority, b.suffix.len(), &a.suffix).cmp(&(a.priority, a.suffix.len(), &b.suffix)));
+        let panel = match document.get("panel").map(Json::as_str) {
+            None => Some(crate::panel_tls::DEFAULT_NAME.to_string()),
+            Some(Some("")) => None,
+            Some(Some(name)) => Some(normalize(name)?),
+            Some(None) => return Err("panel must be a name, or \"\" for none.".into()),
+        };
+        let zones = match document.get("zones") {
+            None => DEFAULT_ZONES.iter().map(|zone| zone.to_string()).collect(),
+            Some(_) => list(document, "zones")?.iter().map(|zone| normalize(zone.as_str().unwrap_or(""))).collect::<Res<Vec<_>>>()?,
+        };
+        if document.get("catalog").is_some_and(|value| value.as_bool().is_none()) {
+            return Err("catalog must be true or false.".into());
+        }
         Ok(Zone {
+            panel,
+            zones,
+            catalog: document.get("catalog") == Some(&Json::Bool(true)),
             enabled: document.get("enabled") == Some(&Json::Bool(true)),
             enforce: document.get("enforce") == Some(&Json::Bool(true)),
             blocklists: blocklists::compile(document)?,
@@ -313,6 +438,46 @@ impl Zone {
             records,
             rules,
         })
+    }
+
+    /// Adds what the server knows and `dns.json` cannot: the panel name points to the addresses of the server in the
+    /// tunnel, with an HTTPS record that announces HTTP/3. Records of the operator for the same name win.
+    pub fn with_server(mut self, addresses: &[IpAddr]) -> Zone {
+        let Some(name) = self.panel.clone() else { return self };
+        let mut automatic = Vec::new();
+        for ip in addresses {
+            let (kind, data) = match ip {
+                IpAddr::V4(ip) => (1, ip.octets().to_vec()),
+                IpAddr::V6(ip) => (28, ip.octets().to_vec()),
+            };
+            automatic.push(Record { name: name.clone(), kind, ttl: AUTOMATIC_TTL, data, priority: -1 });
+        }
+        // SvcPriority 1, the same name (.), alpn h3 and http/1.1, port 443 (RFC 9460).
+        let alpn = [&[2][..], b"h3", &[8], b"http/1.1"].concat();
+        let mut https = vec![0, 1, 0];
+        https.extend([&1u16.to_be_bytes()[..], &(alpn.len() as u16).to_be_bytes(), &alpn, &3u16.to_be_bytes(), &2u16.to_be_bytes()].concat());
+        https.extend(crate::web::tunnel::PORT.to_be_bytes());
+        automatic.push(Record { name: name.clone(), kind: HTTPS, ttl: AUTOMATIC_TTL, data: https, priority: -1 });
+        automatic.retain(|record| !self.records.iter().any(|own| own.name == record.name && own.kind == record.kind));
+        self.records.extend(automatic);
+        self
+    }
+
+    pub fn panel_name(&self) -> Option<&str> {
+        self.panel.as_deref()
+    }
+
+    pub fn zones(&self) -> &[String] {
+        &self.zones
+    }
+
+    /// The domain of the catalog: the first of `zones`.
+    fn catalog_domain(&self) -> Option<&str> {
+        self.zones.first().map(String::as_str).filter(|_| self.catalog)
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        in_zone(name, &self.suffix) || self.zones.iter().any(|zone| in_zone(name, zone))
     }
 
     /// The zone of `dns.json`; a missing file is a disabled one.
@@ -363,6 +528,8 @@ struct Shared {
     lists: Arc<Lists>,
     list_hits: BTreeMap<String, i64>,
     hits: VecDeque<Hit>,
+    catalog: Vec<Advertised>,
+    catalog_records: Vec<Record>,
 }
 
 /// Answers DNS messages. Cheap to share: the lock is never held while waiting for an upstream.
@@ -434,6 +601,7 @@ impl Resolver {
         let cache = Bounded::new(zone.cache.size.max(1));
         let shared = Shared {
             zone, devices: vec![], cache, upstreams: BTreeMap::new(), lists: Arc::default(), list_hits: BTreeMap::new(), hits: VecDeque::new(),
+            catalog: vec![], catalog_records: vec![],
         };
         Resolver { shared: Mutex::new(shared), counters: Default::default(), micros: AtomicI64::new(0), generation: AtomicU64::new(0) }
     }
@@ -452,6 +620,7 @@ impl Resolver {
     pub fn replace(&self, zone: Zone) {
         let mut shared = self.lock();
         shared.cache = Bounded::new(zone.cache.size.max(1));
+        shared.catalog_records = zone.catalog_domain().map(|domain| catalog_records(&shared.catalog, domain)).unwrap_or_default();
         shared.zone = zone;
     }
 
@@ -490,6 +659,14 @@ impl Resolver {
         self.lock().devices = devices;
     }
 
+    /// The services of the private network that the catalog found last.
+    pub fn set_catalog(&self, mut services: Vec<Advertised>) {
+        services.truncate(MAX_CATALOG);
+        let mut shared = self.lock();
+        shared.catalog_records = shared.zone.catalog_domain().map(|domain| catalog_records(&services, domain)).unwrap_or_default();
+        shared.catalog = services;
+    }
+
     pub fn handle(&self, raw: &[u8], client: IpAddr) -> Option<Vec<u8>> {
         let started = Instant::now();
         let Some(query) = parse_query(raw) else {
@@ -526,8 +703,14 @@ impl Resolver {
             self.count("denied");
             return self.fail(query, NXDOMAIN, true);
         }
-        let mut found: Vec<Record> = zone.records.iter().filter(|record| record.name == *name && record.kind == query.kind).cloned().collect();
-        if let Some(label) = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.')) {
+        // The name of a device that is asked for; `device` stays the one that asks.
+        let asked = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.'));
+        let is_device = asked.is_some_and(|label| shared.devices.iter().any(|device| device.name.eq_ignore_ascii_case(label)));
+        // What the network announces over mDNS never replaces a name of the operator, the panel or a device.
+        let is_owned = is_device || zone.records.iter().any(|record| record.name == *name);
+        let catalog = shared.catalog_records.iter().filter(|_| !is_owned);
+        let mut found: Vec<Record> = zone.records.iter().chain(catalog).filter(|record| record.name == *name && record.kind == query.kind).cloned().collect();
+        if let Some(label) = asked {
             let addresses = shared.devices.iter().filter(|device| device.name.eq_ignore_ascii_case(label)).flat_map(|device| &device.addresses);
             found.extend(addresses.filter_map(|ip| {
                 let (kind, data) = match ip {
@@ -541,7 +724,7 @@ impl Resolver {
             self.count("local");
             return respond(query, NOERROR, &found, true);
         }
-        if in_zone(name, &zone.suffix) || action == Some(Action::Local) {
+        if zone.is_local(name) || action == Some(Action::Local) {
             return self.fail(query, NXDOMAIN, true); // the private zone never leaks to public resolvers
         }
         let own_upstream = rule.and_then(|rule| rule.upstream);
@@ -641,6 +824,15 @@ impl Resolver {
         out.set("blocklists", lists);
         out.set("records", (shared.zone.records.len() + shared.devices.iter().map(|device| device.addresses.len()).sum::<usize>()) as i64);
         out.set("suffix", shared.zone.suffix.as_str());
+        out.set("panel", shared.zone.panel.as_deref().map_or(Json::Null, Json::from));
+        out.set("zones", shared.zone.zones.iter().map(|zone| Json::from(zone.as_str())).collect::<Vec<_>>());
+        let catalog = shared.catalog.iter().map(|service| {
+            obj! {
+                "instance" => service.instance.as_str(), "type" => service.kind.as_str(), "host" => host_label(&service.host), "port" => i64::from(service.port),
+                "addresses" => service.addresses.iter().map(|ip| Json::from(ip.to_string())).collect::<Vec<_>>(),
+            }
+        });
+        out.set("catalog", obj! { "enabled" => shared.zone.catalog, "domain" => shared.zone.zones.first().map_or("", String::as_str), "services" => catalog.collect::<Vec<_>>() });
         out.set("rules", shared.zone.rules.len() as i64);
         let upstreams = shared.zone.upstreams.iter().map(|upstream| {
             let (ok, failed) = shared.upstreams.get(&upstream.to_string()).copied().unwrap_or_default();
@@ -782,6 +974,62 @@ mod tests {
         int(&resolver.status(), name, -1)
     }
 
+    /// Kinds and data of the answers of a reply.
+    fn answers(reply: &[u8]) -> Vec<(u16, Vec<u8>)> {
+        let count = u16_at(reply, 6).unwrap();
+        let (_, mut at) = read_name(reply, 12).unwrap();
+        at += 4;
+        let mut out = vec![];
+        for _ in 0..count {
+            let (_, after) = read_name(reply, at).unwrap();
+            let kind = u16_at(reply, after).unwrap();
+            let size = usize::from(u16_at(reply, after + 8).unwrap());
+            out.push((kind, reply[after + 10..after + 10 + size].to_vec()));
+            at = after + 10 + size;
+        }
+        out
+    }
+
+    #[test]
+    fn the_panel_and_the_catalog_are_answered_by_the_server() {
+        let silent = upstream(None);
+        let document = format!(r#"{{"upstreams": ["{}"], "timeout": 0.2, "catalog": true}}"#, silent.address);
+        let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
+        let dns = Resolver::new(zone);
+        let panel = answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 1));
+        assert_eq!(panel, [(1, vec![10, 77, 0, 1])]);
+        let https = answers(&ask_as(&dns, "10.77.0.2", "Panel.Home.Arpa", HTTPS));
+        assert!(https.len() == 1 && https[0].1.windows(2).any(|pair| pair == b"h3"), "HTTP/3 is announced");
+        let unknown = ask_as(&dns, "10.77.0.2", "nothing.home.arpa", 1);
+        assert_eq!((unknown[3] & 0xf, silent.seen.load(Ordering::SeqCst)), (NXDOMAIN, 0), "home.arpa never leaves the server");
+
+        let printer = Advertised {
+            instance: "Office Printer".into(), kind: "_ipp._tcp".into(), host: "HP-Office.local.".into(), port: 631,
+            addresses: vec!["192.168.1.40".parse().unwrap()], txt: vec![b"rp=ipp/print".to_vec()],
+        };
+        let impostor = Advertised {
+            instance: "Panel".into(), kind: "_http._tcp".into(), host: "panel.local.".into(), port: 443,
+            addresses: vec!["192.168.1.66".parse().unwrap(), "fd00::66".parse().unwrap()], txt: vec![],
+        };
+        dns.set_catalog(vec![printer, impostor]);
+        let panel = (answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 1)), answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 28)));
+        assert_eq!(panel, (vec![(1, vec![10, 77, 0, 1])], vec![]), "the network cannot take the name of the panel");
+        let types = answers(&ask_as(&dns, "10.77.0.2", "_services._dns-sd._udp.home.arpa", 12));
+        assert_eq!(read_name(&types[0].1, 0).unwrap().0, "_ipp._tcp.home.arpa");
+        let instances = answers(&ask_as(&dns, "10.77.0.2", "_ipp._tcp.home.arpa", 12));
+        assert_eq!(read_name(&instances[0].1, 0).unwrap().0, "office printer._ipp._tcp.home.arpa");
+        let srv = answers(&ask_as(&dns, "10.77.0.2", "Office Printer._ipp._tcp.home.arpa", 33));
+        assert_eq!((u16_at(&srv[0].1, 4), read_name(&srv[0].1, 6).unwrap().0), (Some(631), "hp-office.home.arpa".to_string()));
+        assert_eq!(answers(&ask_as(&dns, "10.77.0.2", "hp-office.home.arpa", 1)), [(1, vec![192, 168, 1, 40])]);
+        assert_eq!(items(&dns.status().get("catalog").unwrap().clone(), "services").len(), 2);
+
+        let off = Zone::compile(&Json::parse(r#"{"panel": "", "catalog": false}"#).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
+        assert!(off.records.is_empty() && off.catalog_domain().is_none());
+        for bad in [r#"{"panel": 5}"#, r#"{"zones": "home.arpa"}"#, r#"{"catalog": "yes"}"#] {
+            assert!(Zone::compile(&Json::parse(bad).unwrap()).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn the_private_zone_is_answered_here_and_never_leaks() {
         let public = address([93, 184, 216, 34]);
@@ -843,20 +1091,25 @@ mod tests {
         let sandbox = crate::testkit::Sandbox::new();
         let file = sandbox.root.join("malware.txt");
         std::fs::write(&file, "0.0.0.0 evil.example\n").unwrap();
+        let kids = sandbox.root.join("kids.txt");
+        std::fs::write(&kids, "games.example\n").unwrap();
         let public = address([93, 184, 216, 34]);
         let document = format!(
             r#"{{"upstreams": ["{}"], "rules": [{{"suffix": "good.evil.example", "action": "allow"}}], "cache": {{"size": 10, "max_ttl": 60}},
-                "blocklists": [{{"id": "malware", "file": "{}", "category": "malware"}}]}}"#,
+                "blocklists": [{{"id": "malware", "file": "{}", "category": "malware"}}, {{"id": "kids", "file": "{}", "devices": ["phone"]}}]}}"#,
             public.address,
-            file.display()
+            file.display(),
+            kids.display()
         );
         let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap();
         assert_eq!((zone.cache.size, zone.cache.max_ttl, zone.enforce), (10, 60, false));
         let sources = zone.blocklists.clone();
         let dns = Arc::new(Resolver::new(zone));
-        dns.set_devices(vec![Device { name: "phone".into(), addresses: vec!["10.77.0.2".parse().unwrap()] }]);
+        let device = |name: &str, ip: &str| Device { name: name.into(), addresses: vec![ip.parse().unwrap()] };
+        dns.set_devices(vec![device("phone", "10.77.0.2"), device("tablet", "10.77.0.3")]);
         dns.load_lists(sources);
-        let loaded = || dns.status().get("blocklists").and_then(|lists| lists.get("domains")).map_or(0, |domains| int(domains, "malware", 0));
+        let count = |id: &str| dns.status().get("blocklists").and_then(|lists| lists.get("domains")).map_or(0, |domains| int(domains, id, 0));
+        let loaded = || count("malware").min(count("kids"));
         let end = Instant::now() + Duration::from_secs(5);
         while loaded() == 0 && Instant::now() < end {
             thread::sleep(Duration::from_millis(10));
@@ -871,6 +1124,8 @@ mod tests {
         assert_eq!(dns.flush(), 1);
         ask_as(&dns, "10.77.0.2", "good.evil.example", 1);
         assert_eq!(public.seen.load(Ordering::SeqCst), 2);
+        assert_eq!(ask_as(&dns, "10.77.0.2", "games.example", 1)[3] & 0xf, NXDOMAIN, "a list of one device blocks it");
+        assert_eq!(ask_as(&dns, "10.77.0.3", "games.example", 1)[3] & 0xf, NOERROR, "and no other");
         for bad in [r#"{"enforce": "yes"}"#, r#"{"cache": {"min_ttl": 100, "max_ttl": 50}}"#, r#"{"cache": {"size": -1}}"#, r#"{"cache": {"other": 1}}"#] {
             assert!(Zone::compile(&Json::parse(bad).unwrap()).is_err(), "{bad}");
         }

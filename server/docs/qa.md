@@ -23,6 +23,9 @@
 | Firewall reload, an inspection that dies, another uplink, a client that changes address | E2E |
 | Devices that reach only the Internet, a shared profile, a clock that went back | Unit `tunnel` |
 | Packages for each architecture: installation, services, removal | `packaging/test_install.sh` in CI |
+| Panel in the tunnel: CA, ML-KEM-only TLS 1.3 and HTTP/3, wrong names and classical clients refused, peers signed in by address, rebinding and Origin | Unit `panel_tls`, `web::tunnel`, `web::routes` |
+| Panel name, HTTPS record, local zones and DNS-SD catalog | Unit `tunnel::dns` |
+| Sniffer: decoders, signatures once per device, honeypot decoys answering and reporting, sniffer.json from the panel | Unit `sniffer`, `web::routes` |
 | Map and traffic health of the viewer | `npm test` in `server/viewer` |
 
 ## Not automated
@@ -33,4 +36,5 @@
 - The systemd services on a computer that really starts (also `Vpn4HoundServer enable|start|stop|disable`), and forwarding shared with Docker.
 - Thresholds of the detectors against real traffic: games, torrents or polling apps may look like scans or beaconing. Start with the response off.
 - Downloading real block lists (their servers must speak TLS 1.3).
+- The panel in the tunnel and the honeypot with a real client and browser; mDNS browsing on a real home network.
 - Throughput of the whole server. `cargo run --release --example bench` in `cli/` measures only the encryption.

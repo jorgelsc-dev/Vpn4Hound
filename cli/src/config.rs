@@ -150,6 +150,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_panel_of_the_server_comes_with_its_authority() {
+        let ca = wsbuilder::pki::CertificateAuthority::create("Test Panel CA").unwrap().certificate_pem().to_string();
+        let panel = wsbuilder::obj! { "name" => "Panel.Home.Arpa", "domain" => "home.arpa", "ca" => ca.as_str() };
+        let parsed = validate(&with("panel", panel)).unwrap().panel.unwrap();
+        assert_eq!((parsed.name.as_str(), parsed.domain.as_str()), ("panel.home.arpa", "home.arpa"));
+        let leaf = wsbuilder::pki::CertificateAuthority::create("Other").unwrap().issue("leaf.example").unwrap().certificate_pem;
+        for bad in [
+            wsbuilder::obj! { "name" => "panel.home.arpa", "ca" => leaf.as_str() }, wsbuilder::obj! { "name" => "panel.home.arpa", "ca" => "x" },
+            wsbuilder::obj! { "name" => "bad name", "ca" => ca.as_str() }, wsbuilder::obj! { "name" => "p.example", "ca" => ca.as_str(), "x" => 1 },
+            Json::from("panel.home.arpa"),
+        ] {
+            assert!(validate(&with("panel", bad.clone())).is_err(), "{}", bad.dump());
+        }
+    }
+
+    #[test]
     fn unusable_profiles_are_rejected() {
         let mut bad = vec![
             with("iface", "../escape"), with("mtu", "1380"), with("mtu", true), with("private_key", "fake"),

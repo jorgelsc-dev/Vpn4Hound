@@ -52,6 +52,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "show-client", usage: "NAME", help: "public CA and profile of a device", run: show_client },
     Command { name: "remove-peer", usage: "NAME", help: "delete a device", run: |given| config::remove_peer(given.value(0)) },
     Command { name: "revoke-peer", usage: "NAME [--reason TEXT]", help: "refuse a device but keep its record", run: revoke_peer },
+    Command { name: "peer-panel", usage: "NAME off|admin|operator|analyst|auditor", help: "let a device open https://panel.home.arpa in the VPN without signing in, with that role", run: peer_panel },
     Command { name: "rotate-peer", usage: "NAME [--grace SECONDS]", help: "new key for a device; the old one works for a while (300 s)", run: rotate_peer },
     Command { name: "isolate", usage: "on|off", help: "devices reach only the Internet: not each other, this computer or its networks", run: isolate },
     Command { name: "mitm", usage: "add|remove|list|ca|ca-info|ca-rotate|log|run [VALUE] [--all-domains]", help: "HTTPS inspection of chosen domains; ca-rotate takes prepare, activate or retire", run: run_mitm },
@@ -391,6 +392,17 @@ fn show_client(given: &Given) -> Res<()> {
 
 fn revoke_peer(given: &Given) -> Res<()> {
     config::revoke_peer(given.value(0), given.option("--reason").unwrap_or("operator"))
+}
+
+fn peer_panel(given: &Given) -> Res<()> {
+    let (name, role) = (given.value(0), given.value(1));
+    config::set_panel_access(name, role)?;
+    let panel = crate::tunnel::dns::panel_name();
+    match role {
+        "off" => println!("{name} signs in to the panel like anyone else."),
+        _ => println!("{name} opens https://{panel}/ as {role} while connected. Copy its profile to the device again: it trusts the panel CA."),
+    }
+    Ok(())
 }
 
 fn rotate_peer(given: &Given) -> Res<()> {

@@ -7,12 +7,13 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vpn4hound_common::contracts::{self, Inbox};
 use vpn4hound_common::crypto::{self, Key, Refused, Session, MSG_CTRL, MSG_DATA, MSG_INIT};
-use vpn4hound_common::net::{is_internet, own_addresses};
+use vpn4hound_common::net::{is_internet, own_addresses, Cidr};
 use vpn4hound_common::process::{handle_signals, is_root, is_stopping, wait_readable};
 use wsbuilder::{obj, Json};
 
@@ -23,7 +24,9 @@ use crate::files::{flag, home, int, items, num, operator_uid, read_json, read_ob
 use crate::packet::{self, ICMP, ICMP6, TCP, UDP};
 use crate::policy::{Enforcer, Policy};
 use crate::security::{self, commands, Guard};
-use crate::tunnel::config;
+use crate::sniffer::honeypot::{self, Honeypot};
+use crate::sniffer::{self, signatures};
+use crate::tunnel::{catalog, config};
 use crate::tunnel::dns::{self, Device, Resolver, Service, Zone};
 use crate::tunnel::network::{self, inside, Network};
 use crate::tunnel::udp::{Local, Udp};
@@ -271,6 +274,8 @@ pub struct Server {
     /// The interfaces of this computer that may reach the listener (`interfaces` in server.json).
     gate: Gate,
     dns: Option<Service>,
+    /// The thread that keeps the DNS-SD catalog of the private network, and how to end it.
+    catalog: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
     dns_file: Watched,
     dns_error: String,
     /// When `dns.json` says that devices may ask no other resolver: the addresses of the server, and its upstreams.
@@ -278,6 +283,13 @@ pub struct Server {
     dns_enforced: Option<(Vec<IpAddr>, Vec<IpAddr>)>,
     guard: Guard,
     security_file: Watched,
+    /// The decoys of the honeypot, with the settings they were opened with.
+    honeypot: Option<(honeypot::Settings, Honeypot)>,
+    /// The networks of the devices (`subnet`, `subnet6`).
+    devices: Vec<Cidr>,
+    sniffer_file: Watched,
+    sniffer: sniffer::Config,
+    sniffer_error: String,
     /// New connections and DNS questions of the devices since anything last came back, and when the first was.
     unanswered: (i64, Option<Instant>),
     warned_classic: Option<Instant>,
@@ -292,6 +304,10 @@ struct Isolation {
     resolvers: Vec<IpAddr>,
     /// Addresses of this computer and of the devices, some of which may be public.
     own: HashSet<IpAddr>,
+    /// Addresses of the server in the tunnel, where the panel listens on port 443.
+    panel: Vec<IpAddr>,
+    /// TCP and UDP ports of the honeypot on those addresses: a probe must reach the decoy to be seen.
+    decoys: (Vec<u16>, Vec<u16>),
 }
 
 impl Isolation {
@@ -303,12 +319,20 @@ impl Isolation {
         // The VPN may use addresses that would pass for public ones.
         let peers = items(server, "peers").iter().flat_map(|peer| [text(peer, "ip"), text(peer, "ip6")]);
         let vpn = peers.chain([text(server, "server_ip"), text(server, "server_ip6")]).filter_map(|ip| ip.parse().ok());
-        Isolation { is_on: true, own: own_addresses().into_iter().chain(vpn).collect(), resolvers: servers.filter_map(|ip| ip.parse().ok()).collect() }
+        let panel = [text(server, "server_ip"), text(server, "server_ip6")].iter().filter_map(|ip| ip.parse().ok()).collect();
+        let resolvers = servers.filter_map(|ip| ip.parse().ok()).collect();
+        Isolation { is_on: true, own: own_addresses().into_iter().chain(vpn).collect(), resolvers, panel, decoys: (vec![], vec![]) }
     }
 
     fn forbids(&self, info: &packet::Packet, ports: Option<(u16, u16)>) -> bool {
-        let is_dns = matches!(info.protocol, UDP | TCP) && ports.is_some_and(|(_, target)| target == 53);
-        self.is_on && !(is_dns && self.resolvers.contains(&info.dst)) && (!is_internet(info.dst) || self.own.contains(&info.dst))
+        let to = |port: u16| matches!(info.protocol, UDP | TCP) && ports.is_some_and(|(_, target)| target == port);
+        let decoy = ports.is_some_and(|(_, port)| match info.protocol {
+            TCP => self.decoys.0.contains(&port),
+            UDP => self.decoys.1.contains(&port),
+            _ => false,
+        });
+        let is_allowed = to(53) && self.resolvers.contains(&info.dst) || (to(crate::web::tunnel::PORT) || decoy) && self.panel.contains(&info.dst);
+        self.is_on && !is_allowed && (!is_internet(info.dst) || self.own.contains(&info.dst))
     }
 }
 
@@ -343,11 +367,17 @@ impl Server {
             isolation: Isolation::default(),
             gate: Gate::default(),
             dns: None,
+            catalog: None,
             dns_file: Watched::new(dns::path()),
             dns_error: String::new(),
             dns_enforced: None,
             guard: Guard::new(),
             security_file: Watched::new(security::path()),
+            honeypot: None,
+            devices: Vec::new(),
+            sniffer_file: Watched::new(sniffer::path()),
+            sniffer: sniffer::Config::default(),
+            sniffer_error: String::new(),
             unanswered: (0, None),
             warned_classic: None,
         };
@@ -355,6 +385,7 @@ impl Server {
         result.load_policy();
         result.load_security();
         result.load_dns();
+        result.load_sniffer();
         Ok(result)
     }
 
@@ -364,6 +395,9 @@ impl Server {
             return Err("The server identity changed: restart it to apply the new one.".into());
         }
         self.isolation = Isolation::load(server);
+        self.isolation.decoys = self.decoys();
+        self.devices = ["subnet", "subnet6"].iter().filter_map(|name| config::network(text(server, name))).collect();
+        signatures::set_devices(self.devices.clone());
         self.gate.set(Choice::read(server.get("interfaces")));
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
         self.guard.set_addresses(own_addresses().into_iter().collect(), servers);
@@ -465,6 +499,74 @@ impl Server {
     }
 
     /// An invalid document keeps the active resolver.
+    /// Reads `sniffer.json` again when it changed, and opens or closes the decoys as it says.
+    fn load_sniffer(&mut self) {
+        if self.sniffer_file.changed() {
+            match sniffer::Config::load() {
+                Ok(config) => {
+                    config.apply();
+                    emit("sniffer", Level::Info, "sniffer.configured", config.describe());
+                    self.sniffer = config;
+                    self.sniffer_error.clear();
+                }
+                Err(error) => {
+                    eprintln!("sniffer.json rejected, the previous settings stay active: {error}");
+                    emit("sniffer", Level::Error, "sniffer.rejected", Json::object());
+                    self.sniffer_error = error;
+                }
+            }
+        }
+        let wanted = self.sniffer.honeypot.enabled.then(|| self.sniffer.honeypot.clone());
+        if self.honeypot.as_ref().map(|(settings, _)| settings) == wanted.as_ref() {
+            return;
+        }
+        if self.honeypot.take().is_some() {
+            emit("sniffer", Level::Info, "honeypot.stopped", Json::object());
+        }
+        self.isolation.decoys = (vec![], vec![]);
+        let Some(settings) = wanted else { return };
+        let addresses: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
+        let open = || Ok(honeypot::bind(&settings, &addresses));
+        let sockets = match &self.links.network {
+            Some(network) => inside(&network.name, open),
+            None => open(),
+        };
+        match sockets.and_then(|sockets| Honeypot::start(sockets, self.devices.clone())) {
+            Ok(started) => {
+                emit("sniffer", Level::Info, "honeypot.started", started.status());
+                self.honeypot = Some((settings, started));
+                self.isolation.decoys = self.decoys();
+            }
+            Err(error) => {
+                eprintln!("The honeypot did not start: {error}");
+                self.sniffer_error = error;
+                // Not again every round: only when sniffer.json changes.
+                self.sniffer.honeypot.enabled = false;
+            }
+        }
+    }
+
+    fn decoys(&self) -> (Vec<u16>, Vec<u16>) {
+        self.honeypot.as_ref().map_or_else(Default::default, |(settings, _)| (settings.tcp.clone(), settings.udp.clone()))
+    }
+
+    /// Status of the sniffer for the panel.
+    fn sniffer_status(&self) -> Json {
+        let mut status = self.sniffer.describe();
+        let honeypot = self.honeypot.as_ref().map_or_else(|| obj! { "running" => false }, |(_, honeypot)| honeypot.status());
+        status.set("honeypotStatus", honeypot).set("error", self.sniffer_error.as_str());
+        status
+    }
+
+    /// Turns what the sniffer and the honeypot saw into alerts of the device that did it.
+    fn take_findings(&mut self, now: Instant) {
+        for finding in sniffer::take() {
+            let Some(at) = self.routes.get(&finding.ip) else { continue };
+            let name = self.peers[*at].name.clone();
+            self.guard.found(&name, finding.kind, finding.severity, finding.details, now);
+        }
+    }
+
     fn load_dns(&mut self) {
         if !self.dns_file.changed() {
             return;
@@ -478,7 +580,31 @@ impl Server {
         self.name_devices();
     }
 
+    /// Starts or ends the catalog of the private network as `dns.json` says.
+    fn follow_catalog(&mut self, wanted: bool) {
+        match (&self.catalog, &self.dns) {
+            (None, Some(dns)) if wanted => {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.catalog = Some((stop.clone(), catalog::follow(dns.resolver.clone(), stop)));
+            }
+            (Some(_), _) if !wanted || self.dns.is_none() => {
+                if let Some((stop, thread)) = self.catalog.take() {
+                    stop.store(true, Ordering::Relaxed);
+                    let _ = thread.join();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn apply_dns(&mut self, zone: Zone) -> Res<()> {
+        let wanted = zone.enabled && zone.catalog;
+        let result = self.start_dns(zone);
+        self.follow_catalog(wanted && self.dns.is_some());
+        result
+    }
+
+    fn start_dns(&mut self, zone: Zone) -> Res<()> {
         if !zone.enabled {
             self.dns_enforced = None;
             if self.dns.take().is_some() {
@@ -487,6 +613,7 @@ impl Server {
             return Ok(());
         }
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
+        let zone = zone.with_server(&servers);
         self.dns_enforced = zone.enforce.then(|| (servers, zone.upstream_addresses()));
         let sources = zone.blocklists.clone();
         if let Some(dns) = &self.dns {
@@ -816,7 +943,7 @@ impl Server {
             "handshake" => obj! { "protocol" => String::from_utf8_lossy(crypto::PROTO).into_owned(), "kem" => "ML-KEM-768", "postQuantum" => true },
             "traffic" => self.counters.json(),
             "unanswered" => obj! { "requests" => self.unanswered.0, "seconds" => self.unanswered.1.map_or(0, |since| since.elapsed().as_secs() as i64) },
-            "policy" => self.policy.status(), "isolated" => self.isolation.is_on, "dns" => dns, "security" => self.guard.status(),
+            "policy" => self.policy.status(), "isolated" => self.isolation.is_on, "dns" => dns, "security" => self.guard.status(), "sniffer" => self.sniffer_status(),
             "capture" => self.links.capture.as_ref().map_or_else(|| obj! { "running" => false }, Capture::status),
             "peers" => peers.collect::<Vec<_>>(),
         }
@@ -849,6 +976,7 @@ impl Server {
         self.load_policy();
         self.load_security();
         self.load_dns();
+        self.load_sniffer();
         self.run_commands();
         let now = Instant::now();
         if let Some(dns) = &self.dns {
@@ -858,6 +986,7 @@ impl Server {
                 }
             }
         }
+        self.take_findings(now);
         let names: Vec<String> = self.peers.iter().map(|peer| peer.name.clone()).collect();
         self.guard.tick(now, &names);
         let status = self.status().dump();

@@ -9,8 +9,8 @@ use crate::crypto::{self, Key};
 use crate::net::{is_interface_name, is_usable, split_endpoint, Cidr};
 
 pub const REQUIRED: [&str; 6] = ["server", "server_public_key", "private_key", "address", "mtu", "iface"];
-const OPTIONAL: [&str; 9] = [
-    "dns", "full_tunnel", "address6", "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason",
+const OPTIONAL: [&str; 10] = [
+    "dns", "full_tunnel", "address6", "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason", "panel",
 ];
 pub const INVALID: &str = "Invalid peer JSON. Download a client profile from the server; never use server.json.";
 
@@ -29,6 +29,38 @@ pub struct Profile {
     pub dns: Vec<IpAddr>,
     pub device_id: String,
     pub credential_version: i64,
+    /// The panel of the server inside the tunnel, when the server offers it.
+    pub panel: Option<Panel>,
+}
+
+/// Where the panel of the server answers in the tunnel, and the authority that signs its certificate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    /// `panel.home.arpa` unless the operator chose another name.
+    pub name: String,
+    /// Search domain of the private network, for its catalog of services (`home.arpa`).
+    pub domain: String,
+    /// The public certificate of the private authority, in PEM.
+    pub ca: String,
+}
+
+fn is_name(name: &str) -> bool {
+    let label = |label: &str| (1..=63).contains(&label.len()) && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    (1..=253).contains(&name.len()) && name.split('.').all(label)
+}
+
+fn panel(value: &Json) -> Option<Panel> {
+    let Json::Object(fields) = value else { return None };
+    if fields.iter().any(|(name, _)| !matches!(name.as_str(), "name" | "domain" | "ca")) {
+        return None;
+    }
+    let text = |name: &str| value.get(name).and_then(Json::as_str);
+    let (name, domain, ca) = (text("name")?.to_ascii_lowercase(), text("domain").unwrap_or("home.arpa").to_ascii_lowercase(), text("ca")?);
+    let certificate = wsbuilder::x509::Certificate::from_pem(ca).ok()?;
+    if !is_name(&name) || !is_name(&domain) || certificate.is_ca != Some(true) || ca.len() > 16 * 1024 {
+        return None;
+    }
+    Some(Panel { name, domain, ca: certificate.to_pem() })
 }
 
 fn integer(client: &Json, name: &str, default: i64, min: i64) -> Option<i64> {
@@ -107,6 +139,10 @@ fn parse(client: &Json) -> Option<Profile> {
     if dns.len() > 4 {
         return None;
     }
+    let panel = match client.get("panel") {
+        None => None,
+        Some(value) => Some(panel(value)?),
+    };
     Some(Profile {
         server: server.to_string(),
         host: host.to_string(),
@@ -120,5 +156,6 @@ fn parse(client: &Json) -> Option<Profile> {
         dns,
         device_id,
         credential_version,
+        panel,
     })
 }
