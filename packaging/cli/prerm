@@ -3,4 +3,6 @@ set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop 'vpn4hound-cli@*.service' || true
 fi
+# A client that was killed leaves the traffic blocked; without the program nothing else could give it back.
+[ "$1" != remove ] || Vpn4HoundCli --cleanup >/dev/null 2>&1 || true
 exit 0

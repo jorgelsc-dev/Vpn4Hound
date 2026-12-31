@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,25 @@ pub fn unix_now() -> f64 {
 
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+/// Waits until no other process or thread holds `directory`, and holds it until the result is dropped. Every change that
+/// reads a file and writes it back needs it, or two at the same time lose one. Not reentrant: a holder that asks again
+/// waits forever.
+pub fn lock_dir(directory: &Path) -> Res<File> {
+    let explain = |e: io::Error| format!("Cannot use {}: {e}", directory.display());
+    create_private_dir(directory).map_err(explain)?;
+    let file = File::open(directory).map_err(explain)?;
+    loop {
+        // SAFETY: `file` is an open descriptor; closing it releases the lock.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(file);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(explain(error));
+        }
+    }
 }
 
 /// Creates a new file only its owner can read; refuses to follow or replace anything.

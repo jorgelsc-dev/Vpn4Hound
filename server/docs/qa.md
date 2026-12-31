@@ -24,6 +24,8 @@
 | Devices that reach only the Internet, a shared profile, a clock that went back | Unit `tunnel` |
 | Packages for each architecture: installation, services, removal | `packaging/test_install.sh` in CI |
 | Panel in the tunnel: CA, ML-KEM-only TLS 1.3 and HTTP/3, wrong names and classical clients refused, peers signed in by address, rebinding and Origin | Unit `panel_tls`, `web::tunnel`, `web::routes` |
+| The panel follows a server that stops and starts, and its state never waits for the listeners | Unit `web::tunnel`; E2E |
+| Changes of peers by several processes at once, and one panel CA | Unit `tunnel::config`, `panel_tls` |
 | Panel name, HTTPS record, local zones and DNS-SD catalog | Unit `tunnel::dns` |
 | Sniffer: decoders, signatures once per device, honeypot decoys answering and reporting, sniffer.json from the panel | Unit `sniffer`, `web::routes` |
 | Map and traffic health of the viewer | `npm test` in `server/viewer` |

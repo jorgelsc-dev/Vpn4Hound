@@ -22,7 +22,7 @@ use wsbuilder::x509::CertificateTrust;
 use wsbuilder::{obj, Json};
 
 use crate::events::{emit, Level};
-use crate::files::{flag, home, int, items, mitm_db, read_object, remove_if_exists, text, write_json};
+use crate::files::{flag, home, int, items, lock_dir, mitm_db, read_object, remove_if_exists, text, write_json};
 use crate::mitm::ca::Ca;
 use crate::mitm::proxy::{dial, log, Inspector, Scope};
 use crate::mitm::store::{Kind, Store};
@@ -68,6 +68,7 @@ pub fn domain(name: &str) -> Res<String> {
 /// Adds or removes a domain to decrypt.
 pub fn edit_domains(name: &str, add: bool) -> Res<()> {
     let name = domain(name)?;
+    let _lock = lock_dir(&home())?;
     let mut saved = read_object(&settings_path());
     let mut domains: Vec<String> = items(&saved, "domains").iter().filter_map(Json::as_str).filter(|known| *known != name).map(String::from).collect();
     if add {
@@ -80,6 +81,7 @@ pub fn edit_domains(name: &str, add: bool) -> Res<()> {
 
 /// Applies the fields of `changes` to `mitm.json`.
 pub fn edit_settings(changes: &Json) -> Res<()> {
+    let _lock = lock_dir(&home())?;
     let mut saved = settings();
     let Json::Object(known) = saved.clone() else { unreachable!("settings are an object") };
     let Json::Object(fields) = changes else { return Err("Send an object.".into()) };

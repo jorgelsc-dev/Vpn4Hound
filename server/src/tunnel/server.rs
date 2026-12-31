@@ -49,7 +49,14 @@ pub fn status_path() -> PathBuf {
 pub fn live_status() -> Option<Json> {
     let status = read_object(&status_path());
     let age = unix_now() - num(&status, "updated");
-    (text(&status, "role") == "server" && (-1.0..15.0).contains(&age)).then_some(status)
+    (text(&status, "role") == "server" && (-1.0..15.0).contains(&age) && is_alive(int(&status, "pid", 0))).then_some(status)
+}
+
+/// False as soon as the process ends, long before its last status is old. A status without a process counts as alive.
+fn is_alive(pid: i64) -> bool {
+    // SAFETY: signal 0 only asks; it is refused, not missing, for the process of another user.
+    let exists = |pid| unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    pid == 0 || i32::try_from(pid).is_ok_and(|pid| pid > 0 && exists(pid))
 }
 
 /// Where a device was last heard, and how to answer it.

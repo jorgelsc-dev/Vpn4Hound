@@ -25,6 +25,9 @@ use crate::telemetry::{debug, log, Telemetry};
 use crate::transport::{self, Finder, Stamps, Transport};
 
 const TABLE: u32 = 51820;
+const LOOPBACK: &str = "lo";
+/// Metric of the route used when that of the tunnel is gone; above the 1024 that IPv6 gives by default.
+const LAST: u32 = 4096;
 /// Of the policy rules; see `network_changes`.
 const PRIORITIES: std::ops::RangeInclusive<i64> = 1..=5;
 const JOURNAL: &str = "/run/vpn4hound-cli/undo.json";
@@ -186,7 +189,7 @@ impl Change {
     fn set(&self, add: bool) -> io::Result<()> {
         match self {
             Change::Rule(rule) => rule.set(add),
-            Change::Route { family, dev } => netlink::default_route(add, *family, dev, TABLE),
+            Change::Route { family, dev } => netlink::default_route(add, *family, dev, TABLE, if dev == LOOPBACK { LAST } else { 0 }),
             Change::Dns { .. } if add => Ok(()), // applied by configure_dns
             Change::Dns { iface } => {
                 let _ = resolvectl(&["revert", iface]);
@@ -318,6 +321,16 @@ impl Drop for Undo {
     }
 }
 
+/// `--cleanup`: gives the network back after a run that was killed, without connecting again.
+pub fn cleanup() -> Result<(), String> {
+    let path = journal_path();
+    if !path.exists() {
+        println!("Nothing to clean up: no run of Vpn4HoundCli left changes behind.");
+        return Ok(());
+    }
+    repair_orphans(&path)
+}
+
 /// Undoes routing left by a run that died without cleanup (SIGKILL, crash, power loss).
 fn repair_orphans(path: &Path) -> Result<(), String> {
     let text = match fs::read_to_string(path) {
@@ -365,6 +378,11 @@ fn to_server(server: IpAddr) -> Change {
 /// 4. replies of the TCP services of this computer (SSH) leave the way the connection came. Their source is one of
 ///    its addresses and a port below the ephemeral ones, which no outgoing connection uses, or one the user chose;
 /// 5. the rest enters the tunnel, or is blocked for IPv6 without a tunnel address.
+///
+/// The table of the tunnel has a second default route, to the loopback, where such packets are discarded. The first one
+/// goes away with the interface when this process is killed, and the traffic would then leave outside the VPN, unnoticed.
+/// `--cleanup` or the next start removes it. A rule or a route that prohibits would do the same, but it would also apply
+/// to sockets bound to another interface, such as those of `lookup_outside`, and to the gateways of new routes.
 fn network_changes(profile: &Profile, server: IpAddr, lan: bool, serve: &[Service], ephemeral: u16) -> Vec<Change> {
     let host = |ip: IpAddr| Some(Cidr { ip, prefix: if ip.is_ipv4() { 32 } else { 128 } });
     let mut rules = Vec::new();
@@ -373,6 +391,7 @@ fn network_changes(profile: &Profile, server: IpAddr, lan: bool, serve: &[Servic
         let rule = |priority, table| Rule::new(family, priority, table);
         rules.push(rule(5, address.map(|_| TABLE)));
         if address.is_some() {
+            routes.push(Change::Route { family, dev: LOOPBACK.into() });
             routes.push(Change::Route { family, dev: profile.iface.clone() });
         }
         if family == Family::V4 {
@@ -477,6 +496,18 @@ fn configure_dns(profile: &Profile, undo: &mut Undo) -> Result<(), String> {
 /// Where the copy of the authority of the panel is kept while the VPN runs.
 pub const PANEL_CA: &str = "/run/vpn4hound-cli/panel-ca.pem";
 
+/// The name of the panel, or the address of the server when no DNS of the profile knows that name: only the private
+/// DNS does, which is off by default. Servers take the first address of their network, and the certificate has it.
+fn panel_host(profile: &Profile, name: &str) -> String {
+    if profile.dns.iter().any(|dns| profile.address.contains(*dns) || profile.address6.is_some_and(|net| net.contains(*dns))) {
+        return name.into();
+    }
+    match profile.address.network() {
+        IpAddr::V4(network) => std::net::Ipv4Addr::from(u32::from(network) + 1).to_string(),
+        IpAddr::V6(_) => name.into(),
+    }
+}
+
 /// Says where the panel of the server answers, and keeps its authority where tools can use it (`curl --cacert`).
 fn announce_panel(profile: &Profile) {
     let Some(panel) = &profile.panel else { return };
@@ -486,9 +517,10 @@ fn announce_panel(profile: &Profile) {
     };
     let trusted = Path::new(crate::trust::SYSTEM_FILE).exists();
     let hint = if trusted { String::new() } else { format!(" Trust its CA once with: Vpn4HoundCli --trust-panel <peer> (copy in {PANEL_CA})") };
+    let host = panel_host(profile, &panel.name);
     match saved {
-        Ok(()) => log(format_args!("Panel of the server: https://{}/ (TLS 1.3 and HTTP/3, post-quantum key exchange).{hint}", panel.name)),
-        Err(error) => log(format_args!("Panel of the server: https://{}/. Its CA could not be saved ({error}).", panel.name)),
+        Ok(()) => log(format_args!("Panel of the server, while it runs: https://{host}/ (TLS 1.3 and HTTP/3, post-quantum key exchange).{hint}")),
+        Err(error) => log(format_args!("Panel of the server, while it runs: https://{host}/. Its CA could not be saved ({error}).")),
     }
 }
 
@@ -669,6 +701,16 @@ mod tests {
 
     fn profile() -> Profile {
         config::validate(&config::tests::sample()).unwrap()
+    }
+
+    #[test]
+    fn the_panel_is_announced_where_it_answers() {
+        let mut profile = profile();
+        profile.address = Cidr::parse("10.77.0.9/24").unwrap();
+        profile.dns = vec!["1.1.1.1".parse().unwrap()];
+        assert_eq!(panel_host(&profile, "panel.home.arpa"), "10.77.0.1");
+        profile.dns = vec!["10.77.0.1".parse().unwrap()];
+        assert_eq!(panel_host(&profile, "panel.home.arpa"), "panel.home.arpa");
     }
 
     fn scratch(name: &str) -> PathBuf {

@@ -28,6 +28,7 @@ options:
   --trust-panel      trust the CA of the server panel (https://panel.home.arpa) in
                      this user's browsers and, with sudo, the system; then exit
   --untrust-panel    take that CA away again and exit
+  --cleanup          give the network back after a run that was killed, and exit
   --check-update     show whether a newer release exists and exit
   --update           install the latest release (.deb installs; asks for sudo)
   --no-update-check  skip the release check at start (also VPN4HOUND_NO_UPDATE_CHECK=1)
@@ -47,6 +48,7 @@ struct Args {
     no_update_check: bool,
     trust_panel: bool,
     untrust_panel: bool,
+    cleanup: bool,
     /// Internal second step of `--trust-panel`, under sudo: only the system store.
     system_only: bool,
     help: bool,
@@ -56,7 +58,7 @@ struct Args {
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args {
         peer: None, socks: false, lan: false, serve: String::new(), protocol: 2, verbose: false, check_update: false, update: false, no_update_check: false,
-        trust_panel: false, untrust_panel: false, system_only: false, help: false, version: false,
+        trust_panel: false, untrust_panel: false, cleanup: false, system_only: false, help: false, version: false,
     };
     let mut args = args.into_iter();
     let mut only_values = false;
@@ -90,6 +92,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     "--no-update-check" => &mut out.no_update_check,
                     "--trust-panel" => &mut out.trust_panel,
                     "--untrust-panel" => &mut out.untrust_panel,
+                    "--cleanup" => &mut out.cleanup,
                     "--system-store" => &mut out.system_only,
                     "-h" | "--help" => &mut out.help,
                     "--version" => &mut out.version,
@@ -249,6 +252,8 @@ fn main() -> ExitCode {
         update(args.check_update)
     } else if args.trust_panel || args.untrust_panel {
         trust_panel(args.peer, args.untrust_panel, args.system_only)
+    } else if args.cleanup {
+        if process::is_root() { connect::cleanup() } else { Err(sudo(&["--cleanup"])) }
     } else {
         start(args)
     };
@@ -279,6 +284,7 @@ mod tests {
         assert_eq!(args("-- --serve=x").unwrap().peer.as_deref(), Some("--serve=x"));
         let trust = args("--trust-panel peer.json").unwrap();
         assert!(trust.trust_panel && !trust.untrust_panel && trust.peer.as_deref() == Some("peer.json"));
+        assert!(args("--cleanup").unwrap().cleanup);
         for bad in ["--serve", "--serve x", "--protocol", "--protocol 3", "--nope", "a b"] {
             assert!(args(bad).is_err(), "{bad}");
         }

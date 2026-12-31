@@ -16,7 +16,8 @@ use wsbuilder::tls::{KeyExchange, TlsProvider, TlsServerConfig};
 use wsbuilder::x509::Certificate;
 use wsbuilder::{obj, Json};
 
-use crate::files::{create_private_dir, home, read_limited, unix_now, write_private};
+use crate::events::{emit, Level};
+use crate::files::{home, lock_dir, read_limited, unix_now, write_private};
 use crate::Res;
 
 pub const DEFAULT_NAME: &str = "panel.home.arpa";
@@ -29,6 +30,9 @@ pub fn dir() -> PathBuf {
     home().join("panel-tls")
 }
 
+/// What the library says about a certificate and a key that are not a pair.
+const OTHER_KEY: &str = "does not match";
+
 fn read(path: &Path) -> Res<String> {
     let raw = read_limited(path, 64 * 1024).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     String::from_utf8(raw).map_err(|_| format!("{} is not a PEM file.", path.display()))
@@ -40,23 +44,35 @@ pub fn authority() -> Res<CertificateAuthority> {
 }
 
 pub(crate) fn authority_in(directory: &Path) -> Res<CertificateAuthority> {
-    let explain = |e: std::io::Error| format!("Cannot use {}: {e}", directory.display());
-    create_private_dir(directory).map_err(explain)?;
+    let _lock = lock_dir(directory)?; // two processes that create it would mix the key of one with the certificate of the other
     let (cert, key) = (directory.join("ca.pem"), directory.join("ca.key"));
-    if !cert.exists() {
+    let create = || -> Res<()> {
         // The library falls back to weak randomness without this device; a signing key must not.
         File::open("/dev/urandom").map_err(|e| format!("Cannot create keys without /dev/urandom: {e}"))?;
         let options = CaOptions { valid_days: CA_DAYS, organization: Some("Vpn4Hound".into()), ..CaOptions::default() };
         let created = CertificateAuthority::create_with("Vpn4Hound Panel CA", &options).map_err(|e| format!("Cannot create the panel CA: {e}"))?;
         let save = |path: &Path, text: &str| write_private(path, text.as_bytes()).map_err(|e| format!("Cannot write {}: {e}", path.display()));
         save(&key, created.private_key_pem())?;
-        save(&cert, created.certificate_pem())?;
+        save(&cert, created.certificate_pem())
+    };
+    if !cert.exists() {
+        create()?;
     }
     let mode = std::fs::metadata(&key).map_err(|e| format!("Cannot read {}: {e}", key.display()))?.permissions().mode();
     if mode & 0o077 != 0 {
         return Err(format!("{} must be private (chmod 600).", key.display()));
     }
-    CertificateAuthority::load(&read(&cert)?, &read(&key)?).map_err(|e| format!("Invalid panel CA: {e}"))
+    let load = || CertificateAuthority::load(&read(&cert)?, &read(&key)?).map_err(|e| format!("Invalid panel CA: {e}"));
+    match load() {
+        // Left by versions that did not lock. Nothing can be signed for that certificate, so nobody loses a working CA.
+        Err(error) if error.contains(OTHER_KEY) => {
+            create()?;
+            eprintln!("The panel CA had the key of another certificate and was created again. Copy the profiles to the devices again.");
+            emit("web", Level::Warning, "panel_ca.replaced", Json::object());
+            load()
+        }
+        result => result,
+    }
 }
 
 /// The public certificate of the authority, for the profiles of the peers.
@@ -175,6 +191,17 @@ mod tests {
     }
 
     #[test]
+    fn many_at_once_create_one_authority() {
+        let directory = scratch("race");
+        let certificates: Vec<String> = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..8).map(|_| scope.spawn(|| authority_in(&directory).unwrap().certificate_pem().to_string())).collect();
+            all.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        assert!(certificates.iter().all(|certificate| *certificate == certificates[0]));
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn the_leaf_names_the_panel_and_offers_only_post_quantum_groups() {
         let directory = scratch("leaf");
         let identity = Identity { name: DEFAULT_NAME.into(), addresses: vec!["10.77.0.1".parse().unwrap()] };
@@ -185,6 +212,14 @@ mod tests {
         assert!(!config.groups.is_empty() && config.groups.iter().all(|group| group.name().contains("MLKEM")));
         let again = authority_in(&directory).unwrap();
         assert_eq!(fingerprint(again.certificate_pem()).unwrap().len(), 95);
+        // The key of another authority is noticed and both are created again, once.
+        let other = scratch("leaf-other");
+        authority_in(&other).unwrap();
+        std::fs::copy(other.join("ca.key"), directory.join("ca.key")).unwrap();
+        let repaired = authority_in(&directory).unwrap();
+        assert_ne!(repaired.certificate_pem(), again.certificate_pem());
+        assert_eq!(authority_in(&directory).unwrap().certificate_pem(), repaired.certificate_pem());
+        let _ = std::fs::remove_dir_all(other);
         assert!(policy("classical").is_err());
         let _ = std::fs::remove_dir_all(directory);
     }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use wsbuilder::crypto::{hex, sha256};
 use wsbuilder::{obj, Json};
 
-use crate::files::{create_private_dir, home, num, read_json, read_limited, remove_if_exists, text, token, unix_now, write_json, write_private, MAX_JSON};
+use crate::files::{create_private_dir, home, lock_dir, num, read_json, read_limited, remove_if_exists, text, token, unix_now, write_json, write_private, MAX_JSON};
 use crate::tunnel::config::stamp;
 use crate::Res;
 
@@ -152,6 +152,7 @@ fn put(files: &Contents, name: &str) -> Res<()> {
 /// are removed: the restored `server.json` does not know them.
 pub fn restore(id: &str, author: &str) -> Res<Json> {
     let files = load(id)?;
+    let _lock = lock_dir(&home())?;
     take(&format!("before restoring {id}"), author)?;
     let mut all: BTreeSet<String> = names(&home()).into_iter().collect();
     all.extend(files.keys().cloned());
@@ -167,6 +168,7 @@ pub fn restore_file(id: &str, name: &str, author: &str) -> Res<()> {
         return Err(format!("{name:?} cannot be restored on its own."));
     }
     let files = load(id)?;
+    let _lock = lock_dir(&home())?;
     take(&format!("before restoring {name} from {id}"), author)?;
     put(&files, name)
 }

@@ -3,7 +3,6 @@
 
 use std::fs::File;
 use std::net::IpAddr;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,7 +16,7 @@ use wsbuilder::x509::Certificate;
 use wsbuilder::{obj, Json};
 
 use crate::bounded::Bounded;
-use crate::files::{create_private_dir, home, read_limited, remove_if_exists, unix_now, write_private};
+use crate::files::{create_private_dir, home, lock_dir, read_limited, remove_if_exists, unix_now, write_private};
 use crate::Res;
 
 const MAX_HOSTS: usize = 512;
@@ -35,18 +34,6 @@ fn read(path: &Path) -> Res<String> {
 
 fn save(path: &Path, content: &str) -> Res<()> {
     write_private(path, content.as_bytes()).map_err(|e| format!("Cannot write {}: {e}", path.display()))
-}
-
-/// Keeps other processes from creating or rotating the authority at the same time.
-fn lock(directory: &Path) -> Res<File> {
-    let explain = |e: std::io::Error| format!("Cannot use {}: {e}", directory.display());
-    create_private_dir(directory).map_err(explain)?;
-    let file = File::open(directory).map_err(explain)?;
-    // SAFETY: `file` is an open descriptor; closing it releases the lock.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(explain(std::io::Error::last_os_error()));
-    }
-    Ok(file)
 }
 
 fn create(directory: &Path, name: &str) -> Res<()> {
@@ -97,7 +84,7 @@ pub fn info(directory: &Path) -> Json {
 /// Planned change of authority: `prepare` creates the next one, so clients can trust it first; `activate` puts it to
 /// use and keeps the old one aside; `retire` deletes the old private key.
 pub fn rotate(directory: &Path, step: &str) -> Res<Json> {
-    let _lock = lock(directory)?;
+    let _lock = lock_dir(directory)?;
     let (next, previous) = (directory.join("next"), directory.join("previous"));
     match step {
         "prepare" if next.join("ca.pem").exists() => return Err("A prepared CA already exists; activate it first.".into()),
@@ -131,7 +118,7 @@ pub struct Ca {
 impl Ca {
     /// Loads the authority, creating it the first time.
     pub fn open(directory: &Path) -> Res<Ca> {
-        let _lock = lock(directory)?;
+        let _lock = lock_dir(directory)?;
         if !directory.join("ca.pem").exists() {
             create(directory, "Vpn4hound CA")?;
         }

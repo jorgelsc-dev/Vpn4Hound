@@ -165,13 +165,16 @@ pub fn add_address(name: &str, address: Cidr) -> io::Result<()> {
     request(libc::RTM_NEWADDR, ACK | CREATE_EXCL, &payload).map(drop)
 }
 
-/// `ip -4|-6 route add|del default dev DEV table TABLE`.
-pub fn default_route(add: bool, family: Family, dev: &str, table: u32) -> io::Result<()> {
+/// `ip -4|-6 route add|del default dev DEV table TABLE [metric METRIC]`; 0 leaves the metric to the kernel.
+pub fn default_route(add: bool, family: Family, dev: &str, table: u32, metric: u32) -> io::Result<()> {
     // Adding: protocol boot, scope link, unicast. Deleting: wildcards.
     let (protocol, scope, kind) = if add { (3, 253, 1) } else { (0, 255, 0) };
     let mut payload = header(family, 0, table, protocol, scope, kind);
     attr(&mut payload, libc::RTA_TABLE, &table.to_ne_bytes());
     attr(&mut payload, libc::RTA_OIF, &index(dev)?.to_ne_bytes());
+    if metric != 0 {
+        attr(&mut payload, libc::RTA_PRIORITY, &metric.to_ne_bytes());
+    }
     let (message, flags) = if add { (libc::RTM_NEWROUTE, ACK | CREATE_EXCL) } else { (libc::RTM_DELROUTE, ACK) };
     request(message, flags, &payload).map(drop)
 }
