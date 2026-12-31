@@ -703,13 +703,14 @@ impl Resolver {
             self.count("denied");
             return self.fail(query, NXDOMAIN, true);
         }
-        let device = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.'));
-        let is_device = device.is_some_and(|label| shared.devices.iter().any(|device| device.name.eq_ignore_ascii_case(label)));
+        // The name of a device that is asked for; `device` stays the one that asks.
+        let asked = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.'));
+        let is_device = asked.is_some_and(|label| shared.devices.iter().any(|device| device.name.eq_ignore_ascii_case(label)));
         // What the network announces over mDNS never replaces a name of the operator, the panel or a device.
         let is_owned = is_device || zone.records.iter().any(|record| record.name == *name);
         let catalog = shared.catalog_records.iter().filter(|_| !is_owned);
         let mut found: Vec<Record> = zone.records.iter().chain(catalog).filter(|record| record.name == *name && record.kind == query.kind).cloned().collect();
-        if let Some(label) = device {
+        if let Some(label) = asked {
             let addresses = shared.devices.iter().filter(|device| device.name.eq_ignore_ascii_case(label)).flat_map(|device| &device.addresses);
             found.extend(addresses.filter_map(|ip| {
                 let (kind, data) = match ip {
@@ -1090,20 +1091,25 @@ mod tests {
         let sandbox = crate::testkit::Sandbox::new();
         let file = sandbox.root.join("malware.txt");
         std::fs::write(&file, "0.0.0.0 evil.example\n").unwrap();
+        let kids = sandbox.root.join("kids.txt");
+        std::fs::write(&kids, "games.example\n").unwrap();
         let public = address([93, 184, 216, 34]);
         let document = format!(
             r#"{{"upstreams": ["{}"], "rules": [{{"suffix": "good.evil.example", "action": "allow"}}], "cache": {{"size": 10, "max_ttl": 60}},
-                "blocklists": [{{"id": "malware", "file": "{}", "category": "malware"}}]}}"#,
+                "blocklists": [{{"id": "malware", "file": "{}", "category": "malware"}}, {{"id": "kids", "file": "{}", "devices": ["phone"]}}]}}"#,
             public.address,
-            file.display()
+            file.display(),
+            kids.display()
         );
         let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap();
         assert_eq!((zone.cache.size, zone.cache.max_ttl, zone.enforce), (10, 60, false));
         let sources = zone.blocklists.clone();
         let dns = Arc::new(Resolver::new(zone));
-        dns.set_devices(vec![Device { name: "phone".into(), addresses: vec!["10.77.0.2".parse().unwrap()] }]);
+        let device = |name: &str, ip: &str| Device { name: name.into(), addresses: vec![ip.parse().unwrap()] };
+        dns.set_devices(vec![device("phone", "10.77.0.2"), device("tablet", "10.77.0.3")]);
         dns.load_lists(sources);
-        let loaded = || dns.status().get("blocklists").and_then(|lists| lists.get("domains")).map_or(0, |domains| int(domains, "malware", 0));
+        let count = |id: &str| dns.status().get("blocklists").and_then(|lists| lists.get("domains")).map_or(0, |domains| int(domains, id, 0));
+        let loaded = || count("malware").min(count("kids"));
         let end = Instant::now() + Duration::from_secs(5);
         while loaded() == 0 && Instant::now() < end {
             thread::sleep(Duration::from_millis(10));
@@ -1118,6 +1124,8 @@ mod tests {
         assert_eq!(dns.flush(), 1);
         ask_as(&dns, "10.77.0.2", "good.evil.example", 1);
         assert_eq!(public.seen.load(Ordering::SeqCst), 2);
+        assert_eq!(ask_as(&dns, "10.77.0.2", "games.example", 1)[3] & 0xf, NXDOMAIN, "a list of one device blocks it");
+        assert_eq!(ask_as(&dns, "10.77.0.3", "games.example", 1)[3] & 0xf, NOERROR, "and no other");
         for bad in [r#"{"enforce": "yes"}"#, r#"{"cache": {"min_ttl": 100, "max_ttl": 50}}"#, r#"{"cache": {"size": -1}}"#, r#"{"cache": {"other": 1}}"#] {
             assert!(Zone::compile(&Json::parse(bad).unwrap()).is_err(), "{bad}");
         }
