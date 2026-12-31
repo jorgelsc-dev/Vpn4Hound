@@ -8,6 +8,7 @@ use wsbuilder::{obj, Json};
 
 use crate::capture::query;
 use crate::events::recent;
+use crate::web::gate::Choice;
 use crate::files::{flag, int, items, mitm_db, num, packet_db, read_object, text, unix_now};
 use crate::mitm::store;
 use crate::tunnel::config;
@@ -68,6 +69,16 @@ fn check_path(checks: &mut Checks, status: &Json, health: &Json, (received, sent
              traffic (see: sudo nft list ruleset; with firewalld, add the link v4hh… to the trusted zone), or the uplink is down."
         );
         checks.add("no_answers", "error", message);
+    }
+    if let Choice::Only(names) = Choice::read(config::load().ok().as_ref().and_then(|server| server.get("interfaces"))) {
+        let list = if names.is_empty() { "none".into() } else { names.join(", ") };
+        if !names.iter().any(|name| Path::new("/sys/class/net").join(name).exists()) {
+            let message = format!("The VPN accepts devices only through these interfaces, and this computer has none of them: {list}. Every device outside this computer is refused. Choose them again on node 03 of the panel (interfaces in server.json).");
+            checks.add("vpn_interfaces", "error", message);
+        } else if count("interfaceRefused") > 0 {
+            let message = format!("{} datagrams came through interfaces that are not chosen and were dropped. The VPN accepts devices only through: {list}.", count("interfaceRefused"));
+            checks.add("vpn_interfaces", "warning", message);
+        }
     }
     let network = status.get("network").cloned().unwrap_or_else(Json::object);
     let firewall = network.get("firewall").cloned().unwrap_or_else(Json::object);

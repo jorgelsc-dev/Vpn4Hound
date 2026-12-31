@@ -418,6 +418,18 @@ fn scenario(client: Option<&'static str>) {
     let sealed = panel.post("/api/manage/evidence", r#"{"reason": "test", "peer": "phone"}"#);
     assert!(flag(&sealed, "ok"), "{}", sealed.dump());
 
+    // The panel outlives the server: its listeners in the old tunnel end, and new ones open in the next.
+    let tunnel_panel = |field: &str| panel.get("/api/manage/state").get("tunnelPanel").and_then(|tunnel| tunnel.get(field).cloned());
+    wait("the panel listens in the tunnel", || (tunnel_panel("listening") == Some(Json::Bool(true))).then_some(()));
+    panel.post("/api/manage/services/mitm/stop", "{}");
+    for action in ["stop", "start"] {
+        panel.post(&format!("/api/manage/services/vpn/{action}"), "{}");
+        let listens = action == "start";
+        wait("the panel follows the server", || (tunnel_panel("listening") == Some(Json::Bool(listens))).then_some(()));
+    }
+    // Not over port 8000: stopping the server undid the policy change that nobody had confirmed yet.
+    wait("the client is back", || lab.get_https(SITE, "site.test", internet.trust()).ok());
+
     // Stopping the panel stops everything it started and leaves the computer as it was.
     phone.stop();
     panel_program.stop();

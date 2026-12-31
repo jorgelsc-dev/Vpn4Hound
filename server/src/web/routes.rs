@@ -567,7 +567,7 @@ impl Panel {
                 let document = data.get("document").unwrap_or(&Json::Null);
                 let is_enabled = Zone::compile(document)?.enabled;
                 changes::replace("dns.json", document)?;
-                let message = "Saved. The server applies it within 3 s. Set the default client DNS to the address of the server so that peers use it.";
+                let message = "Saved. The server applies it within 3 s. Download the profiles again so that the devices use this DNS.";
                 json(obj! { "ok" => true, "enabled" => is_enabled, "message" => message })
             }
             ["changes"] => {

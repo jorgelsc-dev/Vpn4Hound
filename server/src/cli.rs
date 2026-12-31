@@ -211,6 +211,12 @@ pub fn main() -> ExitCode {
         println!("usage: Vpn4HoundServer {name} {}\n\n{}", command.usage, command.help);
         return ExitCode::SUCCESS;
     }
+    let is_service = matches!(name.as_str(), "up" | "web" | "watchdog") || name == "mitm" && rest.first().is_some_and(|action| action == "run");
+    if !is_service {
+        // Commands end quietly when nobody reads the rest (`logs | head`), like any other program. A service goes on.
+        // SAFETY: no handler is installed and no other thread runs yet.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     let result = if needs_sudo(&name, rest) { Err(sudo(&arguments)) } else { run(&name, rest) };
     let Err(error) = result else { return ExitCode::SUCCESS };
     let service = match name.as_str() {
@@ -335,7 +341,8 @@ fn list_peers(given: &Given) -> Res<()> {
         println!("No devices yet. Add one with: Vpn4HoundServer add phone ADDRESS:PORT");
     }
     for peer in peers {
-        println!("{:<20} {}", text(&peer, "name"), text(&peer, "ip"));
+        let row = format!("{:<20} {:<15} {}", text(&peer, "name"), text(&peer, "ip"), if flag(&peer, "revoked") { "revoked" } else { "" });
+        println!("{}", row.trim_end());
     }
     Ok(())
 }
@@ -548,7 +555,7 @@ fn status() -> Res<()> {
     }
     let status = read_json(&status_path())?;
     let age = unix_now() - num(&status, "updated");
-    println!("Updated {age:.0} s ago{}", if age > 15.0 { ": the server no longer runs" } else { "" });
+    println!("Updated {age:.0} s ago{}", if live_status().is_none() { ": the server no longer runs" } else { "" });
     for peer in items(&status, "peers") {
         let endpoint = Some(text(peer, "endpoint")).filter(|endpoint| !endpoint.is_empty()).unwrap_or("-");
         let state = if flag(peer, "online") { "online" } else { "offline" };
@@ -864,7 +871,7 @@ mod tests {
             "init --listen 0.0.0.0:5000", "add-peer phone vpn.example:5000", "list-peers", "list-peers --json", "suggest-endpoint", "isolate on", "isolate off", "show-peer phone",
             "export-peer phone", "rotate-peer phone --grace 60", "revoke-peer phone --reason lost", "mitm add Example.com", "mitm list", "mitm log",
             "snapshots take", "snapshots list", "changes list", "changes history", "evidence list", "diagnostics", "diagnostics --json", "logs --limit 5",
-            "remove-peer phone", "add laptop 192.0.2.1:5000", "list", "view laptop", "del laptop",
+            "remove-peer phone", "add laptop 192.0.2.1:5000", "list", "view laptop", "revoke-peer laptop", "list", "del laptop",
         ] {
             command(line).unwrap_or_else(|error| panic!("{line}: {error}"));
         }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use wsbuilder::{obj, Json};
 
 use crate::capture::DEFAULT_QUOTA_MB;
-use crate::files::{home, int, only_fields, read_object, text, write_json};
+use crate::files::{home, int, lock_dir, only_fields, read_object, text, write_json};
 use crate::web::gate::Choice;
 use crate::web::proxy::socks_address;
 use crate::Res;
@@ -52,6 +52,7 @@ pub fn edit(changes: &Json) -> Res<()> {
     if !only_fields(changes, &known) {
         return Err(format!("Only these can be changed: {}.", known.join(", ")));
     }
+    let _lock = lock_dir(&home())?;
     let mut merged = load();
     for (name, value) in fields {
         match NUMBERS.iter().find(|number| number.0 == name) {

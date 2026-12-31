@@ -207,9 +207,9 @@ pub fn connect(profile: &Profile, protocol: u8) -> Result<(), String> {
     netlink::set_link_up("lo", None).map_err(explain)?;
     let addresses: Vec<_> = [Some(profile.address), profile.address6].into_iter().flatten().collect();
     let tun = tun::open(&profile.iface, &addresses, profile.mtu)?;
-    netlink::default_route(true, Family::V4, &profile.iface, MAIN).map_err(explain)?;
+    netlink::default_route(true, Family::V4, &profile.iface, MAIN, 0).map_err(explain)?;
     if profile.address6.is_some() {
-        netlink::default_route(true, Family::V6, &profile.iface, MAIN).map_err(explain)?;
+        netlink::default_route(true, Family::V6, &profile.iface, MAIN, 0).map_err(explain)?;
     }
     drop_privileges()?;
     handle_signals();

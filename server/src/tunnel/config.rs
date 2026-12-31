@@ -1,7 +1,7 @@
 //! Server identity and peers, as private JSON files in the configuration directory.
 
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::path::PathBuf;
 
@@ -12,7 +12,7 @@ use vpn4hound_common::profile;
 use wsbuilder::{obj, Json};
 
 use crate::web::gate::Choice;
-use crate::files::{create_private_dir, home, int, items, only_fields, read_json, remove_if_exists, text, write_json, write_private};
+use crate::files::{create_private_dir, flag, home, int, items, lock_dir, only_fields, read_json, remove_if_exists, text, write_json, write_private};
 use crate::Res;
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:51821";
@@ -27,6 +27,15 @@ pub fn load() -> Res<Json> {
         return Err(format!("There is no server in {} yet. Create it with: Vpn4HoundServer init", home().display()));
     }
     read_json(&server_path())
+}
+
+/// Held by every change of the server and its peers, from reading to writing: the panel and the commands run at the
+/// same time, and one of them must not write back a peer that the other has just revoked.
+fn lock() -> Res<File> {
+    if !server_path().exists() {
+        load()?; // says how to create it, without leaving a directory behind
+    }
+    lock_dir(&home())
 }
 
 pub fn validate_peer_name(name: &str) -> Res<&str> {
@@ -100,9 +109,6 @@ impl Default for Init<'_> {
 /// Creates the server identity. Everything is validated before a key exists or a file changes.
 pub fn init_server(options: &Init) -> Res<Json> {
     let path = server_path();
-    if path.exists() && !options.force {
-        return Err(format!("{} already exists (use --force to replace)", path.display()));
-    }
     if split_listen(options.listen).is_none() {
         validate_endpoint(options.listen)?;
     }
@@ -118,6 +124,10 @@ pub fn init_server(options: &Init) -> Res<Json> {
                 .ok_or("subnet6 must be an IPv6 CIDR between /64 and /126 without host bits, e.g. fd00:77::/64.")?,
         ),
     };
+    let _lock = lock_dir(&home())?;
+    if path.exists() && !options.force {
+        return Err(format!("{} already exists (use --force to replace)", path.display()));
+    }
     let peers = home().join("peers");
     if peers.is_symlink() {
         return Err("Peer configuration does not allow symbolic links.".into());
@@ -185,6 +195,9 @@ pub fn list_peers() -> Res<Vec<Json>> {
             if !text(peer, "panel").is_empty() {
                 row.set("panel", text(peer, "panel"));
             }
+            if flag(peer, "revoked") {
+                row.set("revoked", true);
+            }
             row
         })
         .collect())
@@ -212,13 +225,31 @@ pub fn export_peer(name: &str) -> Res<String> {
         return Err("Peer file does not match this VPN server.".into());
     }
     client.set("full_tunnel", true);
+    if client.get("dns").is_none() {
+        // The private DNS may be newer than the profile.
+        if let Some(dns) = default_dns(&server) {
+            client.set("dns", dns);
+        }
+    }
     Ok(client.dump_indent(2) + "\n")
+}
+
+/// The DNS of a profile that does not choose its own: the one of the operator, or the private DNS when it is on, which
+/// answers the panel, the devices and the catalog.
+fn default_dns(server: &Json) -> Option<Json> {
+    if let Some(dns) = server.get("client_dns").filter(|dns| dns.truthy()) {
+        return Some(dns.clone());
+    }
+    let own = [text(server, "server_ip"), text(server, "server_ip6")];
+    let own = || own.iter().filter(|ip| !ip.is_empty()).map(|ip| Json::from(*ip)).collect::<Vec<_>>();
+    crate::tunnel::dns::Zone::load().is_ok_and(|zone| zone.enabled).then(|| own().into())
 }
 
 /// Registers a device and writes its profile, the only place its private key is kept.
 pub fn add_peer(name: &str, endpoint: &str) -> Res<Json> {
     let path = peer_path(name)?;
     validate_endpoint(endpoint)?;
+    let _lock = lock()?;
     let mut server = load()?;
     if find_peer(&server, name).is_some() {
         return Err(format!("Peer {name:?} already exists."));
@@ -248,12 +279,8 @@ pub fn add_peer(name: &str, endpoint: &str) -> Res<Json> {
         client.set("address6", format!("{ip6}/{prefix6}"));
         peer.set("ip6", ip6.to_string());
     }
-    if let Some(dns) = server.get("client_dns").filter(|dns| dns.truthy()) {
-        client.set("dns", dns.clone());
-    } else if crate::tunnel::dns::Zone::load().is_ok_and(|zone| zone.enabled) {
-        // The private DNS answers the panel, the devices and the catalog: the peer asks it.
-        let own = [text(&server, "server_ip"), text(&server, "server_ip6")];
-        client.set("dns", own.iter().filter(|ip| !ip.is_empty()).map(|ip| Json::from(*ip)).collect::<Vec<_>>());
+    if let Some(dns) = default_dns(&server) {
+        client.set("dns", dns);
     }
     if let Some(panel) = panel_for_profiles() {
         client.set("panel", panel);
@@ -283,6 +310,7 @@ pub fn panel_for_profiles() -> Option<Json> {
 
 /// Changes the address of the server or the DNS in the profile of a peer; its keys stay the same.
 pub fn edit_profile(name: &str, endpoint: Option<&str>, dns: Option<&Json>) -> Res<()> {
+    let _lock = lock()?;
     let mut client = Json::parse(&export_peer(name)?).map_err(|_| "Invalid peer file.")?;
     if let Some(endpoint) = endpoint {
         client.set("server", validate_endpoint(endpoint)?);
@@ -302,6 +330,7 @@ pub fn edit_server(changes: &Json) -> Res<()> {
     if !only_fields(changes, &known) {
         return Err(format!("Only these can be changed: {}.", known.join(", ")));
     }
+    let _lock = lock()?;
     let mut server = load()?;
     let old_subnet = text(&server, "subnet").to_string();
     for (name, value) in fields {
@@ -348,7 +377,7 @@ fn edit_peers(server: &mut Json, change: impl FnOnce(&mut Vec<Json>)) {
     server.set("peers", Json::Array(peers));
 }
 
-/// Applies `change` to one registered peer and returns the new server configuration.
+/// Applies `change` to one registered peer and returns the new server configuration, for a caller that holds the lock.
 fn edit_peer(name: &str, change: impl FnOnce(&mut Json)) -> Res<Json> {
     let mut server = load()?;
     find_peer(&server, name).ok_or_else(|| format!("Peer {name:?} is not registered."))?;
@@ -363,6 +392,7 @@ fn edit_peer(name: &str, change: impl FnOnce(&mut Json)) -> Res<Json> {
 /// Removes the registration first, which is what authorizes; repeating it cleans up a leftover profile.
 pub fn remove_peer(name: &str) -> Res<()> {
     let path = peer_path(name)?;
+    let _lock = lock()?;
     let original = load()?;
     let mut server = original.clone();
     edit_peers(&mut server, |peers| peers.retain(|peer| text(peer, "name") != name));
@@ -380,6 +410,7 @@ pub fn set_panel_access(name: &str, role: &str) -> Res<()> {
     if role != "off" && !ROLES.contains(&role) {
         return Err(format!("The panel access must be off or a role: {}.", ROLES.join(", ")));
     }
+    let _lock = lock()?;
     let server = edit_peer(name, |peer| {
         if role == "off" {
             if let Json::Object(fields) = peer {
@@ -393,8 +424,8 @@ pub fn set_panel_access(name: &str, role: &str) -> Res<()> {
     write_json(&server_path(), &server)
 }
 
-/// Writes the current panel block into the profile of a peer.
-pub fn refresh_panel(name: &str) -> Res<()> {
+/// Writes the current panel block into the profile of a peer. The caller holds the lock.
+fn refresh_panel(name: &str) -> Res<()> {
     let mut client = Json::parse(&export_peer(name)?).map_err(|_| "Invalid peer file.")?;
     match panel_for_profiles() {
         Some(panel) => drop(client.set("panel", panel)),
@@ -413,6 +444,7 @@ pub fn revoke_peer(name: &str, reason: &str) -> Res<()> {
     if !(1..=200).contains(&reason.chars().count()) {
         return Err("Revocation reason must contain 1-200 characters.".into());
     }
+    let _lock = lock()?;
     let server = edit_peer(name, |peer| {
         peer.set("revoked", true);
         peer.set("revocation_reason", reason);
@@ -426,6 +458,7 @@ pub fn rotate_peer(name: &str, grace: i64) -> Res<Json> {
         return Err("Rotation grace must be between 60 and 86400 seconds.".into());
     }
     let path = peer_path(name)?;
+    let _lock = lock()?;
     let old = load_profile(&path)?;
     let now = unix_time();
     let (private, public) = crypto::generate_keypair();
@@ -478,6 +511,40 @@ mod tests {
         let read = |name: &str| fs::read(sandbox.home().join(name)).unwrap();
         let files = (read("server.json"), read("peers/phone.json"));
         (sandbox, files.0, files.1)
+    }
+
+    #[test]
+    fn changes_at_the_same_time_are_all_kept() {
+        let _sandbox = Sandbox::new();
+        init_server(&Init::default()).unwrap();
+        for name in ["lost", "old"] {
+            add_peer(name, "vpn.example.com:1").unwrap();
+        }
+        std::thread::scope(|scope| {
+            for n in 0..12 {
+                scope.spawn(move || add_peer(&format!("p{n}"), "vpn.example.com:1").unwrap());
+            }
+            scope.spawn(|| revoke_peer("lost", "stolen").unwrap());
+            scope.spawn(|| remove_peer("old").unwrap());
+            scope.spawn(|| isolate(true).unwrap());
+        });
+        let server = load().unwrap();
+        let addresses: HashSet<&str> = items(&server, "peers").iter().map(|peer| text(peer, "ip")).collect();
+        assert_eq!((addresses.len(), find_peer(&server, "old").is_none(), flag(&server, "isolate")), (13, true, true));
+        let listed = list_peers().unwrap();
+        let revoked: Vec<&str> = listed.iter().filter(|peer| flag(peer, "revoked")).map(|peer| text(peer, "name")).collect();
+        assert_eq!(revoked, ["lost"]);
+    }
+
+    #[test]
+    fn a_profile_learns_the_private_dns_when_it_is_downloaded() {
+        let (_sandbox, ..) = server_with_peer();
+        let dns = || Json::parse(&export_peer("phone").unwrap()).unwrap().get("dns").map(Json::dump);
+        assert_eq!(dns(), None);
+        write_json(&home().join("dns.json"), &obj! { "enabled" => true }).unwrap();
+        assert_eq!(dns().unwrap(), r#"["10.77.0.1"]"#);
+        edit_profile("phone", None, Some(&Json::parse(r#"["9.9.9.9"]"#).unwrap())).unwrap();
+        assert_eq!(dns().unwrap(), r#"["9.9.9.9"]"#, "a choice of the operator stays");
     }
 
     fn force(old_peers: Option<OldPeers>) -> Init<'static> {

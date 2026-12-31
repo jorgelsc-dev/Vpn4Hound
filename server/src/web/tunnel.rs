@@ -6,7 +6,8 @@
 //! has a `panel` role is signed in by its address in the tunnel, which the server never lets another peer use.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -46,7 +47,8 @@ struct Running {
     /// The listeners are inside: stopping them needs a connection from there, also once the server removed it.
     namespace: Option<std::fs::File>,
     provider: Arc<Provider>,
-    tcp: Vec<(StopHandle, JoinHandle<std::io::Result<()>>)>,
+    /// The last field is a copy of the listening socket, to wake it when nothing can connect to it any more.
+    tcp: Vec<(StopHandle, JoinHandle<std::io::Result<()>>, Option<TcpListener>)>,
     quic: Vec<(Arc<Http3Server>, JoinHandle<()>)>,
 }
 
@@ -57,7 +59,13 @@ impl Running {
         }
         // The library wakes its accept() by connecting to the listener, which only works from its namespace.
         let wake = || {
-            self.tcp.iter().for_each(|(handle, _)| handle.stop());
+            for (handle, _, listener) in &self.tcp {
+                handle.stop(); // wakes the listener by connecting to it, which fails once the server took its address away
+                if let Some(listener) = listener {
+                    // SAFETY: `listener` is an open socket. Its `accept` returns at once.
+                    unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) };
+                }
+            }
             Ok(())
         };
         let woken = match &self.namespace {
@@ -70,10 +78,28 @@ impl Running {
         for (_, join) in self.quic {
             let _ = join.join();
         }
-        for (_, join) in self.tcp {
-            let _ = join.join();
+        for (_, join, listener) in self.tcp {
+            // Without the copy nothing is sure to wake it: better a thread that stays than a panel that hangs.
+            if listener.is_some() {
+                let _ = join.join();
+            }
         }
     }
+}
+
+/// A copy of the socket of this process that listens on `address`: the library keeps the original to itself.
+fn listener_on(address: SocketAddr) -> Option<TcpListener> {
+    let numbers = std::fs::read_dir("/proc/self/fd").ok()?.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok());
+    numbers.collect::<Vec<_>>().into_iter().find_map(|number| {
+        // SAFETY: copying a descriptor that another thread closed meanwhile only fails; the copy is ours.
+        let copy = unsafe { libc::fcntl(number, libc::F_DUPFD_CLOEXEC, 3) };
+        let copy = (copy >= 0).then(|| unsafe { OwnedFd::from_raw_fd(copy) })?;
+        let (mut listens, mut size) = (0i32, std::mem::size_of::<i32>() as libc::socklen_t);
+        // SAFETY: both pointers are valid for `size` bytes; it fails for what is not a socket.
+        let result = unsafe { libc::getsockopt(copy.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&raw mut listens).cast(), &raw mut size) };
+        let listener = (result == 0 && listens == 1).then(|| TcpListener::from(copy))?;
+        (listener.local_addr().ok()? == address).then_some(listener)
+    })
 }
 
 #[derive(Default)]
@@ -152,8 +178,9 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
                 return Err(error);
             }
         };
+        let listener = listener_on(address);
         let (handle, _, join) = tcp.spawn();
-        running.tcp.push((handle, join));
+        running.tcp.push((handle, join, listener));
         let join = quic.start().map_err(|e| format!("Cannot start HTTP/3: {e}"))?;
         running.quic.push((quic, join));
     }
@@ -173,7 +200,8 @@ impl Tunnel {
                     waited += Duration::from_millis(200);
                 }
             }
-            if let Some(running) = lock(&me.running).take() {
+            let last = lock(&me.running).take();
+            if let Some(running) = last {
                 running.stop();
             }
         })
@@ -181,15 +209,22 @@ impl Tunnel {
 
     fn round(&self, app: &Arc<App>) {
         let wanted = wanted();
-        let mut running = lock(&self.running);
         let mut peers = read_peers();
-        peers.identity = running.as_ref().map(|running| running.wanted.identity.clone());
+        // Only this thread changes `running`. Its lock is never held while listeners start or stop: the state of the
+        // panel reads it, and must not wait for them.
+        let (current, is_same) = {
+            let running = lock(&self.running);
+            let running = running.as_ref().map(|running| &running.wanted);
+            (running.map(|wanted| wanted.identity.clone()), running == wanted.as_ref().ok())
+        };
+        peers.identity = current;
         *lock(&self.peers) = peers;
-        if running.as_ref().map(|running| &running.wanted) == wanted.as_ref().ok() {
+        if is_same {
             return;
         }
         lock(&self.peers).identity = None;
-        if let Some(old) = running.take() {
+        let old = lock(&self.running).take();
+        if let Some(old) = old {
             old.stop();
             emit("web", Level::Info, "tunnel.stopped", Json::object());
         }
@@ -199,7 +234,7 @@ impl Tunnel {
                 lock(&self.error).clear();
                 emit("web", Level::Info, "tunnel.started", obj! { "name" => wanted.identity.name.as_str() });
                 lock(&self.peers).identity = Some(wanted.identity.clone());
-                *running = Some(started);
+                *lock(&self.running) = Some(started);
             }
             Err(error) => {
                 emit("web", Level::Error, "tunnel.failed", Json::object());
@@ -279,6 +314,22 @@ mod tests {
             config.groups = groups;
         }
         config
+    }
+
+    #[test]
+    fn a_listener_wakes_without_a_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let copy = listener_on(address).unwrap();
+        let _client = TcpStream::connect(address).unwrap();
+        assert!(listener.accept().is_ok());
+        let waiting = std::thread::spawn(move || listener.accept().is_err());
+        std::thread::sleep(Duration::from_millis(50));
+        // SAFETY: an open socket.
+        unsafe { libc::shutdown(copy.as_raw_fd(), libc::SHUT_RDWR) };
+        assert!(waiting.join().unwrap());
+        drop(copy);
+        assert!(listener_on(address).is_none());
     }
 
     #[test]

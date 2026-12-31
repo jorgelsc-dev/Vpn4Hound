@@ -192,6 +192,12 @@ impl Lab {
         self.folder.join("run/undo.json")
     }
 
+    fn cleanup(&self) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_Vpn4HoundCli"));
+        command.arg("--cleanup").env("PATH", self.folder.join("bin")).env("VPN4HOUND_TEST_JOURNAL", self.journal());
+        assert!(command.stderr(Stdio::null()).status().unwrap().success());
+    }
+
     fn run(&self, dead: u32, socks: bool) -> Run {
         let profile = obj! {
             "server" => format!("127.0.0.1:{}", self.server.port), "server_public_key" => self.server.public.as_str(),
@@ -328,6 +334,14 @@ fn leftovers_of_a_killed_run_are_repaired() {
     first.child.kill().unwrap(); // no cleanup can run
     first.child.wait().unwrap();
     assert!(rules().contains("iif lo lookup 51820") && lab.journal().exists());
+    // Without the interface the traffic is discarded; it does not leave outside the VPN.
+    assert!(ip("route get 198.51.100.7").contains("dev lo table 51820"), "{}", ip("route get 198.51.100.7"));
+    lab.cleanup();
+    assert!(!rules().contains("51820") && !lab.journal().exists() && ip("route show table all").matches("51820").count() == 0);
+    let mut third = lab.run(180, false);
+    third.wait("connected", 1);
+    third.child.kill().unwrap();
+    third.child.wait().unwrap();
     let mut second = lab.run(180, false);
     second.wait("connected", 1);
     assert!(second.stderr().contains("Removed routing left by a previous run"));
@@ -364,7 +378,7 @@ fn netlink_matches_iproute2() {
     netlink::set_link_up("nl0", Some(1400)).unwrap();
     assert!(ip("-o addr show dev nl0").contains("10.88.0.2/24") && ip("link show nl0").contains("mtu 1400"));
     let change = |add| {
-        netlink::default_route(add, Family::V4, "nl0", 51820)?;
+        netlink::default_route(add, Family::V4, "nl0", 51820, 0)?;
         let rule = |priority, table| Rule::new(Family::V4, priority, table);
         Rule { to: Cidr::parse("192.0.2.44"), ..rule(1, Some(MAIN)) }.set(add)?;
         rule(2, Some(51820)).set(add)?;
