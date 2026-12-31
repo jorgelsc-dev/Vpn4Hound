@@ -1,0 +1,4 @@
+# Peer profiles and keys are credentials.
+*.json
+*.pem
+*.key

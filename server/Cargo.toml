@@ -1,0 +1,20 @@
+[package]
+name = "vpn4hound-server"
+description = "Vpn4Hound VPN server, traffic inspection and web control panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "vpn4hound_server"
+
+[[bin]]
+name = "Vpn4HoundServer"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+wsbuilder.workspace = true
+vpn4hound-common.workspace = true

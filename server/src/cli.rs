@@ -1,0 +1,867 @@
+//! Commands of `Vpn4HoundServer`. Without one it runs the control panel.
+
+use std::ffi::CString;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command as Process, ExitCode};
+use std::time::Duration;
+
+use vpn4hound_common::process::is_root;
+use vpn4hound_common::VERSION;
+use wsbuilder::crypto::{base64_decode, hex, sha256};
+use wsbuilder::ec::ed25519_verify;
+use wsbuilder::Json;
+
+use crate::events::{emit, recent, Level};
+use crate::files::{flag, home, int, items, mitm_db, num, packet_db, read_json, read_limited, run_dir, text, unix_now, MAX_JSON};
+use crate::mitm::ca;
+use crate::mitm::store::{self, Kind};
+use crate::security::{self, commands};
+use crate::tunnel::blocklists;
+use crate::tunnel::config::{self, Init, OldPeers};
+use crate::tunnel::server::{live_status, serve, status_path};
+use crate::analyst::{self, Task};
+use crate::web::{codes, gate, unit};
+use crate::{assistant, changes, diagnostics, evidence, mitm, snapshots, web, Res};
+
+struct Command {
+    name: &'static str,
+    /// Values and options, as the help shows them. `[x]` is optional.
+    usage: &'static str,
+    help: &'static str,
+    run: fn(&Given) -> Res<()>,
+}
+
+const COMMANDS: &[Command] = &[
+    Command { name: "web", usage: "[--host IP] [--port N] [--proxy-port N] [--socks IP:PORT] [--all-domains] [--service] [--packets-db PATH]", help: "control panel (Web Manager) on every interface, or --host 127.0.0.1; the proxy stays on the loopback. --service: started by systemd, prints no token", run: run_panel },
+    Command { name: "enable", usage: "", help: "start the Web Manager with the computer (systemd)", run: |_| unit::control("enable") },
+    Command { name: "disable", usage: "", help: "do not start the Web Manager with the computer", run: |_| unit::control("disable") },
+    Command { name: "start", usage: "", help: "start the Web Manager as a service now", run: |_| unit::control("start") },
+    Command { name: "stop", usage: "", help: "stop the Web Manager service and what it started", run: |_| unit::control("stop") },
+    Command { name: "code", usage: "[--minutes N]", help: "one-time link to sign in to the Web Manager as administrator, without a password (10 min)", run: sign_in_code },
+    Command { name: "chat", usage: "", help: "assistant that asks what to do", run: |_| assistant::chat() },
+    Command { name: "up", usage: "", help: "VPN server; creates its configuration the first time", run: up },
+    Command { name: "init", usage: "[--listen IP:PORT] [--subnet CIDR] [--subnet6 CIDR] [--force] [--backup] [--discard-peers]", help: "create the server keys and configuration", run: init },
+    Command { name: "list-peers", usage: "[--json]", help: "devices and their VPN addresses", run: list_peers },
+    Command { name: "suggest-endpoint", usage: "[--json]", help: "local address and UDP port of this server", run: suggest_endpoint },
+    Command { name: "add-peer", usage: "NAME ADDRESS:PORT", help: "create the profile of a device", run: add_peer },
+    Command { name: "show-peer", usage: "NAME", help: "profile of a device, with its private key (also export-peer)", run: show_peer },
+    Command { name: "show-ca", usage: "", help: "public CA of the inspection", run: |_| show_ca(&ca::dir()) },
+    Command { name: "show-client", usage: "NAME", help: "public CA and profile of a device", run: show_client },
+    Command { name: "remove-peer", usage: "NAME", help: "delete a device", run: |given| config::remove_peer(given.value(0)) },
+    Command { name: "revoke-peer", usage: "NAME [--reason TEXT]", help: "refuse a device but keep its record", run: revoke_peer },
+    Command { name: "rotate-peer", usage: "NAME [--grace SECONDS]", help: "new key for a device; the old one works for a while (300 s)", run: rotate_peer },
+    Command { name: "isolate", usage: "on|off", help: "devices reach only the Internet: not each other, this computer or its networks", run: isolate },
+    Command { name: "mitm", usage: "add|remove|list|ca|ca-info|ca-rotate|log|run [VALUE] [--all-domains]", help: "HTTPS inspection of chosen domains; ca-rotate takes prepare, activate or retire", run: run_mitm },
+    Command { name: "snapshots", usage: "list|take|verify|restore [ID]", help: "copies of the configuration", run: run_snapshots },
+    Command { name: "changes", usage: "list|history|prepare|activate [FILE|ID] [--file JSON] [--reason TEXT]", help: "policy and DNS changes that undo themselves if something breaks", run: run_changes },
+    Command { name: "evidence", usage: "list|verify|replay|delete [ID]", help: "sealed packet captures", run: run_evidence },
+    Command { name: "security", usage: "show|alerts|release|quarantine|throttle|unban [VALUE] [--seconds N] [--reason TEXT] [--limit N] [--json]", help: "rate limits, anomaly alerts and quarantines of the devices (security.json)", run: run_security },
+    Command { name: "analyst", usage: "status|model|models|download|search|ask|triage|explain [TEXT] [--name FILE] [--sha256 HEX] [--use] [--minutes N] [--fast] [--json]", help: "a local GGUF model that turns questions into traffic searches, triages alerts and explains them (analyst.json)", run: run_analyst },
+    Command { name: "dns", usage: "status|flush|blocklists|update [ID] [--json]", help: "DNS of the server: cache and block lists", run: run_dns },
+    Command { name: "status", usage: "", help: "devices and their traffic", run: |_| status() },
+    Command { name: "diagnostics", usage: "[--json]", help: "why something does not work", run: run_diagnostics },
+    Command { name: "logs", usage: "[--component all|web|vpn|capture|mitm|security] [--level INFO|WARNING|ERROR] [--limit N] [--follow] [--json]", help: "events, without traffic or keys", run: logs },
+    Command { name: "update-verify", usage: "FILE SIGNATURE [--key PEM]", help: "check an Ed25519 signature; installs nothing", run: update_verify },
+    Command { name: "watchdog", usage: "", help: "watch the change being applied (started by changes activate)", run: |_| watchdog() },
+];
+
+const ALIASES: [(&str, &str); 2] = [("asistente", "chat"), ("export-peer", "show-peer")];
+
+/// What was written after a command.
+#[derive(Debug, Default, PartialEq)]
+struct Given {
+    values: Vec<String>,
+    options: Vec<(String, String)>,
+}
+
+impl Given {
+    fn value(&self, at: usize) -> &str {
+        self.values.get(at).map_or("", String::as_str)
+    }
+
+    fn option(&self, name: &str) -> Option<&str> {
+        self.options.iter().rev().find(|(known, _)| known == name).map(|(_, value)| value.as_str())
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.option(name).is_some()
+    }
+
+    fn number<T: std::str::FromStr>(&self, name: &str) -> Res<Option<T>> {
+        self.option(name).map(|value| value.parse().map_err(|_| format!("{name} needs a valid number, not {value:?}."))).transpose()
+    }
+}
+
+/// Reads arguments as the usage text of the command describes them.
+fn parse(usage: &str, arguments: &[String]) -> Res<Given> {
+    let words: Vec<&str> = usage.split(' ').collect();
+    let find = |name: &str| words.iter().find(|word| word.trim_matches(['[', ']']) == name);
+    let (mut given, mut arguments, mut only_values) = (Given::default(), arguments.iter(), false);
+    while let Some(argument) = arguments.next() {
+        if only_values || !argument.starts_with('-') || argument == "-" {
+            given.values.push(argument.clone());
+            continue;
+        }
+        if argument == "--" {
+            only_values = true;
+            continue;
+        }
+        let (name, attached) = argument.split_once('=').map_or((argument.as_str(), None), |(name, value)| (name, Some(value)));
+        let word = find(name).ok_or_else(|| format!("Unknown option {name}."))?;
+        // In the usage, "[--force]" stands alone and "[--port N]" does not.
+        let value = match (word.ends_with(']'), attached) {
+            (true, None) => String::new(),
+            (true, Some(_)) => return Err(format!("{name} takes no value.")),
+            (false, Some(value)) => value.into(),
+            (false, None) => arguments.next().ok_or_else(|| format!("{name} needs a value."))?.clone(),
+        };
+        given.options.push((name.into(), value));
+    }
+    let values = words.iter().enumerate().filter(|(at, word)| {
+        let is_value = word.trim_matches('[').starts_with(|c: char| c.is_alphabetic());
+        is_value && !(*at > 0 && words[at - 1].starts_with("[--"))
+    });
+    let (required, optional): (Vec<_>, Vec<_>) = values.partition(|(_, word)| !word.starts_with('['));
+    if given.values.len() < required.len() || given.values.len() > required.len() + optional.len() {
+        return Err(format!("Expected: {usage}"));
+    }
+    Ok(given)
+}
+
+fn usage() -> String {
+    let mut text = String::from("usage: Vpn4HoundServer [command]\n\nWithout a command it starts the control panel and prints its address. The client is Vpn4HoundCli.\n\ncommands:\n");
+    for command in COMMANDS {
+        text += &format!("  {:<17} {}\n", command.name, command.help);
+    }
+    text + "\noptions:\n  -h, --help        this help, or that of a command\n  --version         show the version"
+}
+
+/// Runs one command in this process; the assistant uses it too.
+pub fn run(name: &str, arguments: &[String]) -> Res<()> {
+    let name = ALIASES.iter().find(|(alias, _)| *alias == name).map_or(name, |(_, name)| name);
+    let command = COMMANDS.iter().find(|command| command.name == name).ok_or_else(|| format!("Unknown command {name:?}. See Vpn4HoundServer --help."))?;
+    (command.run)(&parse(command.usage, arguments)?)
+}
+
+fn is_denied(path: &Path, access: libc::c_int) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a valid null-terminated path.
+    unsafe { libc::access(path.as_ptr(), access) != 0 && std::io::Error::last_os_error().kind() == ErrorKind::PermissionDenied }
+}
+
+/// True when this user cannot do what the command needs.
+fn needs_sudo(name: &str, arguments: &[String]) -> bool {
+    match name {
+        _ if is_root() => false,
+        "update-verify" => false,
+        "status" => is_denied(&status_path(), libc::R_OK),
+        "up" | "enable" | "disable" | "start" | "stop" => true,
+        "code" => {
+            let folder = run_dir();
+            is_denied(folder.ancestors().find(|folder| folder.exists()).unwrap_or(&folder), libc::W_OK | libc::X_OK)
+        }
+        "mitm" if arguments.first().is_some_and(|action| action == "run") => true,
+        _ => {
+            let folder = home();
+            // Before the first run only the parent exists.
+            let folder = folder.ancestors().find(|folder| folder.exists()).unwrap_or(&folder);
+            is_denied(folder, libc::R_OK | libc::W_OK | libc::X_OK)
+        }
+    }
+}
+
+/// Replaces this process with itself under sudo, which asks for the password on the terminal. Returns on failure.
+fn sudo(arguments: &[String]) -> String {
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => return format!("Cannot find this program: {error}"),
+    };
+    eprintln!("This needs administrator rights; asking sudo…");
+    let variables = ["VPN4HOUND_HOME", "VPN4HOUND_RUN", "VPN4HOUND_DATA"].iter().filter_map(|name| Some(format!("{name}={}", std::env::var(name).ok()?)));
+    let error = Process::new("sudo").args(["--", "/usr/bin/env"]).args(variables).arg(program).args(arguments).exec();
+    format!("Cannot run sudo: {error}")
+}
+
+pub fn main() -> ExitCode {
+    let mut arguments: Vec<String> = std::env::args().skip(1).filter(|argument| !matches!(argument.as_str(), "-v" | "--verbose")).collect();
+    let first = arguments.first().cloned().unwrap_or_default();
+    let is_help = |argument: &String| argument == "-h" || argument == "--help";
+    if is_help(&first) {
+        println!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    if first == "--version" {
+        println!("Vpn4HoundServer {VERSION}");
+        return ExitCode::SUCCESS;
+    }
+    if first.is_empty() || first.starts_with('-') {
+        arguments.insert(0, "web".into());
+    }
+    let (name, rest) = (arguments[0].clone(), &arguments[1..]);
+    if let Some(command) = COMMANDS.iter().find(|command| command.name == name).filter(|_| rest.iter().any(is_help)) {
+        println!("usage: Vpn4HoundServer {name} {}\n\n{}", command.usage, command.help);
+        return ExitCode::SUCCESS;
+    }
+    let result = if needs_sudo(&name, rest) { Err(sudo(&arguments)) } else { run(&name, rest) };
+    let Err(error) = result else { return ExitCode::SUCCESS };
+    let service = match name.as_str() {
+        "up" => Some("vpn"),
+        "web" => Some("web"),
+        "mitm" if rest.first().is_some_and(|action| action == "run") => Some("mitm"),
+        _ => None,
+    };
+    if let Some(service) = service.filter(|_| is_root()) {
+        emit(service, Level::Error, "service.failed", Json::object());
+    }
+    eprintln!("error: {error}");
+    ExitCode::FAILURE
+}
+
+// ---------------------------------------------------------------- Services
+
+fn run_panel(given: &Given) -> Res<()> {
+    // The Python panel starts this program with its own options after an update.
+    if given.has("--packets-db") {
+        eprintln!("--packets-db is ignored: packets are always in {}.", packet_db().display());
+    }
+    web::run(&web::Options {
+        host: given.option("--host").map(String::from),
+        port: given.number("--port")?,
+        proxy_port: given.number("--proxy-port")?,
+        socks: given.option("--socks").filter(|socks| !socks.is_empty()).map(String::from),
+        all_domains: given.has("--all-domains"),
+        service: given.has("--service"),
+    })
+}
+
+fn sign_in_code(given: &Given) -> Res<()> {
+    let panel = codes::running().ok_or("The Web Manager is not running. Start it with: Vpn4HoundServer start")?;
+    let port = u16::try_from(int(&panel, "port", 0)).map_err(|_| "The Web Manager did not say its port.")?;
+    let minutes = given.number("--minutes")?.unwrap_or(codes::DEFAULT_MINUTES);
+    let code = codes::create(minutes)?;
+    let is_everywhere = text(&panel, "host").parse::<std::net::Ipv4Addr>().is_ok_and(|host| host.is_unspecified());
+    let host = if is_everywhere { "127.0.0.1" } else { text(&panel, "host") };
+    println!("One-time link: administrator, no password. It works once and expires in {minutes} min; signing out ends it.\n");
+    println!("  http://{host}:{port}/?code={code}   (this computer)");
+    if is_everywhere {
+        for (link, interface) in gate::links(&gate::Table::read(), &web::settings::interfaces(&web::settings::load()), port) {
+            println!("  {link}/?code={code}   ({interface})");
+        }
+    }
+    println!("\nOver plain HTTP: share it only on networks you trust.");
+    Ok(())
+}
+
+fn up(_: &Given) -> Res<()> {
+    if is_root() && !config::server_path().exists() {
+        config::init_server(&Init::default())?;
+        println!("Configuration created in {}.", home().display());
+    }
+    serve()
+}
+
+fn run_mitm(given: &Given) -> Res<()> {
+    let (action, value) = (given.value(0), given.value(1));
+    if given.has("--all-domains") && action != "run" {
+        return Err("--all-domains goes with mitm run.".into());
+    }
+    match action {
+        "add" | "remove" if value.is_empty() => Err(format!("Which domain? For example: mitm {action} example.com")),
+        "add" | "remove" => mitm::edit_domains(value, action == "add"),
+        "list" => {
+            let domains = mitm::names(&mitm::settings(), "domains");
+            println!("{}", if domains.is_empty() { "No domains: HTTPS stays encrypted.".into() } else { domains.join("\n") });
+            Ok(())
+        }
+        "ca" if value == "next" => show_ca(&ca::dir().join("next")),
+        "ca" => show_ca(&ca::dir()),
+        "ca-info" => print_json(&ca::info(&ca::dir())),
+        "ca-rotate" => {
+            print_json(&ca::rotate(&ca::dir(), value)?)?;
+            eprintln!("Restart MITM and the panel to use the change.");
+            Ok(())
+        }
+        "log" => {
+            for row in items(&store::list(&mitm_db(), Kind::Requests), "rows").iter().take(30) {
+                let field = |name: &str| row.get(name).map_or("-".into(), |value| value.as_str().map_or_else(|| value.dump(), String::from));
+                println!("{} {} {} {} {}", clock(num(row, "time")), field("client"), field("status"), field("method"), field("url"));
+            }
+            Ok(())
+        }
+        "run" => mitm::run(given.has("--all-domains")),
+        _ => Err("Use mitm add, remove, list, ca, ca-info, ca-rotate, log or run.".into()),
+    }
+}
+
+// ------------------------------------------------------------------- Peers
+
+fn init(given: &Given) -> Res<()> {
+    let old_peers = match (given.has("--backup"), given.has("--discard-peers")) {
+        (true, true) => return Err("Choose --backup or --discard-peers, not both.".into()),
+        (true, false) => Some(OldPeers::Backup),
+        (false, true) => Some(OldPeers::Discard),
+        _ => None,
+    };
+    let default = Init::default();
+    let server = config::init_server(&Init {
+        listen: given.option("--listen").unwrap_or(default.listen),
+        subnet: given.option("--subnet").unwrap_or(default.subnet),
+        subnet6: given.option("--subnet6"),
+        force: given.has("--force"),
+        old_peers,
+    })?;
+    println!("Server created in {}\nPublic key: {}", home().display(), text(&server, "public_key"));
+    Ok(())
+}
+
+fn list_peers(given: &Given) -> Res<()> {
+    let peers = config::list_peers()?;
+    if given.has("--json") {
+        println!("{}", Json::Array(peers).dump());
+        return Ok(());
+    }
+    if peers.is_empty() {
+        println!("No devices yet. Add one with: Vpn4HoundServer add-peer phone ADDRESS:PORT");
+    }
+    for peer in peers {
+        println!("{:<20} {}", text(&peer, "name"), text(&peer, "ip"));
+    }
+    Ok(())
+}
+
+fn isolate(given: &Given) -> Res<()> {
+    let is_on = match given.value(0) {
+        "on" => true,
+        "off" => false,
+        _ => return Err("Use isolate on or isolate off.".into()),
+    };
+    config::isolate(is_on)?;
+    println!("{}", if is_on { "Devices can reach only the Internet." } else { "Devices can also reach each other, this computer and its networks." });
+    Ok(())
+}
+
+fn suggest_endpoint(given: &Given) -> Res<()> {
+    let found = config::endpoint_suggestion(&config::load()?);
+    if given.has("--json") {
+        println!("{}", found.dump());
+        return Ok(());
+    }
+    match text(&found, "suggestedHost") {
+        "" => println!("No local address was found. Look for it with: ip -4 addr"),
+        host => println!("Local address: {host}:{}", int(&found, "suggestedPort", 0)),
+    }
+    println!("From outside your network, clients need your public address or name instead.");
+    Ok(())
+}
+
+fn warn_about_key() {
+    eprintln!("WARNING: the profile has the private key of the device. Share it only through a safe channel.");
+}
+
+fn add_peer(given: &Given) -> Res<()> {
+    let (name, endpoint) = (given.value(0), given.value(1));
+    let client = config::add_peer(name, endpoint)?;
+    println!("Device {name} created ({}): {}", text(&client, "address"), home().join(format!("peers/{name}.json")).display());
+    warn_about_key();
+    Ok(())
+}
+
+fn show_peer(given: &Given) -> Res<()> {
+    let profile = config::export_peer(given.value(0))?;
+    warn_about_key();
+    print!("{profile}");
+    Ok(())
+}
+
+fn show_ca(folder: &Path) -> Res<()> {
+    print!("{}", ca::public_pem(folder)?);
+    Ok(())
+}
+
+fn show_client(given: &Given) -> Res<()> {
+    // Both are read first, so an error never leaves half of it printed.
+    let (profile, ca) = (config::export_peer(given.value(0))?, ca::public_pem(&ca::dir())?);
+    warn_about_key();
+    print!("=== Public CA (PEM) ===\n{ca}\n=== Profile of {} (JSON, with its private key) ===\n{profile}", given.value(0));
+    Ok(())
+}
+
+fn revoke_peer(given: &Given) -> Res<()> {
+    config::revoke_peer(given.value(0), given.option("--reason").unwrap_or("operator"))
+}
+
+fn rotate_peer(given: &Given) -> Res<()> {
+    let name = given.value(0);
+    config::rotate_peer(name, given.number("--grace")?.unwrap_or(300))?;
+    println!("New key for {name}. Copy its profile to the device again: {}", home().join(format!("peers/{name}.json")).display());
+    warn_about_key();
+    Ok(())
+}
+
+// ----------------------------------------------------------- Configuration
+
+fn print_json(value: &Json) -> Res<()> {
+    println!("{}", value.dump_indent(2));
+    Ok(())
+}
+
+/// Date and time in UTC.
+fn clock(time: f64) -> String {
+    wsbuilder::timeutil::iso_utc(time).chars().take(19).collect::<String>().replace('T', " ")
+}
+
+fn needs_id(given: &Given) -> Res<&str> {
+    let command = given.value(0);
+    Some(given.value(1)).filter(|id| !id.is_empty()).ok_or_else(|| format!("{command} needs an id; list shows them."))
+}
+
+fn run_snapshots(given: &Given) -> Res<()> {
+    match given.value(0) {
+        "list" => {
+            for row in snapshots::list() {
+                println!("{}  {}  {:<16}  {}", text(&row, "id"), clock(num(&row, "created")), text(&row, "author"), text(&row, "reason"));
+            }
+        }
+        "take" => println!("{}", snapshots::take("manual", "cli")?.unwrap_or_else(|| "There is no configuration yet.".into())),
+        "verify" => println!("{}: intact", text(&snapshots::verify(needs_id(given)?)?, "id")),
+        "restore" => println!("{}", text(&snapshots::restore(needs_id(given)?, "cli")?, "message")),
+        _ => return Err("Use snapshots list, take, verify or restore.".into()),
+    }
+    Ok(())
+}
+
+fn run_changes(given: &Given) -> Res<()> {
+    match given.value(0) {
+        "list" => {
+            for row in changes::staged() {
+                println!("{}  {}  {:<16}  {}", text(&row, "id"), text(&row, "file"), text(&row, "author"), text(&row, "reason"));
+            }
+            changes::window().map_or(Ok(()), |window| print_json(&window))
+        }
+        "history" => {
+            changes::history(200).iter().for_each(|row| println!("{}", row.dump()));
+            Ok(())
+        }
+        "prepare" => {
+            let file = given.option("--file").ok_or("Use changes prepare policy.json|dns.json --file DOCUMENT.")?;
+            print_json(&changes::prepare(given.value(1), &read_json(Path::new(file))?, "cli", given.option("--reason").unwrap_or(""))?)
+        }
+        "activate" => {
+            println!("{}", text(&changes::activate(needs_id(given)?, "cli", 0)?, "message"));
+            Ok(())
+        }
+        _ => Err("Use changes list, history, prepare or activate.".into()),
+    }
+}
+
+fn watchdog() -> Res<()> {
+    match changes::watch()? {
+        Some(window) => print_json(&window),
+        None => Err("No change is being watched.".into()),
+    }
+}
+
+/// The key inside a `BEGIN PUBLIC KEY` file, if it is Ed25519.
+fn ed25519_key(pem: &str) -> Option<Vec<u8>> {
+    const HEADER: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+    let body = pem.split_once("-----BEGIN PUBLIC KEY-----")?.1.split_once("-----END PUBLIC KEY-----")?.0;
+    let der = base64_decode(&body.split_whitespace().collect::<String>())?;
+    der.strip_prefix(&HEADER).filter(|key| key.len() == 32).map(<[u8]>::to_vec)
+}
+
+fn update_verify(given: &Given) -> Res<()> {
+    let read = |path: &Path, limit: usize| read_limited(path, limit).map_err(|e| format!("Cannot read {}: {e}", path.display()));
+    let key = given.option("--key").map_or_else(|| home().join("update-signing.pub"), Into::into);
+    let key = ed25519_key(&String::from_utf8_lossy(&read(&key, MAX_JSON)?)).ok_or("The key must be an Ed25519 public key in PEM.")?;
+    let (data, raw) = (read(Path::new(given.value(0)), 1 << 30)?, read(Path::new(given.value(1)), MAX_JSON)?);
+    // 64 raw bytes, or their base64 text.
+    let signature = if raw.len() == 64 { Some(raw) } else { base64_decode(String::from_utf8_lossy(&raw).trim()) };
+    if !signature.is_some_and(|signature| ed25519_verify(&key, &data, &signature)) {
+        return Err("The signature does not match: do not install this file.".into());
+    }
+    println!("{}  {} bytes\nThe signature is valid. Take a snapshot before you install it.", hex(&sha256(&data)), data.len());
+    Ok(())
+}
+
+// -------------------------------------------------------------------- State
+
+fn run_evidence(given: &Given) -> Res<()> {
+    match given.value(0) {
+        "list" => {
+            for row in evidence::list() {
+                let truncated = if flag(&row, "truncated") { "  truncated" } else { "" };
+                println!("{}  {} packets  {} bytes{truncated}  {}", text(&row, "id"), int(&row, "packets", 0), int(&row, "bytes", 0), text(&row, "reason"));
+            }
+        }
+        "verify" => println!("{}: intact", text(&evidence::verify(needs_id(given)?)?.0, "sha256")),
+        "replay" => evidence::replay(needs_id(given)?)?.iter().for_each(|line| println!("{line}")),
+        "delete" => {
+            evidence::delete(needs_id(given)?)?;
+            println!("Deleted.");
+        }
+        _ => return Err("Use evidence list, verify, replay or delete.".into()),
+    }
+    Ok(())
+}
+
+fn status() -> Res<()> {
+    if !status_path().exists() {
+        return Err("The server is not running. Start it with: sudo Vpn4HoundServer up".into());
+    }
+    let status = read_json(&status_path())?;
+    let age = unix_now() - num(&status, "updated");
+    println!("Updated {age:.0} s ago{}", if age > 15.0 { ": the server no longer runs" } else { "" });
+    for peer in items(&status, "peers") {
+        let endpoint = Some(text(peer, "endpoint")).filter(|endpoint| !endpoint.is_empty()).unwrap_or("-");
+        let state = if flag(peer, "online") { "online" } else { "offline" };
+        println!("{state:<8} {:<16} {:<15} {endpoint:<16} rx={} tx={}", text(peer, "name"), text(peer, "ip"), int(peer, "rx", 0), int(peer, "tx", 0));
+    }
+    Ok(())
+}
+
+/// A request for the running server.
+fn ask_server(action: &str, fields: Json) -> Res<()> {
+    if live_status().is_none() {
+        return Err("The VPN server is not running.".into());
+    }
+    commands::send(action, fields)?;
+    println!("Sent: the server applies it within 3 s (see Vpn4HoundServer security show).");
+    Ok(())
+}
+
+fn run_analyst(given: &Given) -> Res<()> {
+    let action = given.value(0);
+    let rest = given.values.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+    let minutes = given.number::<i64>("--minutes")?.unwrap_or(15);
+    let task = match action {
+        "status" | "" => {
+            let settings = analyst::Settings::load();
+            if given.has("--json") {
+                return print_json(&wsbuilder::obj! { "document" => analyst::document(), "valid" => settings.is_ok() });
+            }
+            match settings {
+                Ok(settings) if settings.model.as_os_str().is_empty() => println!("No model. Choose one: Vpn4HoundServer analyst model /path/model.gguf"),
+                Ok(settings) => println!(
+                    "Model {} ({}), context {} tokens, answers up to {} tokens{}",
+                    settings.model.display(), if analyst::is_model_file(&settings.model) { "found" } else { "missing" },
+                    settings.max_context, settings.max_tokens, if settings.fast { ", fast int8" } else { "" }
+                ),
+                Err(error) => println!("analyst.json is invalid: {error}"),
+            }
+            return Ok(());
+        }
+        "model" => {
+            let mut document = analyst::document();
+            document.set("model", rest.as_str());
+            if given.has("--fast") {
+                document.set("fast", true);
+            }
+            analyst::Settings::compile(&document)?;
+            changes::replace("analyst.json", &document)?;
+            println!("Saved in analyst.json. The panel opens it at the next question.");
+            return Ok(());
+        }
+        "models" => {
+            let in_use = analyst::Settings::load().map(|settings| settings.model).unwrap_or_default();
+            let listed = analyst::models::list(&in_use);
+            if given.has("--json") {
+                return print_json(&listed);
+            }
+            println!("{} ({} MiB free)", text(&listed, "dir"), int(&listed, "freeMb", 0));
+            for model in items(&listed, "models") {
+                println!("{} {:>8} MiB  {}", if flag(model, "inUse") { "*" } else { " " }, int(model, "sizeMb", 0), text(model, "name"));
+            }
+            return Ok(());
+        }
+        "download" => {
+            let started = analyst::models::start_download(&rest, given.option("--name").unwrap_or(""), given.option("--sha256").unwrap_or(""), given.has("--use"))?;
+            println!("Downloading {} to {}", text(&started, "name"), analyst::models::dir().display());
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let job = analyst::models::download();
+                match text(&job, "state") {
+                    "running" => eprint!("\r{} of {} MiB   ", int(&job, "bytes", 0) >> 20, job.get("total").and_then(Json::as_i64).map_or("?".into(), |total| (total >> 20).to_string())),
+                    "done" => {
+                        println!("\nReady: {}{}", text(&job, "path"), if flag(&job, "chosen") { " (chosen in analyst.json)" } else { "" });
+                        return Ok(());
+                    }
+                    _ => return Err(format!("Download {}: {}", text(&job, "state"), text(&job, "error"))),
+                }
+            }
+        }
+        "search" | "ask" => wsbuilder::obj! { "task" => action, "question" => rest.as_str(), "minutes" => minutes },
+        "explain" => wsbuilder::obj! { "task" => action, "alert" => rest.as_str() },
+        "triage" => wsbuilder::obj! { "task" => action, "minutes" => minutes },
+        other => return Err(format!("Unknown analyst action {other:?}: status, model, search, ask, triage or explain.")),
+    };
+    let task = Task::parse(&task)?;
+    eprintln!("Loading the model and thinking; it runs at low priority and may take a while...");
+    let result = analyst::ask_now(&task, &analyst::gguf())?;
+    if given.has("--json") {
+        return print_json(&result);
+    }
+    let show_search = |search: Option<&Json>| {
+        let query = search.map(|search| text(search, "query")).unwrap_or("");
+        if !query.is_empty() {
+            println!("Search: {query}  (in {})", search.map(|search| text(search, "source")).unwrap_or("packets"));
+        }
+    };
+    match task {
+        Task::Search { .. } => {
+            show_search(Some(&result));
+            println!("{}", text(&result, "why"));
+        }
+        Task::Ask { .. } => {
+            println!("{}", text(&result, "answer"));
+            show_search(result.get("search"));
+        }
+        Task::Triage { .. } => {
+            println!("{}", text(&result, "summary"));
+            for finding in items(&result, "findings") {
+                println!("- [{}] {} ({}): {}", text(finding, "severity"), text(finding, "title"), text(finding, "device"), text(finding, "why"));
+                show_search(finding.get("search"));
+            }
+            for line in items(&result, "next") {
+                println!("Next: {}", line.as_str().unwrap_or(""));
+            }
+            for lead in items(&result, "leads") {
+                println!("Alert {} [{}] {}", text(lead, "alert"), text(lead, "severity"), text(lead, "title"));
+            }
+        }
+        Task::Explain { .. } => {
+            println!("{}", text(&result, "explanation"));
+            for (title, name) in [("Harmless", "benign"), ("Risky", "risky"), ("Check", "check")] {
+                for line in items(&result, name) {
+                    println!("{title}: {}", line.as_str().unwrap_or(""));
+                }
+            }
+            show_search(result.get("search"));
+        }
+    }
+    println!("({} in {} s; suggestions only, nothing was changed)", text(&result, "model"), num(&result, "seconds"));
+    Ok(())
+}
+
+fn run_security(given: &Given) -> Res<()> {
+    let (action, value) = (given.value(0), given.value(1));
+    let needs = |what: &str| if value.is_empty() { Err(format!("Which {what}? For example: security {action} {}", if what == "device" { "phone" } else { "203.0.113.7" })) } else { Ok(()) };
+    match action {
+        "show" => {
+            let active = live_status().and_then(|status| status.get("security").cloned());
+            let saved = security::Config::compile(&security::document());
+            if given.has("--json") {
+                return print_json(&wsbuilder::obj! { "active" => active, "document" => security::document() });
+            }
+            match &saved {
+                Ok(config) => println!(
+                    "security.json {}: {} rate limits, detection {}, automatic response {}",
+                    config.version, config.limits.len(), if config.detection { "on" } else { "off" },
+                    if config.response.enabled { format!("{} from {} severity", config.response.action.name(), config.response.min_severity.name()) } else { "off".into() }
+                ),
+                Err(error) => println!("security.json is invalid: {error}"),
+            }
+            let Some(active) = active else {
+                println!("The VPN server is not running.");
+                return Ok(());
+            };
+            for hold in items(&active, "holds") {
+                println!("HELD   {:<16} {:<10} {} s left ({}, by {})", text(hold, "peer"), text(hold, "action"), int(hold, "secondsLeft", 0), text(hold, "reason"), text(hold, "by"));
+            }
+            for ban in items(&active, "bans") {
+                println!("BANNED {:<16} {} s left", text(ban, "ip"), int(ban, "secondsLeft", 0));
+            }
+            if let Some(Json::Object(counts)) = active.get("counts") {
+                let counts: Vec<String> = counts.iter().map(|(kind, count)| format!("{kind}={}", count.as_i64().unwrap_or(0))).collect();
+                println!("Alerts since the start: {}", if counts.is_empty() { "none".into() } else { counts.join(" ") });
+            }
+            Ok(())
+        }
+        "alerts" => {
+            let alerts = security::recent_alerts(given.number("--limit")?.unwrap_or(20));
+            if given.has("--json") {
+                return print_json(&Json::Array(alerts));
+            }
+            if alerts.is_empty() {
+                println!("No alerts.");
+            }
+            for alert in alerts {
+                let details = alert.get("details").map(Json::dump).unwrap_or_default();
+                println!("{} {:<6} {:<18} {:<16} {:<13} {details}", clock(num(&alert, "time")), text(&alert, "severity"), text(&alert, "kind"), text(&alert, "peer"), text(&alert, "action"));
+            }
+            Ok(())
+        }
+        "release" => needs("device").and_then(|_| ask_server("release", wsbuilder::obj! { "peer" => value })),
+        "quarantine" | "throttle" => {
+            needs("device")?;
+            let seconds: i64 = given.number("--seconds")?.unwrap_or(600);
+            ask_server(action, wsbuilder::obj! { "peer" => value, "seconds" => seconds, "reason" => given.option("--reason").unwrap_or("operator") })
+        }
+        "unban" => needs("address").and_then(|_| ask_server("unban", wsbuilder::obj! { "ip" => value })),
+        _ => Err("Use security show, alerts, release NAME, quarantine NAME, throttle NAME or unban IP.".into()),
+    }
+}
+
+fn run_dns(given: &Given) -> Res<()> {
+    let sources = blocklists::configured()?;
+    match given.value(0) {
+        "status" => {
+            let dns = live_status().and_then(|status| status.get("dns").cloned()).ok_or("The VPN server is not running.")?;
+            print_json(&dns)
+        }
+        "flush" => ask_server("flush_dns", Json::object()),
+        "blocklists" => {
+            let summary = blocklists::summary(&sources);
+            if given.has("--json") {
+                return print_json(&summary);
+            }
+            if sources.is_empty() {
+                println!("No block lists in dns.json. Add one to \"blocklists\", for example {{\"id\": \"malware\", \"url\": \"https://…\", \"category\": \"malware\"}}.");
+            }
+            for list in items(&summary, "lists") {
+                let updated = list.get("updated").and_then(Json::as_f64).map_or("never downloaded".into(), clock);
+                let origin = Some(text(list, "url")).filter(|url| !url.is_empty()).unwrap_or(text(list, "file"));
+                println!("{:<16} {:<9} {:>8} domains  {updated}  {origin}", text(list, "id"), text(list, "category"), int(list, "domains", 0));
+            }
+            Ok(())
+        }
+        "update" => {
+            let report = blocklists::update(&sources, Some(given.value(1)).filter(|id| !id.is_empty()))?;
+            for list in items(&report, "lists") {
+                match flag(list, "ok") {
+                    true => println!("{}: {} domains", text(list, "id"), int(list, "domains", 0)),
+                    false => println!("{}: {}", text(list, "id"), text(list, "error")),
+                }
+            }
+            if live_status().is_some() {
+                commands::send("reload_blocklists", Json::object())?;
+                println!("The running server loads them within a few seconds.");
+            }
+            Ok(())
+        }
+        _ => Err("Use dns status, flush, blocklists or update [ID].".into()),
+    }
+}
+
+fn run_diagnostics(given: &Given) -> Res<()> {
+    let report = diagnostics::diagnose(None);
+    if given.has("--json") {
+        return print_json(&report);
+    }
+    for check in items(&report, "checks") {
+        println!("[{}] {}", text(check, "level").to_uppercase(), text(check, "message"));
+    }
+    println!("Recent events: Vpn4HoundServer logs --follow");
+    Ok(())
+}
+
+fn logs(given: &Given) -> Res<()> {
+    let (component, level) = (given.option("--component").unwrap_or("all"), given.option("--level").unwrap_or("INFO"));
+    let limit = given.number("--limit")?.unwrap_or(100);
+    let mut shown: Vec<Json> = Vec::new();
+    loop {
+        let found = recent(component, limit, level)?;
+        let rows = items(&found, "rows");
+        for row in rows.iter().filter(|row| !shown.contains(row)) {
+            if given.has("--json") {
+                println!("{}", row.dump());
+                continue;
+            }
+            let Json::Object(fields) = row else { continue };
+            let more = fields.iter().filter(|(name, _)| !["time", "level", "component", "event"].contains(&name.as_str()));
+            let more: String = more.map(|(name, value)| format!(" {name}={}", value.dump())).collect();
+            println!("{} {} {} {}{more}", text(row, "time"), text(row, "level"), text(row, "component"), text(row, "event"));
+        }
+        if !given.has("--follow") {
+            return Ok(());
+        }
+        shown = rows.to_vec();
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::Sandbox;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    fn command(line: &str) -> Res<()> {
+        let words = words(line);
+        run(&words[0], &words[1..])
+    }
+
+    #[test]
+    fn arguments_follow_the_usage() {
+        let usage = COMMANDS.iter().find(|command| command.name == "web").unwrap().usage;
+        let given = parse(usage, &words("--port 9000 --packets-db /old.db --all-domains --socks=127.0.0.1:1 --port 9001")).unwrap();
+        assert_eq!((given.number::<u16>("--port").unwrap(), given.has("--all-domains"), given.option("--socks")), (Some(9001), true, Some("127.0.0.1:1")));
+        for bad in ["--port", "--nope", "--all-domains=1", "value"] {
+            assert!(parse(usage, &words(bad)).is_err(), "{bad}");
+        }
+        assert!(parse(usage, &words("--port 99999")).unwrap().number::<u16>("--port").is_err());
+        assert_eq!(parse("NAME [--reason TEXT]", &words("-- -x")).unwrap().value(0), "-x");
+        for (usage, line, is_valid) in [
+            ("NAME ADDRESS:PORT", "a", false), ("NAME ADDRESS:PORT", "a b", true), ("NAME ADDRESS:PORT", "a b c", false), ("list|take [ID]", "list", true),
+            ("list|take [ID]", "take x", true), ("list|take [ID]", "", false), ("NAME [--reason TEXT]", "a TEXT", false), ("", "a", false), ("", "", true),
+        ] {
+            assert_eq!(parse(usage, &words(line)).is_ok(), is_valid, "{usage}: {line}");
+        }
+        for command in COMMANDS {
+            assert!(usage_is_readable(command), "{}", command.name);
+        }
+    }
+
+    fn usage_is_readable(command: &Command) -> bool {
+        super::usage().contains(command.help) && !command.usage.contains("  ")
+    }
+
+    #[test]
+    fn a_configuration_is_managed() {
+        let _sandbox = Sandbox::new();
+        assert!(command("status").is_err() && command("list-peers").is_err() && command("nothing").is_err());
+        for line in [
+            "init --listen 0.0.0.0:5000", "add-peer phone vpn.example:5000", "list-peers", "list-peers --json", "suggest-endpoint", "isolate on", "isolate off", "show-peer phone",
+            "export-peer phone", "rotate-peer phone --grace 60", "revoke-peer phone --reason lost", "mitm add Example.com", "mitm list", "mitm log",
+            "snapshots take", "snapshots list", "changes list", "changes history", "evidence list", "diagnostics", "diagnostics --json", "logs --limit 5",
+            "remove-peer phone",
+        ] {
+            command(line).unwrap_or_else(|error| panic!("{line}: {error}"));
+        }
+        assert_eq!(mitm::names(&mitm::settings(), "domains"), ["example.com"]);
+        for line in [
+            "init", "init --backup --discard-peers", "show-peer phone", "mitm add", "mitm list --all-domains", "mitm fly", "snapshots verify",
+            "snapshots verify nope", "changes prepare policy.json", "changes activate", "evidence verify x", "logs --limit 0", "watchdog", "rotate-peer x --grace soon",
+        ] {
+            assert!(command(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn signatures_are_checked() {
+        // RFC 8032, test 2.
+        let sandbox = Sandbox::new();
+        let file = |name: &str| sandbox.root.join(name);
+        let der = [&b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00"[..], &unhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")].concat();
+        let pem = format!("-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n", wsbuilder::crypto::base64_encode(&der));
+        std::fs::write(home().join("update-signing.pub"), &pem).unwrap();
+        let signature = unhex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
+        std::fs::write(file("artifact"), [0x72]).unwrap();
+        std::fs::write(file("raw"), &signature).unwrap();
+        std::fs::write(file("text"), wsbuilder::crypto::base64_encode(&signature) + "\n").unwrap();
+        std::fs::write(file("other"), [0x73]).unwrap();
+        let verify = |data: &str, signature: &str| command(&format!("update-verify {} {}", file(data).display(), file(signature).display()));
+        assert!(verify("artifact", "raw").is_ok() && verify("artifact", "text").is_ok());
+        assert!(verify("other", "raw").is_err() && verify("artifact", "artifact").is_err());
+        assert!(ed25519_key("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----").is_none());
+    }
+
+    fn unhex(text: &str) -> Vec<u8> {
+        (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
+    }
+}

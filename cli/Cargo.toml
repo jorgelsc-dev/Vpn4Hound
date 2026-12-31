@@ -1,0 +1,20 @@
+[package]
+name = "vpn4hound-cli"
+description = "Independent full-tunnel client for Vpn4HoundServer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "vpn4hound_cli"
+
+[[bin]]
+name = "Vpn4HoundCli"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+wsbuilder.workspace = true
+vpn4hound-common.workspace = true

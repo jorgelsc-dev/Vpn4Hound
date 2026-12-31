@@ -1,0 +1,239 @@
+//! Minimal launch: give a peer profile and connect in full-tunnel mode.
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode};
+use std::time::Duration;
+
+use vpn4hound_cli::{config, connect, socks, telemetry};
+use vpn4hound_common::{process, updates, VERSION};
+
+const PACKAGE: updates::Package = updates::Package { name: "vpn4hound-cli", executable: "Vpn4HoundCli" };
+
+const USAGE: &str = "\
+usage: Vpn4HoundCli [options] [peer]
+
+Connect with a peer JSON file or URL. IPv4-only profiles block IPv6; dual-stack
+profiles need a compatible server gateway.
+
+  peer               client JSON path or HTTPS URL from the server
+
+options:
+  --socks            optional isolated application SOCKS mode; reports proxyPort
+  --lan              keep local networks (printers, NAS) reachable outside the VPN
+  --serve PORTS      let others reach these services of this computer outside the VPN,
+                     such as 40000,5353/udp,60000-60010/udp (TCP below 32768 already works)
+  --protocol 1|2     wire protocol generation (1 disables control-plane negotiation)
+  -v, --verbose      show diagnostic messages
+  --check-update     show whether a newer release exists and exit
+  --update           install the latest release (.deb installs; asks for sudo)
+  --no-update-check  skip the release check at start (also VPN4HOUND_NO_UPDATE_CHECK=1)
+  --version          show the version and exit
+  -h, --help         show this help and exit";
+
+#[derive(Debug, PartialEq)]
+struct Args {
+    peer: Option<String>,
+    socks: bool,
+    lan: bool,
+    serve: String,
+    protocol: u8,
+    verbose: bool,
+    check_update: bool,
+    update: bool,
+    no_update_check: bool,
+    help: bool,
+    version: bool,
+}
+
+fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut out = Args {
+        peer: None, socks: false, lan: false, serve: String::new(), protocol: 2, verbose: false, check_update: false, update: false, no_update_check: false,
+        help: false, version: false,
+    };
+    let mut args = args.into_iter();
+    let mut only_values = false;
+    while let Some(arg) = args.next() {
+        if !only_values && (arg == "--serve" || arg.starts_with("--serve=")) {
+            let ports = arg.strip_prefix("--serve=").map(str::to_string).or_else(|| args.next()).unwrap_or_default();
+            connect::parse_services(&ports)?;
+            out.serve = [out.serve, ports].into_iter().filter(|ports| !ports.is_empty()).collect::<Vec<_>>().join(",");
+            continue;
+        }
+        let protocol = match arg.as_str() {
+            _ if only_values || !arg.starts_with('-') || arg == "-" => {
+                if out.peer.replace(arg).is_some() {
+                    return Err("only one peer can be given".into());
+                }
+                continue;
+            }
+            "--" => {
+                only_values = true;
+                continue;
+            }
+            "--protocol" => args.next().unwrap_or_default(),
+            _ if arg.starts_with("--protocol=") => arg["--protocol=".len()..].to_string(),
+            _ => {
+                let flag = match arg.as_str() {
+                    "--socks" => &mut out.socks,
+                    "--lan" => &mut out.lan,
+                    "-v" | "--verbose" => &mut out.verbose,
+                    "--check-update" => &mut out.check_update,
+                    "--update" => &mut out.update,
+                    "--no-update-check" => &mut out.no_update_check,
+                    "-h" | "--help" => &mut out.help,
+                    "--version" => &mut out.version,
+                    _ => return Err(format!("unrecognized argument: {arg}")),
+                };
+                *flag = true;
+                continue;
+            }
+        };
+        out.protocol = match protocol.as_str() {
+            "1" => 1,
+            "2" => 2,
+            other => return Err(format!("--protocol must be 1 or 2, not {other:?}")),
+        };
+    }
+    Ok(out)
+}
+
+/// Replaces this process with itself under sudo. Keys are never passed, only the profile's location.
+fn sudo(args: &[&str]) -> String {
+    match std::env::current_exe() {
+        Ok(program) => format!("cannot run sudo: {}", Command::new("sudo").arg("--").arg(program).args(args).exec()),
+        Err(error) => format!("cannot find this program: {error}"),
+    }
+}
+
+fn update(check_only: bool) -> Result<(), String> {
+    let status = updates::check(PACKAGE, Duration::from_secs(5)).map_err(|e| format!("Update check failed: {e}"))?;
+    let latest = &status.release.version;
+    if !status.available {
+        println!("Vpn4HoundCli {VERSION}: nothing to update (latest release {latest}). {}", status.reason);
+        return Ok(());
+    }
+    println!("Vpn4HoundCli {latest} is available (installed {VERSION}): {}", status.release.url);
+    if check_only {
+        return Ok(());
+    }
+    if !status.installable {
+        return Err(status.reason.into());
+    }
+    if !process::is_root() {
+        eprintln!("Requesting sudo to install the update…");
+        return Err(sudo(&["--update"]));
+    }
+    let file = updates::download(PACKAGE, &status.release, Duration::from_secs(60))?;
+    updates::install(&file, Duration::from_secs(900))?;
+    println!("Updated to {latest}.");
+    Ok(())
+}
+
+/// One line when a newer release exists; interactive terminals only, 3 s at most, silent on failure.
+fn notice() {
+    if std::env::var("VPN4HOUND_NO_UPDATE_CHECK").is_ok_and(|v| !v.is_empty()) || !std::io::stderr().is_terminal() {
+        return;
+    }
+    if let Ok(status) = updates::check(PACKAGE, Duration::from_secs(3)) {
+        if status.available {
+            let hint = if status.installable { "sudo Vpn4HoundCli --update" } else { &status.release.url };
+            eprintln!("Update available: Vpn4HoundCli {} (installed {VERSION}): {hint}", status.release.version);
+        }
+    }
+}
+
+fn ask_peer() -> Option<String> {
+    print!("[peer file or URL] > ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().lock().read_line(&mut line) {
+        Ok(size) if size > 0 => Some(line.trim().to_string()),
+        _ => None,
+    }
+}
+
+fn start(args: Args) -> Result<(), String> {
+    if !args.no_update_check && !process::is_root() {
+        notice(); // before sudo and before any route changes: a direct, unprivileged HTTPS request
+    }
+    let Some(mut source) = args.peer.or_else(ask_peer) else { return Ok(()) };
+    let serve = if args.serve.is_empty() { Vec::new() } else { connect::parse_services(&args.serve)? };
+    if source.is_empty() {
+        return Err("Provide the downloaded peer JSON path or URL. A server IP alone has no client keys.".into());
+    }
+    if !config::is_url(&source) {
+        source = config::absolute(&source);
+    }
+    let profile = config::load(&source)?;
+    if !process::is_root() {
+        let serve = format!("--serve={}", args.serve);
+        let mut command = vec!["--no-update-check"];
+        command.extend((!args.serve.is_empty()).then_some(serve.as_str()));
+        command.extend(args.socks.then_some("--socks"));
+        command.extend(args.lan.then_some("--lan"));
+        command.extend((args.protocol == 1).then_some("--protocol=1"));
+        command.extend(args.verbose.then_some("--verbose"));
+        command.extend(["--", &source]);
+        eprintln!("Requesting sudo for the VPN…");
+        return Err(sudo(&command));
+    }
+    let _log = telemetry::install_logging(args.verbose);
+    let mode = match (args.socks, profile.address6) {
+        (true, _) => "isolated SOCKS",
+        (_, Some(_)) => "full dual-stack tunnel (server IPv6 egress required)",
+        _ => "full IPv4 tunnel; IPv6 blocked",
+    };
+    println!("Server: {} | {mode}", profile.server);
+    if args.socks { socks::connect(&profile, args.protocol) } else { connect::connect(&profile, args.protocol, args.lan, &serve) }
+}
+
+fn main() -> ExitCode {
+    let args = match parse(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(error) => {
+            eprintln!("{USAGE}\n\nerror: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = if args.help {
+        println!("{USAGE}");
+        Ok(())
+    } else if args.version {
+        println!("Vpn4HoundCli {VERSION}");
+        Ok(())
+    } else if args.update || args.check_update {
+        update(args.check_update)
+    } else {
+        start(args)
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Result<Args, String> {
+        parse(line.split_whitespace().map(str::to_string))
+    }
+
+    #[test]
+    fn arguments() {
+        let parsed = args("--socks -v --lan --protocol 1 peer.json").unwrap();
+        assert!(parsed.socks && parsed.lan && parsed.verbose && parsed.protocol == 1 && parsed.peer.as_deref() == Some("peer.json"));
+        assert_eq!(args("--protocol=1 -- -odd").unwrap().peer.as_deref(), Some("-odd"));
+        assert_eq!(args("").unwrap().protocol, 2);
+        assert_eq!(args("--serve 40000 --serve=5353/udp p").unwrap().serve, "40000,5353/udp");
+        assert_eq!(args("-- --serve=x").unwrap().peer.as_deref(), Some("--serve=x"));
+        for bad in ["--serve", "--serve x", "--protocol", "--protocol 3", "--nope", "a b"] {
+            assert!(args(bad).is_err(), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "vpn4hound-common"
+description = "Wire protocol and Linux plumbing shared by the Vpn4Hound client and server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libc.workspace = true
+wsbuilder.workspace = true

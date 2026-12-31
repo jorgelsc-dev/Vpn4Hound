@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["common", "cli", "server", "packaging/release"]
+
+[workspace.package]
+version = "0.0.0" # releases set VPN4HOUND_VERSION at build time (packaging/build_deb.sh)
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/jorgelsc-dev/vpn4hound"
+
+[workspace.dependencies]
+libc = "0.2"
+# main after 0.1.2: query deadlines are not on crates.io yet
+wsbuilder = { git = "https://github.com/jorgelsc-dev/wsbuilder", rev = "851beaa966b9a9d7ed8070509c6b878f52c21fcb" }
+vpn4hound-common = { path = "common" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

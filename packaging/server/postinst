@@ -1,0 +1,14 @@
+#!/bin/sh
+# Versions up to 0.3 were Python and built a private venv that dpkg does not know about.
+set -e
+if [ "$1" = configure ]; then
+    rm -rf /opt/vpn4hound-server/venv /opt/vpn4hound-server/venv.new /opt/vpn4hound-server/venv-* /opt/vpn4hound-server/wheels
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        [ -z "$2" ] || systemctl try-restart vpn4hound-server.service || true   # after an upgrade, only if it was running
+        # Not vpn4hound-web: an update from the panel runs apt as its child, and the panel starts the new version itself.
+    fi
+fi
+exit 0

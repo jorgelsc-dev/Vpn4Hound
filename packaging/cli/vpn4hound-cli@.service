@@ -1,0 +1,19 @@
+# One connection per profile. Put it in /etc/vpn4hound-cli/NAME.json (root, mode 600) and:
+#   sudo systemctl enable --now vpn4hound-cli@NAME
+# Options go in /etc/vpn4hound-cli/NAME.conf, for example: OPTIONS=--lan --serve=5353/udp
+[Unit]
+Description=Vpn4Hound VPN client (%i)
+Documentation=https://github.com/jorgelsc-dev/vpn4hound
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/vpn4hound-cli/%i.json
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=-/etc/vpn4hound-cli/%i.conf
+ExecStart=/usr/bin/Vpn4HoundCli --no-update-check $OPTIONS /etc/vpn4hound-cli/%i.json
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

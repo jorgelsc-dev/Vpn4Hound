@@ -1,0 +1,9 @@
+#!/bin/sh
+# Desktop launcher: runs the control panel in this terminal (it asks for sudo and prints the
+# access URL) and keeps the window open after it stops.
+printf '\033]0;Vpn4HoundServer\007'
+/usr/bin/Vpn4HoundServer "$@"
+status=$?
+echo
+printf 'Vpn4HoundServer stopped (exit %s). Press Enter to close this window. ' "$status"
+read -r _

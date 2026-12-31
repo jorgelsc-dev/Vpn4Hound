@@ -1,0 +1,11 @@
+#!/bin/sh
+# Versions up to 0.3 were Python and built a private venv that dpkg does not know about.
+set -e
+if [ "$1" = configure ]; then
+    rm -rf /opt/vpn4hound-cli
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        [ -z "$2" ] || systemctl try-restart 'vpn4hound-cli@*.service' || true   # after an upgrade, only if it was running
+    fi
+fi
+exit 0

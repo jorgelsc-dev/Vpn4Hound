@@ -1,0 +1,39 @@
+name: packages
+
+# Builds both packages for amd64 and arm64 and installs them on every supported system. release.yml publishes them;
+# on a pull request they are only tested.
+on:
+  pull_request:
+    paths: ["packaging/**", "common/**", "Cargo.*", ".github/workflows/packages.yml"]
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ inputs.version || '9.9.9' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: packaging/build_packages.sh "$VERSION" dist
+      - name: Install test (Debian 12 and 13, Ubuntu 22.04 and 24.04, Kali)
+        run: packaging/test_install.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error

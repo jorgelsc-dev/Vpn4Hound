@@ -1,0 +1,20 @@
+{
+  "name": "vpn4hound-server-viewer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node node_modules/vite/bin/vite.js build --configLoader runner",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@mdi/js": "7.4.47",
+    "d3": "7.9.0",
+    "vue": "3.5.44",
+    "vuetify": "4.3.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.10",
+    "vite": "8.3.5"
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "vpn4hound-release"
+description = "Next version and notes of a Vpn4Hound release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+wsbuilder.workspace = true
