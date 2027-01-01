@@ -27,7 +27,7 @@ curl -fsSL https://jorgelsc-dev.github.io/vpn4hound/install-cli.sh | sudo sh
 
 Updates on either machine: `sudo apt update && sudo apt upgrade`. Logged in as root on a machine without `sudo` (common on Debian servers): drop `sudo`, e.g. `curl -fsSL https://jorgelsc-dev.github.io/vpn4hound/install-server.sh | sh`.
 
-From a checkout: `sudo ./install-server.sh` or `sudo ./install-cli.sh`.
+From a checkout: `sudo ./install-server.sh` or `sudo ./install-cli.sh`. The installer says so as soon as `sudo` accepts the password or fingerprint, and a broken apt source of another program does not stop it.
 
 The scripts add `/etc/apt/keyrings/vpn4hound.gpg` (fingerprint `24D64BC3CFB1033052DD8C75FD0E569842C5AD6D`, checked when gpg is present) and `/etc/apt/sources.list.d/vpn4hound.sources`. To add only the repository, run `curl -fsSL https://jorgelsc-dev.github.io/vpn4hound/install.sh | sudo sh` (then `sudo apt install vpn4hound-server` or `vpn4hound-cli` later). Without the apt repository: download the package for that machine from [Releases](https://github.com/jorgelsc-dev/vpn4hound/releases) and `sudo apt install ./vpn4hound-server_X.Y.Z_ARCH.deb` (server) or `./vpn4hound-cli_X.Y.Z_ARCH.deb` (client).
 

@@ -4,7 +4,7 @@ name: packages
 # on a pull request they are only tested.
 on:
   pull_request:
-    paths: ["packaging/**", "common/**", "Cargo.*", ".github/workflows/packages.yml"]
+    paths: ["packaging/**", "common/**", "Cargo.*", "install-*.sh", ".github/workflows/packages.yml"]
   workflow_call:
     inputs:
       version:
@@ -32,6 +32,10 @@ jobs:
         run: packaging/build_packages.sh "$VERSION" dist
       - name: Install test (Debian 12 and 13, Ubuntu 22.04 and 24.04, Kali)
         run: packaging/test_install.sh dist
+      - name: Installer test (install-cli.sh and install-server.sh next to a broken apt source)
+        run: |
+          sudo apt-get install -y -qq apt-utils >/dev/null
+          packaging/test_installer.sh dist
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.arch }}
