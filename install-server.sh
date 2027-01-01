@@ -8,8 +8,11 @@
 set -eu
 BASE=${VPN4HOUND_APT_BASE:-https://jorgelsc-dev.github.io/vpn4hound}
 [ "$(id -u)" -eq 0 ] || { echo "Run as root: sudo ./install-server.sh, or curl ... | sudo sh" >&2; exit 1; }
-command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates; }
+# First thing after sudo accepts the password or fingerprint, so the wait is never silent.
+echo "==> Permission granted: installing the Vpn4Hound server. This can take a minute..."
+# A broken source of this machine must not stop the install.
+command -v curl >/dev/null || { apt-get update -qq || true; apt-get install -y -qq curl ca-certificates; }
 script=$(mktemp)
 trap 'rm -f "$script"' EXIT
 curl -fsSL "$BASE/install.sh" -o "$script"
-sh "$script" server
+VPN4HOUND_ANNOUNCED=1 sh "$script" server
