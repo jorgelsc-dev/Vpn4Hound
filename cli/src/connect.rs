@@ -433,17 +433,28 @@ fn network_changes(profile: &Profile, server: IpAddr, lan: bool, serve: &[Servic
     changes
 }
 
-/// DNS servers of the VPN: those of the profile, or public ones.
-fn vpn_resolvers(profile: &Profile) -> Vec<String> {
-    let servers: &[IpAddr] = if profile.dns.is_empty() { &PUBLIC } else { &profile.dns };
-    servers.iter().map(IpAddr::to_string).collect()
+/// DNS servers of the VPN: those of the profile, or public ones. A profile with a panel and no DNS was made when the
+/// server did not offer its own: it is asked first, because only it knows the panel, and the public ones stay behind it.
+fn vpn_resolvers(profile: &Profile) -> Vec<IpAddr> {
+    if !profile.dns.is_empty() {
+        return profile.dns.clone();
+    }
+    let server = profile.panel.as_ref().and_then(|_| match profile.address.network() {
+        IpAddr::V4(network) => Some(IpAddr::V4((u32::from(network) + 1).into())),
+        IpAddr::V6(_) => None,
+    });
+    server.into_iter().chain(PUBLIC).collect()
+}
+
+fn joined(servers: &[IpAddr]) -> String {
+    servers.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", ")
 }
 
 /// Our `resolv.conf`: the servers of the VPN with the search domains and options of the original. `None` to keep the
 /// original, whose only servers run on this computer and the profile has no others.
 fn new_resolv_conf(profile: &Profile, original: &str) -> Option<String> {
     let current = nameservers(original);
-    if profile.dns.is_empty() && !current.is_empty() && current.iter().all(IpAddr::is_loopback) {
+    if profile.dns.is_empty() && profile.panel.is_none() && !current.is_empty() && current.iter().all(IpAddr::is_loopback) {
         return None;
     }
     let servers = vpn_resolvers(profile).into_iter().take(3).map(|ip| format!("nameserver {ip}\n"));
@@ -475,7 +486,7 @@ fn configure_resolv_conf(profile: &Profile, undo: &mut Undo) -> Result<(), Strin
     };
     let result = save().map_err(|e| e.to_string()).and_then(|()| undo.apply(Change::ResolvConf { file: file.to_string_lossy().into_owned() }));
     match result {
-        Ok(()) => log(format_args!("DNS of the VPN: {}. /etc/resolv.conf is covered until the VPN ends.", vpn_resolvers(profile).join(", "))),
+        Ok(()) => log(format_args!("DNS of the VPN: {}. /etc/resolv.conf is covered until the VPN ends.", joined(&vpn_resolvers(profile)))),
         Err(error) => log(format_args!("The DNS of this computer could not be changed ({error}). If its server is in the local network, names will not resolve.")),
     }
     Ok(())
@@ -487,7 +498,7 @@ fn configure_dns(profile: &Profile, undo: &mut Undo) -> Result<(), String> {
         debug(format_args!("systemd-resolved is not available: {error}"));
         return configure_resolv_conf(profile, undo);
     }
-    let servers = vpn_resolvers(profile);
+    let servers: Vec<String> = vpn_resolvers(profile).iter().map(IpAddr::to_string).collect();
     let iface = profile.iface.as_str();
     undo.apply(Change::Dns { iface: iface.into() })?; // recorded first so a partial setup is always reverted
     let mut dns = vec!["dns", iface];
@@ -503,9 +514,9 @@ fn configure_dns(profile: &Profile, undo: &mut Undo) -> Result<(), String> {
 /// Where the copy of the authority of the panel is kept while the VPN runs.
 pub const PANEL_CA: &str = "/run/vpn4hound-cli/panel-ca.pem";
 
-/// Whether the profile asks the private DNS of the server, the only one that knows the name of the panel.
+/// Whether the client asks the private DNS of the server, the only one that knows the name of the panel.
 fn knows_panel(profile: &Profile) -> bool {
-    profile.dns.iter().any(|dns| profile.address.contains(*dns) || profile.address6.is_some_and(|net| net.contains(*dns)))
+    vpn_resolvers(profile).iter().any(|dns| profile.address.contains(*dns) || profile.address6.is_some_and(|net| net.contains(*dns)))
 }
 
 /// Says where the panel of the server answers, and keeps its authority where tools can use it (`curl --cacert`).
@@ -796,6 +807,10 @@ mod tests {
         profile.panel = Some(vpn4hound_common::profile::Panel { name: "panel.home.arpa".into(), domain: "home.arpa".into(), ca });
         assert!(new_resolv_conf(&profile, original).unwrap().contains("\nsearch home.arpa home.example\n"), "the private domain comes first");
         assert!(new_resolv_conf(&profile, "").unwrap().ends_with("search home.arpa\n"));
+        profile.address = Cidr::parse("10.77.0.9/24").unwrap();
+        profile.dns = vec![];
+        let old = new_resolv_conf(&profile, "nameserver 127.0.0.1\n").unwrap();
+        assert!(old.contains("nameserver 10.77.0.1\nnameserver 1.1.1.1\n"), "an older profile asks the server first: {old}");
     }
 
     #[test]

@@ -46,7 +46,7 @@ pub fn path() -> PathBuf {
     home().join("dns.json")
 }
 
-/// The name of the panel in the tunnel (`panel` in `dns.json`), `panel.vpn4hound.internal` unless the operator chose another.
+/// The name of the panel in the tunnel (`panel` in `dns.json`), `vpn.internal` unless the operator chose another.
 pub fn panel_name() -> String {
     let zone = Zone::load().ok();
     zone.as_ref().and_then(Zone::panel_name).unwrap_or(crate::panel_tls::DEFAULT_NAME).to_string()
@@ -463,8 +463,8 @@ impl Zone {
             };
             automatic.push(Record { name: name.clone(), kind, ttl: AUTOMATIC_TTL, data, priority: -1 });
         }
-        // SvcPriority 1, the same name (.), alpn h3 and http/1.1, port 443 (RFC 9460).
-        let alpn = [&[2][..], b"h3", &[8], b"http/1.1"].concat();
+        // SvcPriority 1, the same name (.), alpn h3, h2 and http/1.1, port 443 (RFC 9460).
+        let alpn = [&[2][..], b"h3", &[2], b"h2", &[8], b"http/1.1"].concat();
         let mut https = vec![0, 1, 0];
         https.extend([&1u16.to_be_bytes()[..], &(alpn.len() as u16).to_be_bytes(), &alpn, &3u16.to_be_bytes(), &2u16.to_be_bytes()].concat());
         https.extend(crate::web::tunnel::PORT.to_be_bytes());
@@ -488,7 +488,7 @@ impl Zone {
     }
 
     fn is_local(&self, name: &str) -> bool {
-        in_zone(name, &self.suffix) || self.zones.iter().any(|zone| in_zone(name, zone))
+        in_zone(name, &self.suffix) || self.panel.as_ref().is_some_and(|panel| in_zone(name, panel)) || self.zones.iter().any(|zone| in_zone(name, zone))
     }
 
     /// The zone of `dns.json`. Without the file the DNS is on: only it knows the name of the panel.
@@ -770,7 +770,8 @@ impl Resolver {
             return respond(query, NOERROR, &found, true);
         }
         if zone.is_local(name) || action == Some(Action::Local) {
-            return self.fail(query, NXDOMAIN, true); // the private zone never leaks to public resolvers
+            // The private zone never leaks to public resolvers. A name that exists without this kind of record is not missing.
+            return if is_owned { respond(query, NOERROR, &[], true) } else { self.fail(query, NXDOMAIN, true) };
         }
         let own_upstream = rule.and_then(|rule| rule.upstream);
         let cacheable = action != Some(Action::NoCache);
@@ -1043,10 +1044,13 @@ mod tests {
         let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
         let dns = Resolver::new(zone);
         dns.set_devices(vec![Device { name: "panel".into(), addresses: vec!["10.77.0.9".parse().unwrap()] }]);
-        let panel = answers(&ask_as(&dns, "10.77.0.2", "panel.vpn4hound.internal", 1));
+        let panel = answers(&ask_as(&dns, "10.77.0.2", "vpn.internal", 1));
         assert_eq!(panel, [(1, vec![10, 77, 0, 1])]);
-        let https = answers(&ask_as(&dns, "10.77.0.2", "Panel.Vpn4Hound.Internal", HTTPS));
+        let https = answers(&ask_as(&dns, "10.77.0.2", "Vpn.Internal", HTTPS));
         assert!(https.len() == 1 && https[0].1.windows(2).any(|pair| pair == b"h3"), "HTTP/3 is announced");
+        let ipv6 = ask_as(&dns, "10.77.0.2", "vpn.internal", 28);
+        assert_eq!((ipv6[3] & 0xf, answers(&ipv6).len()), (NOERROR, 0), "the name exists, without IPv6");
+        assert_eq!(ask_as(&dns, "10.77.0.2", "other.vpn.internal", 1)[3] & 0xf, NXDOMAIN);
         let unknown = ask_as(&dns, "10.77.0.2", "nothing.home.arpa", 1);
         assert_eq!((unknown[3] & 0xf, silent.seen.load(Ordering::SeqCst)), (NXDOMAIN, 0), "home.arpa never leaves the server");
 
@@ -1059,7 +1063,7 @@ mod tests {
             addresses: vec!["192.168.1.66".parse().unwrap(), "fd00::66".parse().unwrap()], txt: vec![],
         };
         dns.set_catalog(vec![printer, impostor]);
-        let panel = (answers(&ask_as(&dns, "10.77.0.2", "panel.vpn4hound.internal", 1)), answers(&ask_as(&dns, "10.77.0.2", "panel.vpn4hound.internal", 28)));
+        let panel = (answers(&ask_as(&dns, "10.77.0.2", "vpn.internal", 1)), answers(&ask_as(&dns, "10.77.0.2", "vpn.internal", 28)));
         assert_eq!(panel, (vec![(1, vec![10, 77, 0, 1])], vec![]), "the network cannot take the name of the panel");
         let types = answers(&ask_as(&dns, "10.77.0.2", "_services._dns-sd._udp.home.arpa", 12));
         assert_eq!(read_name(&types[0].1, 0).unwrap().0, "_ipp._tcp.home.arpa");

@@ -24,7 +24,7 @@ use crate::{changes, Res};
 pub const MAX_MODEL: u64 = 64 << 30;
 /// Room left on the disk after a model, for the packets and the evidence (or a tenth of a small disk).
 const KEEP_FREE: u64 = 2 << 30;
-/// The biggest piece of an upload; the panel sends 4 MiB.
+/// The biggest piece of an upload; the panel sends 256 KiB.
 pub const MAX_PIECE: usize = 5 << 20;
 
 static DOWNLOAD: Mutex<Json> = Mutex::new(Json::Null);

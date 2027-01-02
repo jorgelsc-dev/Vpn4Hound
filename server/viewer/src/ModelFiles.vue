@@ -1,13 +1,12 @@
 <script setup>
 import { computed, reactive } from 'vue';
 import { api, notify } from './store.js';
-import { bytes } from './model.js';
+import { bytes, UPLOAD_PIECE } from './model.js';
 
 // The GGUF files of the analyst on the server: download one over HTTPS, upload one from this computer in pieces,
 // choose or delete them. A file only takes its name when it is complete and starts as a GGUF.
 const props = defineProps({files: {type: Object, default: null}});
 const emit = defineEmits(['changed', 'use']);
-const PIECE = 4 * 1024 * 1024;
 const SUGGESTED = [
   {title: 'Qwen2.5 1.5B Instruct · Q8_0 · ≈1.9 GB', value: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q8_0.gguf'},
   {title: 'Qwen2.5 3B Instruct · Q4_K_M · ≈2.1 GB', value: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf'},
@@ -44,7 +43,7 @@ async function send() {
     while (offset < file.size) {
       if (upload.cancel) throw new Error('Upload cancelled; send it again to start over.');
       const response = await fetch(`/api/manage/analyst/upload?name=${encodeURIComponent(name)}&offset=${offset}&size=${file.size}`,
-        {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file.slice(offset, offset + PIECE)});
+        {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file.slice(offset, offset + UPLOAD_PIECE)});
       const answer = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
       offset = answer.received;

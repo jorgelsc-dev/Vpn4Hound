@@ -1,4 +1,4 @@
-//! `vpn4hound-cli --trust-panel PEER`: trusts the private authority of the panel, so `https://panel.vpn4hound.internal` opens
+//! `vpn4hound-cli --trust-panel PEER`: trusts the private authority of the panel, so `https://vpn.internal` opens
 //! without a warning while the VPN is on.
 //!
 //! The system store (`/usr/local/share/ca-certificates`, read by curl and most programs) needs root; browsers on Linux
@@ -30,8 +30,32 @@ fn has_db(dir: &Path) -> bool {
     dir.join("cert9.db").is_file()
 }
 
-/// Every NSS database under `home` other than the shared one.
-pub fn existing_databases(home: &Path) -> Vec<PathBuf> {
+/// Firefox refuses HTTP/3 with an authority that it did not ship, such as this one, unless this preference says otherwise.
+const HTTP3_PREF: &str = "network.http.http3.disable_when_third_party_roots_found";
+/// Ends our line in `user.js`, which Firefox reads when it starts.
+const HTTP3_MARK: &str = "// vpn4hound-cli";
+
+/// Lets this Firefox profile use HTTP/3 with the panel, or (`remove`) gives the preference its default again. A line
+/// of the user about it stays. Whether the file says what was asked.
+fn allow_http3(profile: &Path, remove: bool) -> bool {
+    let file = profile.join("user.js");
+    let old = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return false,
+    };
+    let is_ours = |line: &str| line.contains(HTTP3_PREF) && line.ends_with(HTTP3_MARK);
+    let has_ours = old.lines().any(is_ours);
+    if old.lines().any(|line| line.contains(HTTP3_PREF) && !is_ours(line)) || remove && !has_ours {
+        return true;
+    }
+    let mut text: String = old.lines().filter(|line| !is_ours(line)).map(|line| format!("{line}\n")).collect();
+    // Firefox copies it to its own file, so taking the line away would not undo it.
+    text += &format!("user_pref(\"{HTTP3_PREF}\", {remove}); {HTTP3_MARK}\n");
+    std::fs::write(&file, text).is_ok()
+}
+
+fn firefox_profiles(home: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for root in FIREFOX_ROOTS {
         let Ok(entries) = std::fs::read_dir(home.join(root)) else { continue };
@@ -39,6 +63,12 @@ pub fn existing_databases(home: &Path) -> Vec<PathBuf> {
         profiles.sort();
         found.extend(profiles);
     }
+    found
+}
+
+/// Every NSS database under `home` other than the shared one.
+pub fn existing_databases(home: &Path) -> Vec<PathBuf> {
+    let mut found = firefox_profiles(home);
     found.extend(CHROMIUM_DBS.iter().map(|relative| home.join(relative)).filter(|path| has_db(path)));
     found
 }
@@ -104,6 +134,13 @@ pub fn browsers(tool: &Path, home: &Path, ca: &Path, remove: bool) -> Vec<String
             report.push(format!("  could not be added to {}", shown.display()));
         }
     }
+    let profiles = firefox_profiles(home);
+    let failed = profiles.iter().filter(|profile| !allow_http3(profile, remove)).count();
+    if failed > 0 {
+        report.push(format!("  {failed} Firefox profiles could not be told to use HTTP/3 with the panel (user.js): they use HTTP/2"));
+    } else if !profiles.is_empty() && !remove {
+        report.push("  Firefox will use HTTP/3 with the panel: restart it if it is open".into());
+    }
     report
 }
 
@@ -165,5 +202,21 @@ mod tests {
         );
         assert!(existing_databases(&scratch("empty")).is_empty());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn firefox_is_told_to_use_http3_once() {
+        let profile = scratch("http3");
+        let read = || std::fs::read_to_string(profile.join("user.js")).unwrap_or_default();
+        assert!(allow_http3(&profile, true) && read().is_empty(), "nothing to undo");
+        std::fs::write(profile.join("user.js"), "user_pref(\"a.b\", 1);").unwrap();
+        assert!(allow_http3(&profile, false) && allow_http3(&profile, false));
+        assert_eq!(read(), format!("user_pref(\"a.b\", 1);\nuser_pref(\"{HTTP3_PREF}\", false); {HTTP3_MARK}\n"));
+        assert!(allow_http3(&profile, true));
+        assert_eq!(read(), format!("user_pref(\"a.b\", 1);\nuser_pref(\"{HTTP3_PREF}\", true); {HTTP3_MARK}\n"));
+        let own = format!("user_pref(\"{HTTP3_PREF}\", true);\n");
+        std::fs::write(profile.join("user.js"), &own).unwrap();
+        assert!(allow_http3(&profile, false) && read() == own, "the choice of the user stays");
+        let _ = std::fs::remove_dir_all(&profile);
     }
 }

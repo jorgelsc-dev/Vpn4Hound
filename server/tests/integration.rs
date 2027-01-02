@@ -14,6 +14,7 @@ use vpn4hound_server::files::{flag, int, items, text};
 use vpn4hound_server::mitm::ca::{self, Ca};
 use vpn4hound_server::tunnel::network::inside;
 use vpn4hound_server::Res;
+use wsbuilder::http3_client::Http3Client;
 use wsbuilder::pki::{CertificateAuthority, IssueOptions};
 use wsbuilder::tls::{self, TlsClientConfig};
 use wsbuilder::x509::CertificateTrust;
@@ -299,7 +300,7 @@ fn scenario(client: Option<&'static str>) {
     assert!(lab.get_https(SITE, "site.test", internet.trust()).unwrap().ends_with("reached"));
 
     // The panel: by its name inside the VPN, and nowhere else but the loopback.
-    let name = "panel.vpn4hound.internal";
+    let name = "vpn.internal";
     let own = "10.77.0.1";
     assert_eq!(lab.resolve(own, name).unwrap(), vec![10, 77, 0, 1]);
     let panel_ca = || CertificateTrust::from_pem(&fs::read_to_string(lab.folder.join("home/panel-tls/ca.pem")).unwrap());
@@ -312,6 +313,17 @@ fn scenario(client: Option<&'static str>) {
     }
     assert!(lab.get_https(own, own, panel_ca()).unwrap().starts_with("HTTP/1.1 403"), "not by its address");
     assert!(connect("192.0.2.1:8765", SOON).is_err(), "not from the network of the server");
+    // Over HTTP/3 too, and there the panel still sees the network of the computer.
+    let quic = lab.as_client(|| {
+        let config = TlsClientConfig { trust: Some(Arc::new(panel_ca())), ..TlsClientConfig::default() }.alpn(&["h3"]);
+        let client = Http3Client::new(own, 443, config).with_server_name(name);
+        let sign = format!("Bearer {}", panel.token);
+        let answer = client.request("GET", "/api/manage/diagnostics", &[("host", name), ("authorization", &sign)], b"", None).map_err(|e| format!("{e:?}"))?;
+        client.close();
+        Ok((answer.status, answer.text()))
+    });
+    let (status, report) = quic.unwrap();
+    assert!(status == 200 && !report.contains("default route now uses"), "{status} {report}");
 
     // With it.
     panel.post("/api/manage/services/mitm/start", "{}");

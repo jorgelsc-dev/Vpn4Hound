@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {normalize, emptyFilters, packetParams, filterRows, sortRows, csv} from '../src/model.js';
+import {normalize, emptyFilters, packetParams, filterRows, sortRows, csv, keylogPieces } from '../src/model.js';
 
 test('filters serialize UTC bounds and exact zero-byte lower limit', () => {
   const filters = {...emptyFilters(), protocol: ['dns', 'tls'], min_bytes: 0, window: '5', ip: '10.77.0.2'};
@@ -88,4 +88,12 @@ test('negated tokens exclude protocols, hosts, statuses and words, and reach the
   assert.deepEqual(kept('-host:ads.example'), [2, 3, 4]); assert.deepEqual(kept('-status:5xx'), [1, 3, 4]); assert.deepEqual(kept('-proto:get'), [3, 4]);
   assert.deepEqual(kept('-noise'), [1, 2, 4]); assert.deepEqual(kept('-host:ads.example -status:5xx -noise'), [4]);
   assert.equal(setToken('-proto:dns proto:tls', 'proto', 'tcp'), '-proto:dns proto:tcp'); assert.ok(!hasToken('-proto:dns', 'proto', 'dns'));
+});
+
+test('a key log is sent in pieces that keep every line whole', () => {
+  const lines = Array.from({length: 10}, (_, index) => `CLIENT_RANDOM ${index} secret`);
+  const pieces = keylogPieces(`# comment\r\n${lines.join('\r\n')}\n\n`, 60);
+  assert.ok(pieces.length > 1 && pieces.every(piece => piece.length <= 60));
+  assert.deepEqual(pieces.join('').trim().split('\n'), lines);
+  assert.deepEqual(keylogPieces('# only comments\n'), []);
 });

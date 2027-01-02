@@ -154,7 +154,7 @@ pub(crate) mod tests {
         let ca = wsbuilder::pki::CertificateAuthority::create("Test Panel CA").unwrap().certificate_pem().to_string();
         let panel = wsbuilder::obj! { "name" => "Panel.Home.Arpa", "domain" => "home.arpa", "ca" => ca.as_str() };
         let parsed = validate(&with("panel", panel)).unwrap().panel.unwrap();
-        assert_eq!((parsed.name.as_str(), parsed.domain.as_str()), ("panel.home.arpa", "home.arpa"));
+        assert_eq!((parsed.name.as_str(), parsed.domain.as_str()), ("vpn.internal", "home.arpa"), "an older name is the one of now");
         let leaf = wsbuilder::pki::CertificateAuthority::create("Other").unwrap().issue("leaf.example").unwrap().certificate_pem;
         for bad in [
             wsbuilder::obj! { "name" => "panel.home.arpa", "ca" => leaf.as_str() }, wsbuilder::obj! { "name" => "panel.home.arpa", "ca" => "x" },

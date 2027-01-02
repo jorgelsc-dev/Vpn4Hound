@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import { api, notify, refresh } from './store.js';
+import { keylogPieces } from './model.js';
 
 const status = ref(null), busy = ref(false);
 const COMMANDS = `# Export the session secrets of the app you want to read
@@ -14,7 +15,14 @@ async function upload(event) {
   if (!file) return;
   if (file.size > 5 * 1024 * 1024) return notify('The key log must be at most 5 MiB.', 'error');
   busy.value = true;
-  try { const result = await api('/api/manage/keylog', {text: await file.text()}); status.value = result; notify(result.message, 'success'); refresh('state'); }
+  try {
+    const pieces = keylogPieces(await file.text());
+    if (!pieces.length) throw new Error('No key log lines found.');
+    // The server adds each piece to what it has.
+    for (const text of pieces) status.value = await api('/api/manage/keylog', {text});
+    notify(status.value.message, 'success');
+    refresh('state');
+  }
   catch (error) { notify(error.message, 'error'); }
   busy.value = false;
 }

@@ -1,6 +1,6 @@
 //! The private authority of the panel and the certificate the panel shows inside the tunnel.
 //!
-//! The authority only signs the panel: the peers trust it to open `https://panel.vpn4hound.internal`, so it is kept apart from
+//! The authority only signs the panel: the peers trust it to open `https://vpn.internal`, so it is kept apart from
 //! the inspection CA, which signs any site. The leaf certificate lives in memory and is signed again before it expires.
 
 use std::fs::File;
@@ -20,8 +20,7 @@ use crate::events::{emit, Level};
 use crate::files::{home, lock_dir, read_limited, unix_now, write_private};
 use crate::Res;
 
-/// In the suffix of the devices: `.internal` is reserved for private networks.
-pub const DEFAULT_NAME: &str = "panel.vpn4hound.internal";
+pub const DEFAULT_NAME: &str = vpn4hound_common::profile::PANEL_NAME;
 const CA_DAYS: f64 = 3650.0;
 const LEAF_DAYS: f64 = 90.0;
 /// A leaf with less than this left is signed again.
@@ -146,7 +145,7 @@ impl Provider {
             ..IssueOptions::default()
         };
         let material = authority.issue_with(&self.identity.name, &options).map_err(|e| format!("Cannot sign the panel certificate: {e}"))?;
-        let mut config = material.server_config(&["http/1.1".to_string()], None);
+        let mut config = material.server_config(&["h2".to_string(), "http/1.1".to_string()], None);
         config.groups = self.exchange.groups();
         Ok(Issued { config: Arc::new(config), not_after: material.not_valid_after() as f64 })
     }

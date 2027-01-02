@@ -25,7 +25,7 @@ options:
                      such as 40000,5353/udp,60000-60010/udp (TCP below 32768 already works)
   --protocol 1|2     wire protocol generation (1 disables control-plane negotiation)
   -v, --verbose      show diagnostic messages
-  --trust-panel      trust the CA of the server panel (https://panel.vpn4hound.internal) in
+  --trust-panel      trust the CA of the server panel (https://vpn.internal) in
                      this user's browsers and, with sudo, the system; then exit
   --untrust-panel    take that CA away again and exit
   --cleanup          give the network back after a run that was killed, and exit
