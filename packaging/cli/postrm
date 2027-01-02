@@ -1,5 +1,5 @@
 #!/bin/sh
 set -e
-[ "$1" != purge ] || rm -rf /var/lib/vpn4hound-cli   # times of the last handshakes
+[ "$1" != purge ] || rm -rf /var/lib/vpn4hound-cli /var/log/vpn4hound-cli   # times of the last handshakes, and the log
 [ ! -d /run/systemd/system ] || systemctl daemon-reload || true
 exit 0

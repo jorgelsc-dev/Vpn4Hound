@@ -323,7 +323,7 @@ fn panel_links(everywhere: bool, choice: &Choice, port: u16, code: Option<&str>)
 fn how_to_enter() -> &'static str {
     if config::load().is_ok() {
         "A device enters with its profile: vpn4hound-server add NAME makes it (view NAME shows it again). On the device, \
-         vpn4hound-cli --trust-panel NAME.json once, and vpn4hound-cli NAME.json to connect."
+         vpn4hound-cli NAME.json connects, and vpn4hound-cli ca NAME.json, once, makes its browsers trust the panel."
     } else {
         "There is no VPN yet, so only this computer can open the panel. Create it in the panel (Map, node 14) or with: \
          vpn4hound-server init, vpn4hound-server add NAME, and start this again."

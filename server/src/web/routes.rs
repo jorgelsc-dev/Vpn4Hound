@@ -212,7 +212,9 @@ impl Panel {
         }
         if request.tls {
             response.headers.set("Alt-Svc", crate::web::tunnel::Tunnel::alt_svc());
-            response.headers.set("Strict-Transport-Security", "max-age=31536000");
+            // A browser that remembers HSTS does not let its user past the warning of a CA that it does not have (yet).
+            // It would protect nothing here: the name only exists inside the VPN. 0 clears what older versions set.
+            response.headers.set("Strict-Transport-Security", "max-age=0");
         }
     }
 
@@ -810,7 +812,7 @@ mod tests {
         };
         let (status, body, response) = bench.send(over_tls("10.77.0.2", "vpn.internal", "GET", "/api/manage/state"));
         assert_eq!(status, 200, "{}", body.dump());
-        assert!(response.headers.get("Alt-Svc").is_some_and(|value| value.contains("h3")) && response.headers.get("Strict-Transport-Security").is_some());
+        assert!(response.headers.get("Alt-Svc").is_some_and(|value| value.contains("h3")) && response.headers.get("Strict-Transport-Security").is_some_and(|value| value.contains("max-age=0")));
         assert_eq!(bench.send(over_tls("10.77.0.3", "vpn.internal", "GET", "/api/manage/state")).0, 401, "a peer without a role signs in");
         assert_eq!(bench.send(over_tls("192.168.1.5", "vpn.internal", "GET", "/api/manage/state")).0, 403, "only the VPN");
         assert_eq!(bench.send(over_tls("10.77.0.2", "evil.example", "GET", "/api/manage/state")).0, 403, "DNS rebinding");

@@ -29000,13 +29000,13 @@ var yI = { class: "v4h-panel" }, bI = { class: "v4h-panel-head" }, xI = { class:
 				])) : (U(), W("dd", UR, "Created the first time the panel listens in the tunnel."))])) : Y("", !0),
 				n.value?.listening ? (U(), G(l, {
 					key: 3,
-					"model-value": !!n.value.http2,
-					label: "Also accept HTTP/2, for browsers without HTTP/3 (Chrome)",
+					"model-value": !n.value.http2,
+					label: "HTTP/3 only: browsers that do not use it with a private CA (Chrome) cannot open the panel",
 					color: "primary",
 					density: "compact",
 					inset: "",
 					"hide-details": "",
-					"onUpdate:modelValue": t[0] ||= (e) => I(OO)("/api/manage/web", { tunnel_http2: e })
+					"onUpdate:modelValue": t[0] ||= (e) => I(OO)("/api/manage/web", { tunnel_http3_only: e })
 				}, null, 8, ["model-value"])) : Y("", !0),
 				K("div", WR, [n.value?.ca?.exists ? (U(), G(u, {
 					key: 0,
@@ -29036,7 +29036,7 @@ var yI = { class: "v4h-panel" }, bI = { class: "v4h-panel-head" }, xI = { class:
 				i.value?.enabled ? i.value.services.length ? (U(), W("dl", QR, [(U(!0), W(H, null, pa(i.value.services, (e) => (U(), W(H, { key: e.instance + e.type }, [K("dt", null, N(e.instance), 1), K("dd", $R, N(e.type) + " · " + N(e.host) + ":" + N(e.port) + " · " + N(a(e.addresses)), 1)], 64))), 128))])) : (U(), W("p", ZR, "Nothing found yet; the network is browsed every 2 minutes.")) : (U(), W("p", XR, "Set \"catalog\": true in dns.json to publish what mDNS finds on the network of the server (printers, storage, TVs) as DNS-SD under " + N(i.value?.domain || "home.arpa") + ".", 1)),
 				K("p", ez, [
 					J("Devices connected with the CLI resolve " + N(n.value?.name || "vpn.internal") + " through the server and trust its CA after ", 1),
-					t[13] ||= K("span", { class: "v4h-mono" }, "vpn4hound-cli --trust-panel", -1),
+					t[13] ||= K("span", { class: "v4h-mono" }, "vpn4hound-cli ca", -1),
 					t[14] ||= J(". Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.", -1)
 				])
 			]);

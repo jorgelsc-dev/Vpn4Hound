@@ -21,7 +21,7 @@ use crate::client::Client;
 use crate::config::Profile;
 use crate::connect::{dead_after, run, stamps, System};
 use crate::names::{ask, nameservers, resolve, PUBLIC};
-use crate::telemetry::{debug, Telemetry};
+use crate::telemetry::{debug, say, Telemetry};
 use crate::transport::{self, Finder};
 
 const MAX_CONNECTIONS: usize = 64;
@@ -213,7 +213,8 @@ pub fn connect(profile: &Profile, protocol: u8) -> Result<(), String> {
     }
     drop_privileges()?;
     handle_signals();
-    let events = Telemetry::stdout();
+    let events = Telemetry::start();
+    say(format_args!("SOCKS5 proxy: 127.0.0.1:{port}"));
     let extra = obj! { "proxyPort" => port, "isolated" => true };
     let link = System { undo: None, transport, finder, stamps, tun, events: &events, extra, started: Instant::now() };
     let mut client = Client::new(profile.clone(), protocol, dead_after(), link);

@@ -1,6 +1,6 @@
 //! The panel inside the tunnel: `https://vpn.internal` on the address of the server in the VPN, port 443,
-//! over HTTP/3 (QUIC, UDP) with a post-quantum key exchange. Port 80 only sends browsers there. TCP 443 stays closed
-//! unless `tunnel_http2` in `web.json` opens it to browsers without HTTP/3.
+//! over HTTP/3 (QUIC, UDP) and HTTP/2 (TCP) with a post-quantum key exchange. Port 80 only sends browsers there.
+//! `tunnel_http3_only` in `web.json` closes TCP 443.
 //!
 //! The sockets are opened in the network of the running server, so they exist only while it runs and only peers reach
 //! them; the requests go to the same application as the panel of this computer. A peer whose entry in `server.json`
@@ -143,7 +143,7 @@ fn wanted() -> Result<Wanted, String> {
     if addresses.is_empty() {
         return Err("The VPN server has no address in the tunnel.".into());
     }
-    Ok(Wanted { namespace, identity: Identity { name: dns::panel_name(), addresses }, exchange: text(&web, "tunnel_key_exchange").to_string(), http2: flag(&web, "tunnel_http2") })
+    Ok(Wanted { namespace, identity: Identity { name: dns::panel_name(), addresses }, exchange: text(&web, "tunnel_key_exchange").to_string(), http2: !flag(&web, "tunnel_http3_only") })
 }
 
 fn read_peers() -> Peers {

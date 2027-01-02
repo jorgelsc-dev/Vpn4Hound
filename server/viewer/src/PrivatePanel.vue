@@ -37,8 +37,8 @@ onUnmounted(() => clearInterval(timer));
         <div class="v4h-muted v4h-mono">SHA-256 {{ tunnel.ca.fingerprintSha256 }}</div></dd>
       <dd v-else class="v4h-muted">Created the first time the panel listens in the tunnel.</dd>
     </dl>
-    <v-switch v-if="tunnel?.listening" :model-value="!!tunnel.http2" label="Also accept HTTP/2, for browsers without HTTP/3 (Chrome)" color="primary" density="compact" inset hide-details
-      @update:model-value="value => act('/api/manage/web', {tunnel_http2: value})" />
+    <v-switch v-if="tunnel?.listening" :model-value="!tunnel.http2" label="HTTP/3 only: browsers that do not use it with a private CA (Chrome) cannot open the panel" color="primary" density="compact" inset hide-details
+      @update:model-value="value => act('/api/manage/web', {tunnel_http3_only: value})" />
     <div class="v4h-actions"><v-btn v-if="tunnel?.ca?.exists" size="small" href="/panel-ca.pem" download="vpn4hound-panel-ca.pem">Download panel CA</v-btn></div>
 
     <div class="v4h-panel-head"><h3>Private DNS</h3></div>
@@ -57,6 +57,6 @@ onUnmounted(() => clearInterval(timer));
       <dt>{{ service.instance }}</dt><dd class="v4h-mono">{{ service.type }} · {{ service.host }}:{{ service.port }} · {{ groups(service.addresses) }}</dd>
     </template></dl>
     <p class="v4h-muted v4h-note">Devices connected with the CLI resolve {{ tunnel?.name || 'vpn.internal' }} through the server and trust its CA after
-      <span class="v4h-mono">vpn4hound-cli --trust-panel</span>. Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.</p>
+      <span class="v4h-mono">vpn4hound-cli ca</span>. Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.</p>
   </section>
 </template>

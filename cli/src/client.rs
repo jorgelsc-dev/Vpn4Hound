@@ -14,11 +14,11 @@ use wsbuilder::{obj, Json};
 
 use crate::attribution::Worker;
 use crate::config::Profile;
-use crate::telemetry::{debug, log};
+use crate::telemetry::{debug, log, say};
 
 const REKEY: f64 = 120.0;
 const KEEPALIVE: f64 = 25.0;
-const HEALTH: f64 = 5.0;
+const HEALTH: f64 = 60.0;
 const CONTROL_TIMEOUT: f64 = 5.0;
 /// Without any answer to the data sent: when to try a new handshake, how often, and when the session is lost.
 const ANSWER: f64 = 10.0;
@@ -163,6 +163,11 @@ impl<L: Link> Client<L> {
     /// Idempotent: repeated events emit nothing.
     fn set_state(&mut self, state: &'static str, reason: &str) {
         if self.state != state || self.reason != reason {
+            match state {
+                "reconnecting" => say(format_args!("Connection lost: {reason}. Reconnecting…")),
+                "degraded" if self.state != state && self.refusal.is_none() => say(format_args!("The VPN is not connected: {reason}.")),
+                _ => {}
+            }
             self.state = state;
             self.reason = reason.to_string();
             let details = self.details();
@@ -206,7 +211,7 @@ impl<L: Link> Client<L> {
             debug(format_args!("handshake send failed: {error}"));
             if error.raw_os_error() == Some(libc::EMSGSIZE) && !self.handshake_size_warned {
                 self.handshake_size_warned = true;
-                log(format_args!(
+                say(format_args!(
                     "The {}-byte post-quantum handshake does not fit the network path to the server \
                      (it needs a path MTU of at least {} bytes over IPv4, {} over IPv6).",
                     crypto::INIT_LEN, crypto::INIT_LEN + 28, crypto::INIT_LEN + 48
@@ -270,7 +275,7 @@ impl<L: Link> Client<L> {
             other => other.chars().filter(|c| !c.is_control()).take(200).collect(),
         };
         let reason = format!("the server refused this device: {reason}");
-        log(format_args!("Disconnected: {reason}."));
+        say(format_args!("Disconnected: {reason}."));
         self.set_session(None);
         self.unanswered = None;
         self.attempt = BACKOFF.len();
@@ -310,7 +315,10 @@ impl<L: Link> Client<L> {
         self.control_inbox = Inbox::default();
         self.control_deadline = None;
         if self.state != "connected" {
-            log("VPN connected");
+            say(match &self.profile.panel {
+                Some(panel) => format!("VPN connected. Panel of the server: https://{}/", panel.name),
+                None => "VPN connected".into(),
+            });
         }
         self.attempt = 0;
         self.set_state("connected", "");
@@ -398,7 +406,7 @@ impl<L: Link> Client<L> {
         let hint = self.link.path_mtu().map_or(String::new(), |mtu| {
             format!(" (the path to the server allows a tunnel MTU of about {})", mtu - crypto::DATA_OVERHEAD as i64)
         });
-        log(format_args!(
+        say(format_args!(
             "Dropped a {size}-byte packet: it does not fit the network path to the server{hint}. Lower \"mtu\" in the peer profile."
         ));
     }
@@ -785,13 +793,13 @@ mod tests {
     fn health_is_periodic_and_carries_no_secrets() {
         let mut lab = Lab::new();
         lab.connect();
-        for _ in 0..20 {
+        for _ in 0..130 {
             lab.client.link.now += 0.5;
             lab.client.tick();
         }
-        assert_eq!(lab.client.link.health.len(), 3);
+        assert_eq!(lab.client.link.health.len(), 2);
         let last = lab.client.link.health.last().unwrap();
-        assert_eq!(last.get("lastRxAge"), Some(&Json::Float(10.0)));
+        assert_eq!(last.get("lastRxAge"), Some(&Json::Float(60.0)));
         assert_eq!(last.get("metrics").unwrap().get("handshakes"), Some(&Json::Int(1)));
         assert!(!last.dump().contains(&crypto::b64(&lab.client.profile.private_key)));
         lab.client.stopped();
