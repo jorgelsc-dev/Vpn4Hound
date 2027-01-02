@@ -55,6 +55,28 @@ pub fn inside_of<T: Send>(handle: &File, work: impl FnOnce() -> Res<T> + Send) -
     std::thread::scope(|scope| scope.spawn(enter).join()).unwrap_or_else(|_| Err("A network task failed.".into()))
 }
 
+/// Brings a thread born inside [`inside`] back to the network of this computer. The HTTP/3 listener creates its workers
+/// together with its socket, and what the panel does (services, routes, downloads) belongs out of the VPN.
+pub fn leave() -> Res<()> {
+    thread_local!(static IS_HOME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if IS_HOME.get() {
+        return Ok(());
+    }
+    let explain = |e: std::io::Error| format!("Cannot tell the network of this thread: {e}");
+    let id = |path: &str| fs::metadata(path).map(|meta| std::os::unix::fs::MetadataExt::ino(&meta)).map_err(explain);
+    // The first thread of the process never enters another network.
+    let home = "/proc/self/ns/net";
+    if id("/proc/thread-self/ns/net")? != id(home)? {
+        let handle = File::open(home).map_err(explain)?;
+        // SAFETY: an open namespace descriptor; the sockets of this thread keep working.
+        if unsafe { libc::setns(handle.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {
+            return Err(format!("Cannot leave the server network: {}", std::io::Error::last_os_error()));
+        }
+    }
+    IS_HOME.set(true);
+    Ok(())
+}
+
 fn namespace_path(name: &str) -> PathBuf {
     Path::new("/run/netns").join(name)
 }

@@ -177,3 +177,18 @@ export function hexdump(hex) {
   }
   return lines.join('\n');
 }
+
+// The panel in the tunnel takes requests of up to 384 KiB.
+export const UPLOAD_PIECE = 256 * 1024;
+
+// The lines of a key log (ASCII), without comments, in texts that fit in one request.
+export function keylogPieces(text, size = UPLOAD_PIECE) {
+  const pieces = [];
+  let piece = '';
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || line.startsWith('#') || line.length > size) continue;
+    if (piece.length + line.length + 1 > size) { pieces.push(piece); piece = ''; }
+    piece += line + '\n';
+  }
+  return piece ? [...pieces, piece] : pieces;
+}

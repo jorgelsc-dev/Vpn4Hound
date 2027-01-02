@@ -13,7 +13,7 @@ vpn4hound-server
 It asks for sudo when it needs it, starts the VPN if it is configured, and prints two ways in:
 
 - `http://127.0.0.1:8765/?token=…`, only on this computer (or over SSH, forwarding the port).
-- `https://panel.vpn4hound.internal/?code=…`, for the devices of the VPN. The code opens one administrator session, once, and expires in 10 minutes (not printed with `VPN4HOUND_MFA_SECRET`, which it would skip).
+- `https://vpn.internal/?code=…`, for the devices of the VPN. The code opens one administrator session, once, and expires in 10 minutes (not printed with `VPN4HOUND_MFA_SECRET`, which it would skip).
 
 The networks of this computer do not see the panel: other devices open it by its name, connected to the VPN. The first time:
 
@@ -26,7 +26,7 @@ vpn4hound-cli --trust-panel laptop.json            # once: the browser trusts th
 vpn4hound-cli laptop.json
 ```
 
-Profiles made before 0.15 do not know the name of the panel: get them again with `vpn4hound-server view NAME`.
+Profiles made before 0.15 do not carry the DNS of the server: `vpn4hound-cli` 0.16 asks it anyway, and `vpn4hound-server view NAME` gives them again with it.
 
 The profile has the private key of its device, so move it over a safe channel. Clients outside your network need your public address or name in it, and the UDP port forwarded. If this computer has a firewall, open the port:
 
@@ -143,13 +143,13 @@ Nothing of this touches the network of the computer, its firewall or the panel: 
 
 Findings are alerts of the device (kinds `signature` and `honeypot`) with what it sent, and they follow the cooldown and responses of `security.json`; `"detection": {"signature": {"enabled": false}}` there silences a kind.
 
-**Panel in the tunnel.** While the server runs, the panel answers inside the VPN at `https://panel.vpn4hound.internal`, over TLS 1.3 on TCP 443 and HTTP/3 on UDP 443 (TCP 80 only redirects there), with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `vpn4hound-cli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be its name (not the address of the server), and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
+**Panel in the tunnel.** While the server runs, the panel answers inside the VPN at `https://vpn.internal`, over TLS 1.3 with HTTP/2 on TCP 443 and HTTP/3 on UDP 443 (TCP 80 only redirects there), with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `vpn4hound-cli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be its name (not the address of the server), and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
 
 **Private DNS zones and catalog.** The DNS of the server is on unless `dns.json` has `"enabled": false`, and profiles use it unless `client_dns` or the profile chooses another; without it the name of the panel does not resolve. `dns.json` also takes `panel` (the name, `""` turns it off), `zones` (local zones, `home.arpa` by default, never sent upstream) and `catalog`: with `true`, the server browses the network of the computer with mDNS every 2 minutes (printers, scanners, storage, TVs, speakers, SSH and web services) and publishes what it finds as DNS-SD under the first zone, so devices of the VPN can find them by unicast DNS (`_ipp._tcp.home.arpa`).
 
 **Analyst: a local model for the traffic.** `analyst.json` names a GGUF file (`model`, an absolute path; `fast` for the int8 mode, `max_context`, `max_tokens`, `temperature`, `autoload`). wsbuilder runs it on this computer: the weights are memory-mapped and the chat template comes from the file (Qwen, Llama 3, Gemma, Phi-3, Mistral and DeepSeek). Small instruct models of 1 to 4 B parameters work well.
 
-The panel (node 16) also manages the files, in `/var/lib/vpn4hound/models`: download a `.gguf` over HTTPS (suggested Qwen 2.5 and Llama 3.2 models, any address, an optional SHA-256 checked at the end; only public addresses, every redirect checked again, no proxy), upload one from the browser in 4 MiB pieces, choose one, load or unload it, and delete the others (never the one in use). A file only takes its name when it is complete and starts as a GGUF, and a new model must leave 2 GiB free on the disk. Downloading, finishing an upload and deleting need the configuration permission and are in the audit log.
+The panel (node 16) also manages the files, in `/var/lib/vpn4hound/models`: download a `.gguf` over HTTPS (suggested Qwen 2.5 and Llama 3.2 models, any address, an optional SHA-256 checked at the end; only public addresses, every redirect checked again, no proxy), upload one from the browser in 256 KiB pieces, choose one, load or unload it, and delete the others (never the one in use). A file only takes its name when it is complete and starts as a GGUF, and a new model must leave 2 GiB free on the disk. Downloading, finishing an upload and deleting need the configuration permission and are in the audit log.
 
 In the panel (node 16) or the command line it:
 

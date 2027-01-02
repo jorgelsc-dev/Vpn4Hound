@@ -12,6 +12,10 @@ pub const REQUIRED: [&str; 6] = ["server", "server_public_key", "private_key", "
 const OPTIONAL: [&str; 10] = [
     "dns", "full_tunnel", "address6", "device_id", "credential_version", "issued_at", "expires_at", "revoked", "revocation_reason", "panel",
 ];
+/// The name of the panel in the tunnel, unless the operator chooses another. `.internal` is reserved for private networks.
+pub const PANEL_NAME: &str = "vpn.internal";
+/// What it was called before: profiles made then still say it.
+const OLD_PANEL_NAMES: [&str; 2] = ["panel.home.arpa", "panel.vpn4hound.internal"];
 pub const INVALID: &str = "Invalid peer JSON. Download a client profile from the server; never use server.json.";
 
 /// A validated profile. No `Debug`: it holds the client's private key.
@@ -36,7 +40,7 @@ pub struct Profile {
 /// Where the panel of the server answers in the tunnel, and the authority that signs its certificate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
-    /// `panel.vpn4hound.internal` unless the operator chose another name.
+    /// `vpn.internal` unless the operator chose another name.
     pub name: String,
     /// Search domain of the private network, for its catalog of services (`home.arpa`).
     pub domain: String,
@@ -60,6 +64,7 @@ fn panel(value: &Json) -> Option<Panel> {
     if !is_name(&name) || !is_name(&domain) || certificate.is_ca != Some(true) || ca.len() > 16 * 1024 {
         return None;
     }
+    let name = if OLD_PANEL_NAMES.contains(&name.as_str()) { PANEL_NAME.to_string() } else { name };
     Some(Panel { name, domain, ca: certificate.to_pem() })
 }
 
