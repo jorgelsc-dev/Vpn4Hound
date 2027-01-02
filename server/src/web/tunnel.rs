@@ -1,4 +1,4 @@
-//! The panel inside the tunnel: `https://panel.vpn4hound.internal` on the address of the server in the VPN, port 443,
+//! The panel inside the tunnel: `https://vpn.internal` on the address of the server in the VPN, port 443,
 //! over TLS 1.3 (TCP) and HTTP/3 (QUIC, UDP), with a post-quantum key exchange. Port 80 only sends browsers there.
 //!
 //! The sockets are opened in the network of the running server, so they exist only while it runs and only peers reach
@@ -178,7 +178,7 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     let mut running = Running { wanted: wanted.clone(), namespace, provider, tcp: vec![], quic: vec![] };
     for ip in &wanted.identity.addresses {
         let address = SocketAddr::new(*ip, PORT);
-        let limits = ServerConfig { max_keepalive_requests: 100, enable_http2: false, tls: Some(tls.clone()), ..ServerConfig::default() };
+        let limits = ServerConfig { max_keepalive_requests: 100, tls: Some(tls.clone()), ..ServerConfig::default() };
         let options = Http3Options { require_address_validation: true, ..Http3Options::default() };
         let (app_tcp, app_quic, tls_quic) = (app.clone(), app.clone(), tls.clone());
         let explain = |e: std::io::Error| format!("Cannot listen on {address} in the tunnel: {e}");
@@ -373,10 +373,13 @@ mod tests {
         let stream = tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, client(&ca, None, b"http/1.1")).unwrap();
         assert_eq!(stream.info().group, NamedGroup::X25519MlKem768);
         let mut stream = stream;
-        stream.write_all(b"GET / HTTP/1.1\r\nHost: panel.vpn4hound.internal\r\nConnection: close\r\n\r\n").unwrap();
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: vpn.internal\r\nConnection: close\r\n\r\n").unwrap();
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
         assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("tls=true"), "{answer}");
+        let h2 = tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, client(&ca, None, b"h2")).unwrap();
+        assert_eq!(h2.info().alpn.as_deref(), Some("h2"), "browsers without HTTP/3 get HTTP/2");
+        drop(h2);
         let classical = client(&ca, Some(vec![NamedGroup::X25519]), b"http/1.1");
         assert!(tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, classical).is_err(), "a classical key exchange is refused");
         let wrong_name = tls::connect(TcpStream::connect(address).unwrap(), "other.example", client(&ca, None, b"http/1.1"));

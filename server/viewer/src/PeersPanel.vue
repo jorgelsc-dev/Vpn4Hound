@@ -19,7 +19,7 @@ function startEdit(peer) { Object.assign(edit, {name: peer.name, endpoint: peer.
 async function saveEdit() {
   if (await act(`/api/manage/peers/${encodeURIComponent(edit.name)}/edit`, {endpoint: edit.endpoint.trim(), dns: edit.dns.split(/[,\n]/).map(item => item.trim()).filter(Boolean)})) editing.value = false;
 }
-// Who signs in to https://panel.vpn4hound.internal by the tunnel address alone; "off" still asks for a sign-in code.
+// Who signs in to https://vpn.internal by the tunnel address alone; "off" still asks for a sign-in code.
 const ROLES = ['off', 'admin', 'operator', 'analyst', 'auditor'];
 const setPanel = (peer, role) => act(`/api/manage/peers/${encodeURIComponent(peer.name)}/edit`, {panel: role});
 async function remove() {

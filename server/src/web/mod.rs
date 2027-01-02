@@ -67,7 +67,7 @@ pub struct Panel {
     pub updater: Updater,
     /// The local model that helps to read the traffic.
     pub analyst: Analyst,
-    /// The same panel at https://panel.vpn4hound.internal inside the VPN.
+    /// The same panel at https://vpn.internal inside the VPN.
     pub tunnel: Arc<Tunnel>,
     proxy: Arc<BrowserProxy>,
     ca_pem: String,
@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(panel_links(false, &Choice::All, 8765, Some("abc")), "", "only this computer, and no VPN yet");
         assert!(how_to_enter().contains("init"));
         config::init_server(&config::Init::default()).unwrap();
-        assert_eq!(panel_links(false, &Choice::All, 8765, Some("abc")), "  https://panel.vpn4hound.internal/?code=abc   (inside the VPN)\n");
-        assert_eq!(panel_links(false, &Choice::All, 8765, None), "  https://panel.vpn4hound.internal/   (inside the VPN)\n");
+        assert_eq!(panel_links(false, &Choice::All, 8765, Some("abc")), "  https://vpn.internal/?code=abc   (inside the VPN)\n");
+        assert_eq!(panel_links(false, &Choice::All, 8765, None), "  https://vpn.internal/   (inside the VPN)\n");
     }
 }

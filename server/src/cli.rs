@@ -52,7 +52,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "show-client", usage: "NAME", help: "public CA and profile of a device", run: show_client },
     Command { name: "remove-peer", usage: "NAME", help: "delete a device (also del)", run: remove_peer },
     Command { name: "revoke-peer", usage: "NAME [--reason TEXT]", help: "refuse a device but keep its record", run: revoke_peer },
-    Command { name: "peer-panel", usage: "NAME off|admin|operator|analyst|auditor", help: "let a device open https://panel.vpn4hound.internal in the VPN without signing in, with that role", run: peer_panel },
+    Command { name: "peer-panel", usage: "NAME off|admin|operator|analyst|auditor", help: "let a device open https://vpn.internal in the VPN without signing in, with that role", run: peer_panel },
     Command { name: "rotate-peer", usage: "NAME [--grace SECONDS]", help: "new key for a device; the old one works for a while (300 s)", run: rotate_peer },
     Command { name: "isolate", usage: "on|off", help: "devices reach only the Internet: not each other, this computer or its networks", run: isolate },
     Command { name: "mitm", usage: "add|remove|list|ca|ca-info|ca-rotate|log|run [VALUE] [--all-domains]", help: "HTTPS inspection of chosen domains; ca-rotate takes prepare, activate or retire", run: run_mitm },
