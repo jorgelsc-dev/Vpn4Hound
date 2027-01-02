@@ -2,6 +2,12 @@
 # Versions up to 0.3 were Python and built a private venv that dpkg does not know about.
 set -e
 if [ "$1" = configure ]; then
+    # Up to 0.13.3 the executable was Vpn4HoundServer, and a panel that still runs starts its services, and the new
+    # version after an update, by that name. The new panel deletes this link when it starts.
+    rm -f /usr/bin/Vpn4HoundServer
+    if [ -n "$2" ] && dpkg --compare-versions "$2" le 0.13.3 && ls -l /proc/[0-9]*/exe 2>/dev/null | grep -q Vpn4HoundServer; then
+        ln -s vpn4hound-server /usr/bin/Vpn4HoundServer
+    fi
     rm -rf /opt/vpn4hound-server/venv /opt/vpn4hound-server/venv.new /opt/vpn4hound-server/venv-* /opt/vpn4hound-server/wheels
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
     command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true

@@ -23,7 +23,7 @@ use crate::tunnel::blocklists;
 use crate::tunnel::config::{self, Init, OldPeers};
 use crate::tunnel::server::{live_status, serve, status_path};
 use crate::analyst::{self, Task};
-use crate::web::{codes, gate, unit};
+use crate::web::{codes, unit};
 use crate::{assistant, changes, diagnostics, evidence, mitm, snapshots, web, Res};
 
 struct Command {
@@ -250,21 +250,7 @@ fn run_panel(given: &Given) -> Res<()> {
 }
 
 fn sign_in_code(given: &Given) -> Res<()> {
-    let panel = codes::running().ok_or("The Web Manager is not running. Start it with: vpn4hound-server start")?;
-    let port = u16::try_from(int(&panel, "port", 0)).map_err(|_| "The Web Manager did not say its port.")?;
-    let minutes = given.number("--minutes")?.unwrap_or(codes::DEFAULT_MINUTES);
-    let code = codes::create(minutes)?;
-    let is_everywhere = text(&panel, "host").parse::<std::net::Ipv4Addr>().is_ok_and(|host| host.is_unspecified());
-    let host = if is_everywhere { "127.0.0.1" } else { text(&panel, "host") };
-    println!("One-time link: administrator, no password. It works once and expires in {minutes} min; signing out ends it.\n");
-    println!("  http://{host}:{port}/?code={code}   (this computer)");
-    if is_everywhere {
-        for (link, interface) in gate::links(&gate::Table::read(), &web::settings::interfaces(&web::settings::load()), port) {
-            println!("  {link}/?code={code}   ({interface})");
-        }
-    }
-    println!("\nOver plain HTTP: share it only on networks you trust.");
-    Ok(())
+    web::print_code(given.number("--minutes")?.unwrap_or(codes::DEFAULT_MINUTES))
 }
 
 fn up(_: &Given) -> Res<()> {

@@ -26,11 +26,10 @@ const ALLOWED: [&str; 4] = [
 ];
 const MAX_DEB: i64 = 200 * 1024 * 1024;
 
-/// The .deb package and the executable it installs in /usr/bin.
+/// The .deb package, which installs an executable of the same name in /usr/bin.
 #[derive(Clone, Copy)]
 pub struct Package {
     pub name: &'static str,
-    pub executable: &'static str,
 }
 
 pub fn parse(version: &str) -> Option<[u32; 3]> {
@@ -111,7 +110,7 @@ pub struct Status {
 }
 
 fn installed_from_package(package: Package) -> bool {
-    std::env::current_exe().is_ok_and(|exe| exe == Path::new("/usr/bin").join(package.executable))
+    std::env::current_exe().is_ok_and(|exe| exe == Path::new("/usr/bin").join(package.name))
 }
 
 fn in_path(program: &str) -> bool {
@@ -235,7 +234,7 @@ pub fn install(file: &Download, timeout: Duration) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    const PACKAGE: Package = Package { name: "vpn4hound-cli", executable: "Vpn4HoundCli" };
+    const PACKAGE: Package = Package { name: "vpn4hound-cli" };
 
     fn release(version: &str, assets: &[&str]) -> Release {
         let assets: Vec<_> = assets

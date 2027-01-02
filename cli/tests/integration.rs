@@ -193,7 +193,7 @@ impl Lab {
     }
 
     fn cleanup(&self) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_Vpn4HoundCli"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vpn4hound-cli"));
         command.arg("--cleanup").env("PATH", self.folder.join("bin")).env("VPN4HOUND_TEST_JOURNAL", self.journal());
         assert!(command.stderr(Stdio::null()).status().unwrap().success());
     }
@@ -208,7 +208,7 @@ impl Lab {
         fs::write(&path, profile.dump()).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let stderr = self.folder.join("stderr.log");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_Vpn4HoundCli"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vpn4hound-cli"));
         command.arg(&path).arg(if socks { "--socks" } else { "--serve=40000,5353/udp" });
         // PATH holds only the resolvectl stub: the client must not need iproute2 or any other tool.
         command.env("PATH", self.folder.join("bin")).env_remove("SUDO_UID");

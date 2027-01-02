@@ -8,7 +8,7 @@ Install the package as described in the [main README](../README.md#install). It 
 
 Requires Linux, `/dev/net/tun` and root (it asks for sudo). Interfaces, addresses, routes and policy rules are managed through rtnetlink directly (`common/src/netlink.rs`); iproute2 is not used. The only external command is `resolvectl` for per-link DNS, because systemd-resolved is configured over D-Bus. Behaviour on unsupported platforms is documented in [`docs/platforms.md`](docs/platforms.md).
 
-From source: `cargo build --release -p vpn4hound-cli`, then `target/release/Vpn4HoundCli`. Cryptography, TLS, HTTP and JSON come from [wsbuilder](https://github.com/jorgelsc-dev/wsbuilder), whose own cryptography has not been audited by third parties. Downloads (HTTPS profiles, updates) need a server with TLS 1.3. `https_proxy` and `no_proxy` are honoured for HTTPS.
+From source: `cargo build --release -p vpn4hound-cli`, then `target/release/vpn4hound-cli`. Cryptography, TLS, HTTP and JSON come from [wsbuilder](https://github.com/jorgelsc-dev/wsbuilder), whose own cryptography has not been audited by third parties. Downloads (HTTPS profiles, updates) need a server with TLS 1.3. `https_proxy` and `no_proxy` are honoured for HTTPS.
 
 ## Connect
 

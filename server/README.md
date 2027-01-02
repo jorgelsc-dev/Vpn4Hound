@@ -10,7 +10,7 @@ Needs Linux with `/dev/net/tun` and network namespaces, `iproute2` and `iptables
 vpn4hound-server
 ```
 
-It asks for sudo when it needs it and prints `http://127.0.0.1:8765/?token=…`. Open that exact URL on this computer. The panel (Web Manager), the browser proxy and the VPN listener listen on every interface, and the addresses of the others are printed too: from another device, sign in with a one-time link (below). `--host 127.0.0.1` keeps the panel and the proxy on the loopback. In the panel:
+It asks for sudo when it needs it and prints `http://127.0.0.1:8765/?token=…`. Open that exact URL on this computer. The panel (Web Manager), the browser proxy and the VPN listener listen on every interface, and it also prints a one-time link for each of them, for other devices: the LAN addresses, `NAME.local` when Avahi runs, and `https://panel.home.arpa` inside the VPN. They share one code, which opens one administrator session and expires in 10 minutes (not printed with `VPN4HOUND_MFA_SECRET`, which it would skip). `--host 127.0.0.1` keeps the panel and the proxy on the loopback. In the panel:
 
 1. **Map**, node 14: initialize the server and create a profile (peer) for each device.
 2. Node 03: start the listener.
@@ -27,11 +27,11 @@ sudo firewall-cmd --permanent --add-port=51821/udp && sudo firewall-cmd --reload
 
 ```sh
 vpn4hound-server enable    # start it with the computer
-vpn4hound-server start     # start it now (stop, disable: the opposite)
-vpn4hound-server code      # one-time link to sign in, as administrator and without a password
+vpn4hound-server start     # start it now and print a one-time link (stop, disable: the opposite)
+vpn4hound-server code      # another one-time link to sign in, as administrator and without a password
 ```
 
-The service never prints the token, which would stay in the journal: sign in with `code`. It prints a link for this computer and one for each allowed interface; the link works once and expires in 10 minutes (`--minutes N`, up to 1440), and signing out ends its session for good. The .deb ships `vpn4hound-web.service`; a copy built by hand writes it in `/etc/systemd/system` the first time. Stopping it stops the services that the panel started.
+The service never prints the token, which would stay in the journal: sign in with the link of `start` or `code`. They print one for this computer, one for each allowed interface and the one inside the VPN; the link works once and expires in 10 minutes (`--minutes N`, up to 1440), and signing out ends its session for good. The .deb ships `vpn4hound-web.service`; a copy built by hand writes it in `/etc/systemd/system` the first time. Stopping it stops the services that the panel started.
 
 **Interfaces.** Each service that listens on the network of this computer has its own choice: the panel on node 13 (`interfaces` in `web.json`), the browser proxy on node 15 (`proxy_interfaces`) and the VPN listener on node 03 (`interfaces` in `server.json`). Each lists the interfaces with their addresses, and allows every one (also those that appear later) until you choose. The change applies at once, also to a running listener (within 3 s; it drops the other datagrams without an answer and counts them as `interfaceRefused`). This computer (127.0.0.1 and its own addresses) always gets in, and nobody can remove from the panel the interface they are using. MITM and the DNS of the server listen only inside the tunnel, so they have no choice. A client belongs to the interface that answers it (main routing table), so a device of one network cannot come in through the address that this computer has on another. The browser must call the panel by an address of this computer, `localhost` or its host name; other names are refused. The panel is plain HTTP: allow only networks you trust.
 

@@ -11,7 +11,7 @@ publish = false
 name = "vpn4hound_server"
 
 [[bin]]
-name = "Vpn4HoundServer"
+name = "vpn4hound-server"
 path = "src/main.rs"
 
 [dependencies]

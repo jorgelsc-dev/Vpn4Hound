@@ -88,7 +88,10 @@ pub fn control(action: &str) -> Res<()> {
                 std::thread::sleep(Duration::from_millis(200));
             }
             match listening() {
-                Some(panel) => println!("The Web Manager runs on port {}. Sign in with the link of: vpn4hound-server code", int(&panel, "port", 0)),
+                Some(_) => {
+                    println!("The Web Manager runs.");
+                    crate::web::print_code(codes::DEFAULT_MINUTES)?;
+                }
                 None => return Err(format!("It did not start listening. See: journalctl -u {UNIT} -n 30")),
             }
         }
@@ -107,9 +110,9 @@ mod tests {
 
     #[test]
     fn the_unit_runs_this_program_as_a_service() {
-        let unit = text(Path::new("/opt/x/Vpn4HoundServer"));
-        assert!(unit.contains("ExecStart=/opt/x/Vpn4HoundServer web --service\n") && unit.contains("WantedBy=multi-user.target"));
+        let unit = text(Path::new("/opt/x/vpn4hound-server"));
+        assert!(unit.contains("ExecStart=/opt/x/vpn4hound-server web --service\n") && unit.contains("WantedBy=multi-user.target"));
         let shipped = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../packaging/server/vpn4hound-web.service")).unwrap();
-        assert_eq!(shipped, text(Path::new("/usr/bin/Vpn4HoundServer")), "the .deb ships the same unit");
+        assert_eq!(shipped, text(Path::new("/usr/bin/vpn4hound-server")), "the .deb ships the same unit");
     }
 }

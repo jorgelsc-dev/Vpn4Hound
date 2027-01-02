@@ -4,4 +4,4 @@
 set -euo pipefail
 root=$(dirname "$(dirname "$(readlink -f "$0")")")
 cargo build --quiet --locked --release --manifest-path "$root/Cargo.toml" -p vpn4hound-server
-exec "$root/target/release/Vpn4HoundServer" "$@"
+exec "$root/target/release/vpn4hound-server" "$@"

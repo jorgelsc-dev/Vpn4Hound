@@ -133,7 +133,7 @@ struct Lab {
 impl Lab {
     fn program(&self, name: &str) -> Command {
         // The client is built next to the server.
-        let mut command = Command::new(Path::new(env!("CARGO_BIN_EXE_Vpn4HoundServer")).with_file_name(name));
+        let mut command = Command::new(Path::new(env!("CARGO_BIN_EXE_vpn4hound-server")).with_file_name(name));
         // Only what the programs may need. The real resolvectl would reach the services of the computer.
         command.env("PATH", self.folder.join("bin")).env_remove("SUDO_UID").env("VPN4HOUND_NO_UPDATE_CHECK", "1");
         command.env("VPN4HOUND_TEST_STATE", self.folder.join("state"));
@@ -141,7 +141,7 @@ impl Lab {
     }
 
     fn server(&self, arguments: &str) -> String {
-        let output = self.program("Vpn4HoundServer").args(arguments.split_whitespace()).output().unwrap();
+        let output = self.program("vpn4hound-server").args(arguments.split_whitespace()).output().unwrap();
         assert!(output.status.success(), "{arguments}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap()
     }
@@ -257,7 +257,7 @@ fn scenario(client: Option<&'static str>) {
     let internet_ca = lab.folder.join("internet.pem");
     fs::write(&internet_ca, internet.certificate_pem()).unwrap();
 
-    let mut panel_program = Program(lab.program("Vpn4HoundServer").stdout(Stdio::piped()).spawn().unwrap());
+    let mut panel_program = Program(lab.program("vpn4hound-server").stdout(Stdio::piped()).spawn().unwrap());
     let mut first = String::new();
     // Nobody reads the rest: the panel must not mind.
     BufReader::new(panel_program.0.stdout.take().unwrap()).read_line(&mut first).unwrap();
@@ -275,7 +275,7 @@ fn scenario(client: Option<&'static str>) {
 
     let log = fs::File::create(lab.folder.join("client.log")).unwrap();
     let profile = lab.folder.join("home/peers/phone.json");
-    let mut command = lab.program("Vpn4HoundCli");
+    let mut command = lab.program("vpn4hound-cli");
     if let Some(namespace) = client {
         let program = command.get_program().to_owned();
         command = Command::new("ip");
