@@ -33,6 +33,9 @@ use crate::Res;
 pub const PORT: u16 = 443;
 /// Plain HTTP, which only answers with the address of the panel.
 pub const PLAIN_PORT: u16 = 80;
+/// The biggest body of a request. HTTP/2 and HTTP/3 keep it whole before the panel knows who sends it, so the limits of
+/// the listeners bound what strangers can fill; the browser sends files in smaller pieces (`UPLOAD_PIECE`).
+const MAX_BODY: usize = 384 * 1024;
 const ROUND: Duration = Duration::from_secs(3);
 /// How long a browser may remember that the panel also speaks HTTP/3.
 const ALT_SVC_AGE: u64 = 86400;
@@ -171,6 +174,16 @@ fn redirection(name: &str) -> Arc<App> {
     app.finalize()
 }
 
+/// At most 96 MiB of bodies: 32 connections with 8 requests each.
+fn tcp_limits(tls: Arc<dyn TlsProvider>) -> ServerConfig {
+    ServerConfig { tls: Some(tls), max_connection_workers: 32, max_concurrent_streams: 8, max_request_body_bytes: MAX_BODY, ..ServerConfig::default() }
+}
+
+/// At most 600 MiB: QUIC always accepts 100 requests in each connection. Browsers without a place here use HTTP/2.
+fn quic_limits() -> Http3Options {
+    Http3Options { require_address_validation: true, max_connections: 16, max_request_body_bytes: MAX_BODY, ..Http3Options::default() }
+}
+
 fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     let provider = Arc::new(Provider::new(wanted.identity.clone(), panel_tls::policy(&wanted.exchange)?)?);
     let tls: Arc<dyn TlsProvider> = provider.clone();
@@ -178,8 +191,7 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     let mut running = Running { wanted: wanted.clone(), namespace, provider, tcp: vec![], quic: vec![] };
     for ip in &wanted.identity.addresses {
         let address = SocketAddr::new(*ip, PORT);
-        let limits = ServerConfig { max_keepalive_requests: 100, tls: Some(tls.clone()), ..ServerConfig::default() };
-        let options = Http3Options { require_address_validation: true, ..Http3Options::default() };
+        let (limits, options) = (tcp_limits(tls.clone()), quic_limits());
         let (app_tcp, app_quic, tls_quic) = (app.clone(), app.clone(), tls.clone());
         let explain = |e: std::io::Error| format!("Cannot listen on {address} in the tunnel: {e}");
         let bound = network::inside(&wanted.namespace, move || {
@@ -368,8 +380,7 @@ mod tests {
         app.fallback(|request: &Request| Response::text(format!("tls={}", request.tls)));
         let app = app.finalize();
 
-        let limits = ServerConfig { tls: Some(provider.clone()), ..ServerConfig::default() };
-        let (handle, address, join) = Server::bind(app.clone(), "127.0.0.1:0", limits).unwrap().spawn();
+        let (handle, address, join) = Server::bind(app.clone(), "127.0.0.1:0", tcp_limits(provider.clone())).unwrap().spawn();
         let stream = tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, client(&ca, None, b"http/1.1")).unwrap();
         assert_eq!(stream.info().group, NamedGroup::X25519MlKem768);
         let mut stream = stream;
@@ -387,11 +398,13 @@ mod tests {
         handle.stop();
         let _ = join.join();
 
-        let quic = Http3Server::bind(app, "127.0.0.1:0", Some(provider), Http3Options::default()).unwrap();
+        let quic = Http3Server::bind(app, "127.0.0.1:0", Some(provider), quic_limits()).unwrap();
         let serving = quic.start().unwrap();
         let h3 = Http3Client::new("127.0.0.1", quic.local_addr().port(), client(&ca, None, b"h3")).with_server_name(panel_tls::DEFAULT_NAME);
         let response = h3.get("/").unwrap();
         assert_eq!((response.status, response.text(), h3.post_quantum()), (200, "tls=true".to_string(), true));
+        let sent = |size: usize| h3.post("/", "application/octet-stream", &vec![0; size]).unwrap().status;
+        assert_eq!((sent(256 * 1024), sent(MAX_BODY + 1)), (200, 413), "a piece of a file fits, and strangers cannot send more");
         h3.close();
         quic.stop();
         let _ = serving.join();

@@ -149,7 +149,7 @@ Findings are alerts of the device (kinds `signature` and `honeypot`) with what i
 
 **Analyst: a local model for the traffic.** `analyst.json` names a GGUF file (`model`, an absolute path; `fast` for the int8 mode, `max_context`, `max_tokens`, `temperature`, `autoload`). wsbuilder runs it on this computer: the weights are memory-mapped and the chat template comes from the file (Qwen, Llama 3, Gemma, Phi-3, Mistral and DeepSeek). Small instruct models of 1 to 4 B parameters work well.
 
-The panel (node 16) also manages the files, in `/var/lib/vpn4hound/models`: download a `.gguf` over HTTPS (suggested Qwen 2.5 and Llama 3.2 models, any address, an optional SHA-256 checked at the end; only public addresses, every redirect checked again, no proxy), upload one from the browser in 4 MiB pieces, choose one, load or unload it, and delete the others (never the one in use). A file only takes its name when it is complete and starts as a GGUF, and a new model must leave 2 GiB free on the disk. Downloading, finishing an upload and deleting need the configuration permission and are in the audit log.
+The panel (node 16) also manages the files, in `/var/lib/vpn4hound/models`: download a `.gguf` over HTTPS (suggested Qwen 2.5 and Llama 3.2 models, any address, an optional SHA-256 checked at the end; only public addresses, every redirect checked again, no proxy), upload one from the browser in 256 KiB pieces, choose one, load or unload it, and delete the others (never the one in use). A file only takes its name when it is complete and starts as a GGUF, and a new model must leave 2 GiB free on the disk. Downloading, finishing an upload and deleting need the configuration permission and are in the audit log.
 
 In the panel (node 16) or the command line it:
 

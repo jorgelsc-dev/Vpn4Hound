@@ -26661,17 +26661,23 @@ function FF(e) {
 	}
 	return n.join("\n");
 }
+var IF = 262144;
+function LF(e, t = IF) {
+	let n = [], r = "";
+	for (let i of e.split(/\r?\n/)) !i || i.startsWith("#") || i.length > t || (r.length + i.length + 1 > t && (n.push(r), r = ""), r += i + "\n");
+	return r ? [...n, r] : n;
+}
 // src/PeersPanel.vue
-var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class: "v4h-peer-main" }, zF = { class: "v4h-muted" }, BF = { class: "v4h-muted v4h-mono" }, VF = {
+var RF = { class: "v4h-panel" }, zF = { class: "v4h-panel-head" }, BF = { class: "v4h-peer-main" }, VF = { class: "v4h-muted" }, HF = { class: "v4h-muted v4h-mono" }, UF = {
 	key: 0,
 	class: "v4h-muted v4h-mono"
-}, HF = { class: "v4h-peer-actions" }, UF = {
+}, WF = { class: "v4h-peer-actions" }, GF = {
 	key: 1,
 	class: "v4h-muted"
-}, WF = {
+}, KF = {
 	key: 2,
 	class: "v4h-fields v4h-subform"
-}, GF = { class: "v4h-actions" }, KF = { class: "v4h-actions" }, qF = {
+}, qF = { class: "v4h-actions" }, JF = { class: "v4h-actions" }, YF = {
 	__name: "PeersPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ Zt({
@@ -26717,8 +26723,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		}
 		return (e, m) => {
 			let h = B("v-chip"), g = B("v-alert"), _ = B("v-select"), v = B("v-icon"), y = B("v-btn"), b = B("v-text-field"), x = B("v-card-text"), S = B("v-spacer"), C = B("v-card-actions"), w = B("v-card"), T = B("v-dialog");
-			return H(), U("section", IF, [
-				G("div", LF, [m[8] ||= G("h3", null, "Peers", -1), K(h, {
+			return H(), U("section", RF, [
+				G("div", zF, [m[8] ||= G("h3", null, "Peers", -1), K(h, {
 					size: "x-small",
 					variant: "tonal"
 				}, {
@@ -26737,11 +26743,11 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				(H(!0), U(V, null, ma(o.value, (e) => (H(), U("div", {
 					key: e.name,
 					class: "v4h-peer"
-				}, [G("div", RF, [G("span", { class: j(["v4h-dot", s(e.name)?.online ? "on" : "off"]) }, null, 2), G("div", null, [
+				}, [G("div", BF, [G("span", { class: j(["v4h-dot", s(e.name)?.online ? "on" : "off"]) }, null, 2), G("div", null, [
 					G("strong", null, M(e.name), 1),
-					G("span", zF, " · " + M(e.ip), 1),
-					G("div", BF, M(e.endpoint) + " · full tunnel", 1),
-					s(e.name) ? (H(), U("div", VF, "rx " + M(F(SF)(s(e.name).rx)) + " · tx " + M(F(SF)(s(e.name).tx)), 1)) : J("", !0),
+					G("span", VF, " · " + M(e.ip), 1),
+					G("div", HF, M(e.endpoint) + " · full tunnel", 1),
+					s(e.name) ? (H(), U("div", UF, "rx " + M(F(SF)(s(e.name).rx)) + " · tx " + M(F(SF)(s(e.name).tx)), 1)) : J("", !0),
 					s(e.name)?.shared ? (H(), W(h, {
 						key: 1,
 						size: "x-small",
@@ -26776,7 +26782,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						"hint",
 						"onUpdate:modelValue"
 					])
-				])]), G("div", HF, [
+				])]), G("div", WF, [
 					K(y, {
 						icon: "",
 						size: "small",
@@ -26811,8 +26817,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["onClick"])
 				])]))), 128)),
-				F(cO).state && !o.value.length ? (H(), U("p", UF, "No peers yet. Create one below.")) : J("", !0),
-				r.value ? (H(), U("div", WF, [
+				F(cO).state && !o.value.length ? (H(), U("p", GF, "No peers yet. Create one below.")) : J("", !0),
+				r.value ? (H(), U("div", KF, [
 					K(b, {
 						modelValue: n.name,
 						"onUpdate:modelValue": m[0] ||= (e) => n.name = e,
@@ -26832,7 +26838,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						hint: "Keys are preserved. Download the profile again after saving.",
 						"persistent-hint": ""
 					}, null, 8, ["modelValue"]),
-					G("div", GF, [K(y, {
+					G("div", qF, [K(y, {
 						color: "primary",
 						onClick: u
 					}, {
@@ -26869,7 +26875,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						"persistent-hint": "",
 						disabled: !F(cO).state?.initialized
 					}, null, 8, ["modelValue", "disabled"]),
-					G("div", KF, [K(y, {
+					G("div", JF, [K(y, {
 						color: "primary",
 						type: "submit",
 						loading: a.value,
@@ -26919,19 +26925,19 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, JF = {
+}, XF = {
 	key: 0,
 	class: "v4h-panel"
-}, YF = { class: "v4h-panel-head" }, XF = {
+}, ZF = { class: "v4h-panel-head" }, QF = {
 	key: 0,
 	class: "v4h-muted"
-}, ZF = {
+}, $F = {
 	key: 1,
 	class: "v4h-panel"
-}, QF = {
+}, eI = {
 	key: 0,
 	class: "v4h-fields v4h-row2"
-}, $F = { class: "v4h-pre" }, eI = {
+}, tI = { class: "v4h-pre" }, nI = {
 	__name: "LogsPanel",
 	props: { mode: {
 		type: String,
@@ -26971,8 +26977,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		};
 		return (t, s) => {
 			let c = B("v-btn"), l = B("v-chip"), d = B("v-tab"), f = B("v-tabs"), p = B("v-select");
-			return e.mode === "checks" ? (H(), U("section", JF, [
-				G("div", YF, [s[4] ||= G("h3", null, "Traffic path checks", -1), K(c, {
+			return e.mode === "checks" ? (H(), U("section", XF, [
+				G("div", ZF, [s[4] ||= G("h3", null, "Traffic path checks", -1), K(c, {
 					size: "x-small",
 					variant: "text",
 					href: "/api/manage/diagnostics",
@@ -26981,7 +26987,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...s[3] ||= [q("Download report", -1)]]),
 					_: 1
 				})]),
-				F(cO).diag ? J("", !0) : (H(), U("p", XF, "Loading diagnostics…")),
+				F(cO).diag ? J("", !0) : (H(), U("p", QF, "Loading diagnostics…")),
 				(H(!0), U(V, null, ma(F(cO).diag?.checks, (e) => (H(), U("div", {
 					key: e.code,
 					class: "v4h-check"
@@ -26993,7 +26999,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [q(M(e.level), 1)]),
 					_: 2
 				}, 1032, ["color"]), G("span", null, M(e.message), 1)]))), 128))
-			])) : (H(), U("section", ZF, [
+			])) : (H(), U("section", $F, [
 				s[8] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Logs & events")], -1),
 				K(f, {
 					modelValue: n.value,
@@ -27017,7 +27023,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					]),
 					_: 1
 				}, 8, ["modelValue"]),
-				n.value === "events" ? (H(), U("div", QF, [K(p, {
+				n.value === "events" ? (H(), U("div", eI, [K(p, {
 					modelValue: i.value,
 					"onUpdate:modelValue": s[1] ||= (e) => i.value = e,
 					label: "Component",
@@ -27062,11 +27068,11 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						}
 					]
 				}, null, 8, ["modelValue"])])) : J("", !0),
-				G("pre", $F, M(n.value === "events" ? o.value.join("\n") || "No events at this level yet." : r.value || "No log yet."), 1)
+				G("pre", tI, M(n.value === "events" ? o.value.join("\n") || "No events at this level yet." : r.value || "No log yet."), 1)
 			]));
 		};
 	}
-}, tI = { class: "v4h-panel" }, nI = { class: "v4h-panel-head" }, rI = { class: "v4h-statusline" }, iI = { class: "v4h-actions" }, aI = {
+}, rI = { class: "v4h-panel" }, iI = { class: "v4h-panel-head" }, aI = { class: "v4h-statusline" }, oI = { class: "v4h-actions" }, sI = {
 	__name: "OpenAllPanel",
 	setup(e) {
 		let t = X(() => cO.state?.mitm), n = X(() => cO.state?.services), r = X(() => !!(t.value?.all_domains && t.value?.all_tcp && t.value?.retain_bodies)), i = /* @__PURE__ */ N(!1), a = X(() => PP(cO.state));
@@ -27079,8 +27085,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		}
 		return (e, s) => {
 			let c = B("v-chip"), l = B("v-alert"), u = B("v-btn");
-			return H(), U("section", tI, [
-				G("div", nI, [s[0] ||= G("h3", null, "Inspect compatible traffic", -1), K(c, {
+			return H(), U("section", rI, [
+				G("div", iI, [s[0] ||= G("h3", null, "Inspect compatible traffic", -1), K(c, {
 					size: "x-small",
 					variant: "tonal",
 					color: r.value ? "info" : "warning"
@@ -27099,7 +27105,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...s[1] ||= [q("A connected peer arrives from this server's address. If it shares this PC, browsers and other local applications also cross MITM and need explicit CA trust. The panel's own proxy trusts its public CA locally; no system trust store is changed.", -1)]]),
 					_: 1
 				})) : J("", !0),
-				G("div", rI, [
+				G("div", aI, [
 					K(c, {
 						size: "small",
 						variant: "tonal",
@@ -27133,7 +27139,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["color"])
 				]),
-				G("div", iI, [K(u, {
+				G("div", oI, [K(u, {
 					color: "primary",
 					loading: i.value,
 					disabled: !F(cO).state?.initialized,
@@ -27146,13 +27152,13 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, oI = { class: "v4h-panel" }, sI = "# System store and curl\nsudo cp vpn4hound-server-ca.pem /usr/local/share/ca-certificates/vpn4hound.crt && sudo update-ca-certificates\n\n# Chrome / Chromium (NSS, needs libnss3-tools)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i vpn4hound-server-ca.pem -d sql:$HOME/.pki/nssdb\n\n# Firefox (replace <profile>)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i vpn4hound-server-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>\n\n# Node.js tools such as Claude Code (no system store needed)\nexport NODE_EXTRA_CA_CERTS=$HOME/vpn4hound-server-ca.pem\n\n# One-off check\ncurl --cacert vpn4hound-server-ca.pem https://example.com", cI = {
+}, cI = { class: "v4h-panel" }, lI = "# System store and curl\nsudo cp vpn4hound-server-ca.pem /usr/local/share/ca-certificates/vpn4hound.crt && sudo update-ca-certificates\n\n# Chrome / Chromium (NSS, needs libnss3-tools)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i vpn4hound-server-ca.pem -d sql:$HOME/.pki/nssdb\n\n# Firefox (replace <profile>)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i vpn4hound-server-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>\n\n# Node.js tools such as Claude Code (no system store needed)\nexport NODE_EXTRA_CA_CERTS=$HOME/vpn4hound-server-ca.pem\n\n# One-off check\ncurl --cacert vpn4hound-server-ca.pem https://example.com", uI = {
 	__name: "CaPanel",
 	setup(e) {
 		let t = X(() => Object.entries(cO.inspection?.coverage?.clientTlsRejected || {}));
 		return (e, n) => {
 			let r = B("v-btn"), i = B("v-alert");
-			return H(), U("section", oI, [
+			return H(), U("section", cI, [
 				n[1] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Public CA · client trust")], -1),
 				K(r, {
 					color: "primary",
@@ -27172,12 +27178,12 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [q(M(e) + " refused " + M(t) + " handshakes: the CA is not trusted there, or the app pins its certificate.", 1)]),
 					_: 2
 				}, 1024))), 128)),
-				G("pre", { class: "v4h-pre" }, M(sI)),
+				G("pre", { class: "v4h-pre" }, M(lI)),
 				n[2] ||= G("p", { class: "v4h-muted v4h-note" }, "Never share the CA key: only this public certificate is downloadable. Remove it from the client when you finish testing.", -1)
 			]);
 		};
 	}
-}, lI = { class: "v4h-panel" }, uI = { class: "v4h-panel-head" }, dI = { class: "v4h-actions" }, fI = "# Export the session secrets of the app you want to read\nSSLKEYLOGFILE=$HOME/v4h-keys.log firefox\nSSLKEYLOGFILE=$HOME/v4h-keys.log curl https://example.com\nchromium --ssl-key-log-file=$HOME/v4h-keys.log", pI = {
+}, dI = { class: "v4h-panel" }, fI = { class: "v4h-panel-head" }, pI = { class: "v4h-actions" }, mI = "# Export the session secrets of the app you want to read\nSSLKEYLOGFILE=$HOME/v4h-keys.log firefox\nSSLKEYLOGFILE=$HOME/v4h-keys.log curl https://example.com\nchromium --ssl-key-log-file=$HOME/v4h-keys.log", hI = {
 	__name: "KeylogPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N(!1);
@@ -27194,8 +27200,10 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				if (r.size > 5242880) return ZD("The key log must be at most 5 MiB.", "error");
 				n.value = !0;
 				try {
-					let e = await YD("/api/manage/keylog", { text: await r.text() });
-					t.value = e, ZD(e.message, "success"), dO("state");
+					let e = LF(await r.text());
+					if (!e.length) throw Error("No key log lines found.");
+					for (let n of e) t.value = await YD("/api/manage/keylog", { text: n });
+					ZD(t.value.message, "success"), dO("state");
 				} catch (e) {
 					ZD(e.message, "error");
 				}
@@ -27211,8 +27219,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		}
 		return Qi(r), (e, r) => {
 			let o = B("v-chip"), s = B("v-btn");
-			return H(), U("section", lI, [
-				G("div", uI, [r[0] ||= G("h3", null, "TLS key log", -1), K(o, {
+			return H(), U("section", dI, [
+				G("div", fI, [r[0] ||= G("h3", null, "TLS key log", -1), K(o, {
 					size: "x-small",
 					variant: "tonal",
 					color: t.value?.secrets ? "success" : void 0
@@ -27234,8 +27242,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						q(".")
 					])
 				], -1),
-				G("pre", { class: "v4h-pre" }, M(fI)),
-				G("div", dI, [K(s, {
+				G("pre", { class: "v4h-pre" }, M(mI)),
+				G("div", pI, [K(s, {
 					color: "primary",
 					loading: n.value,
 					tag: "label"
@@ -27258,7 +27266,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, mI = { class: "v4h-panel" }, hI = { class: "v4h-panel-head" }, gI = { class: "v4h-muted" }, _I = { class: "v4h-actions" }, vI = { class: "v4h-pre" }, yI = { class: "v4h-pre" }, bI = {
+}, gI = { class: "v4h-panel" }, _I = { class: "v4h-panel-head" }, vI = { class: "v4h-muted" }, yI = { class: "v4h-actions" }, bI = { class: "v4h-pre" }, xI = { class: "v4h-pre" }, SI = {
 	__name: "DocPanel",
 	props: { kind: String },
 	setup(e) {
@@ -27394,8 +27402,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		};
 		return Qi(f), (t, n) => {
 			let u = B("v-btn"), h = B("v-textarea"), g = B("v-text-field");
-			return H(), U("section", mI, [
-				G("div", hI, [G("h3", null, M(r.value.title), 1), K(u, {
+			return H(), U("section", gI, [
+				G("div", _I, [G("h3", null, M(r.value.title), 1), K(u, {
 					size: "x-small",
 					variant: "text",
 					onClick: f
@@ -27403,7 +27411,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...n[5] ||= [q("Reload", -1)]]),
 					_: 1
 				})]),
-				G("p", gI, M(r.value.note), 1),
+				G("p", vI, M(r.value.note), 1),
 				K(h, {
 					modelValue: i.value,
 					"onUpdate:modelValue": n[0] ||= (e) => i.value = e,
@@ -27425,7 +27433,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					label: "Reason (recorded with staged changes)",
 					density: "compact"
 				}, null, 8, ["modelValue"]),
-				G("div", _I, [
+				G("div", yI, [
 					K(u, {
 						color: "primary",
 						loading: c.value,
@@ -27458,24 +27466,24 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					})
 				]),
 				n[12] ||= G("p", { class: "v4h-muted v4h-note" }, "Stage + watchdog: validated, then activated manually with a 30 s health window that rolls back automatically. Apply now: snapshot only.", -1),
-				s.value ? (H(), U(V, { key: 0 }, [n[10] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Result")], -1), G("pre", vI, M(JSON.stringify(s.value, null, 2)), 1)], 64)) : J("", !0),
-				a.value ? (H(), U(V, { key: 1 }, [n[11] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Running server")], -1), G("pre", yI, M(JSON.stringify(a.value, null, 2)), 1)], 64)) : J("", !0)
+				s.value ? (H(), U(V, { key: 0 }, [n[10] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Result")], -1), G("pre", bI, M(JSON.stringify(s.value, null, 2)), 1)], 64)) : J("", !0),
+				a.value ? (H(), U(V, { key: 1 }, [n[11] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Running server")], -1), G("pre", xI, M(JSON.stringify(a.value, null, 2)), 1)], 64)) : J("", !0)
 			]);
 		};
 	}
-}, xI = { class: "v4h-panel" }, SI = { class: "v4h-panel-head" }, CI = {
+}, CI = { class: "v4h-panel" }, wI = { class: "v4h-panel-head" }, TI = {
 	key: 1,
 	class: "v4h-muted"
-}, wI = { class: "v4h-kv" }, TI = { class: "v4h-muted" }, EI = { class: "v4h-pre" }, DI = { class: "v4h-fields" }, OI = { class: "v4h-actions" }, kI = {
+}, EI = { class: "v4h-kv" }, DI = { class: "v4h-muted" }, OI = { class: "v4h-pre" }, kI = { class: "v4h-fields" }, AI = { class: "v4h-actions" }, jI = {
 	key: 0,
 	class: "v4h-muted"
-}, AI = { class: "v4h-kv" }, jI = {
+}, MI = { class: "v4h-kv" }, NI = {
 	key: 0,
 	class: "v4h-muted"
-}, MI = { class: "v4h-kv" }, NI = { class: "v4h-fields" }, PI = { class: "v4h-actions" }, FI = { class: "v4h-kv" }, II = {
+}, PI = { class: "v4h-kv" }, FI = { class: "v4h-fields" }, II = { class: "v4h-actions" }, LI = { class: "v4h-kv" }, RI = {
 	key: 4,
 	class: "v4h-pre"
-}, LI = { class: "v4h-pre" }, RI = { class: "v4h-actions" }, zI = {
+}, zI = { class: "v4h-pre" }, BI = { class: "v4h-actions" }, VI = {
 	__name: "OpsPanel",
 	props: { kind: String },
 	setup(e) {
@@ -27549,7 +27557,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		}
 		return Qi(d), (t, u) => {
 			let f = B("v-btn"), b = B("v-alert"), x = B("v-text-field"), S = B("v-select");
-			return H(), U("section", xI, [G("div", SI, [G("h3", null, M(n[e.kind]), 1), K(f, {
+			return H(), U("section", CI, [G("div", wI, [G("h3", null, M(n[e.kind]), 1), K(f, {
 				size: "x-small",
 				variant: "text",
 				onClick: d
@@ -27567,8 +27575,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [q(M(r.value.window.file) + " · " + M(r.value.window.state) + M(r.value.window.reason_failed ? " — " + r.value.window.reason_failed : "") + " · snapshot " + M(r.value.window.snapshot), 1)]),
 					_: 1
 				}, 8, ["type"])) : J("", !0),
-				r.value?.staged?.length ? J("", !0) : (H(), U("p", CI, "Nothing staged. Use “Stage + watchdog” in the Security policy or Server DNS cards.")),
-				G("dl", wI, [(H(!0), U(V, null, ma(r.value?.staged, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(e.file), 1), G("dd", null, [q(M(e.id) + " · " + M(e.reason || "no reason") + " ", 1), K(f, {
+				r.value?.staged?.length ? J("", !0) : (H(), U("p", TI, "Nothing staged. Use “Stage + watchdog” in the Security policy or Server DNS cards.")),
+				G("dl", EI, [(H(!0), U(V, null, ma(r.value?.staged, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(e.file), 1), G("dd", null, [q(M(e.id) + " · " + M(e.reason || "no reason") + " ", 1), K(f, {
 					size: "x-small",
 					color: "primary",
 					loading: i.value,
@@ -27577,10 +27585,10 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...u[11] ||= [q("Activate", -1)]]),
 					_: 1
 				}, 8, ["loading", "onClick"])])], 64))), 128))]),
-				G("details", null, [G("summary", TI, "History (" + M(r.value?.history?.length || 0) + ")", 1), G("pre", EI, M((r.value?.history || []).map((e) => `${c(e.time)}  ${e.event}  ${e.file || ""}  ${e.id || ""}  ${e.result || ""}`).join("\n")), 1)]),
+				G("details", null, [G("summary", DI, "History (" + M(r.value?.history?.length || 0) + ")", 1), G("pre", OI, M((r.value?.history || []).map((e) => `${c(e.time)}  ${e.event}  ${e.file || ""}  ${e.id || ""}  ${e.result || ""}`).join("\n")), 1)]),
 				u[12] ||= G("p", { class: "v4h-muted v4h-note" }, "Optional probes: watchdog.json in the configuration home, {\"tcp\": [\"host:port\"], \"https\": [\"https://host/\"]}. Only probes that passed before activation count.", -1)
 			], 64)) : e.kind === "evidence" ? (H(), U(V, { key: 1 }, [
-				G("div", DI, [
+				G("div", kI, [
 					K(x, {
 						modelValue: s.reason,
 						"onUpdate:modelValue": u[0] ||= (e) => s.reason = e,
@@ -27612,7 +27620,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						label: "Alert id (optional)"
 					}, null, 8, ["modelValue"])
 				]),
-				G("div", OI, [K(f, {
+				G("div", AI, [K(f, {
 					color: "primary",
 					loading: i.value,
 					disabled: !F(cO).state?.services?.vpn?.running,
@@ -27621,8 +27629,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...u[13] ||= [q("Seal 30 s before + 60 s after", -1)]]),
 					_: 1
 				}, 8, ["loading", "disabled"])]),
-				r.value?.evidence?.length ? J("", !0) : (H(), U("p", kI, "No evidence sealed yet.")),
-				G("dl", AI, [(H(!0), U(V, null, ma(r.value?.evidence, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(c(e.trigger)), 1), G("dd", null, [
+				r.value?.evidence?.length ? J("", !0) : (H(), U("p", jI, "No evidence sealed yet.")),
+				G("dl", MI, [(H(!0), U(V, null, ma(r.value?.evidence, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(c(e.trigger)), 1), G("dd", null, [
 					q(M(e.packets) + " pkts · " + M(l(e.bytes)) + " · " + M(e.format || "pcap") + M(e.truncated ? " · truncated" : "") + " · " + M(e.reason) + " ", 1),
 					K(f, {
 						size: "x-small",
@@ -27645,8 +27653,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				])], 64))), 128))]),
 				u[16] ||= G("p", { class: "v4h-muted v4h-note" }, "Needs the listener running. Files are hashed (SHA-256 in the manifest); downloads are re-verified and audited. When the quota is full new captures are refused, never rotated.", -1)
 			], 64)) : e.kind === "snapshots" ? (H(), U(V, { key: 2 }, [
-				r.value?.snapshots?.length ? J("", !0) : (H(), U("p", jI, "No snapshots yet; one is taken before every configuration change.")),
-				G("dl", MI, [(H(!0), U(V, null, ma(r.value?.snapshots, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(c(e.created)), 1), G("dd", null, [q(M(e.reason) + " · " + M(e.author) + " · " + M(Object.keys(e.files || {}).length) + " files ", 1), K(f, {
+				r.value?.snapshots?.length ? J("", !0) : (H(), U("p", NI, "No snapshots yet; one is taken before every configuration change.")),
+				G("dl", PI, [(H(!0), U(V, null, ma(r.value?.snapshots, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(c(e.created)), 1), G("dd", null, [q(M(e.reason) + " · " + M(e.author) + " · " + M(Object.keys(e.files || {}).length) + " files ", 1), K(f, {
 					size: "x-small",
 					variant: "text",
 					loading: i.value,
@@ -27657,7 +27665,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				}, 8, ["loading", "onClick"])])], 64))), 128))]),
 				u[18] ||= G("p", { class: "v4h-muted v4h-note" }, "Without the panel: vpn4hound-server snapshots list | restore ID. The CA and the TLS key log are never snapshotted.", -1)
 			], 64)) : e.kind === "sessions" ? (H(), U(V, { key: 3 }, [
-				G("div", NI, [K(S, {
+				G("div", FI, [K(S, {
 					modelValue: o.value,
 					"onUpdate:modelValue": u[5] ||= (e) => o.value = e,
 					items: [
@@ -27668,7 +27676,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					],
 					label: "Invite role"
 				}, null, 8, ["modelValue"])]),
-				G("div", PI, [K(f, {
+				G("div", II, [K(f, {
 					color: "primary",
 					loading: i.value,
 					onClick: y
@@ -27686,7 +27694,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					readonly: "",
 					class: "v4h-mono"
 				}, null, 8, ["model-value"])) : J("", !0),
-				G("dl", FI, [(H(!0), U(V, null, ma(r.value?.sessions, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(e.role) + M(e.current ? " (you)" : ""), 1), G("dd", null, [q(M(e.id) + M(e.via ? " · by " + e.via : "") + " · seen " + M(c(e.seen)) + " ", 1), e.current ? J("", !0) : (H(), W(f, {
+				G("dl", LI, [(H(!0), U(V, null, ma(r.value?.sessions, (e) => (H(), U(V, { key: e.id }, [G("dt", null, M(e.role) + M(e.current ? " (you)" : ""), 1), G("dd", null, [q(M(e.id) + M(e.via ? " · by " + e.via : "") + " · seen " + M(c(e.seen)) + " ", 1), e.current ? J("", !0) : (H(), W(f, {
 					key: 0,
 					size: "x-small",
 					variant: "text",
@@ -27696,9 +27704,9 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				}, 8, ["onClick"]))])], 64))), 128))]),
 				u[22] ||= G("p", { class: "v4h-muted v4h-note" }, "operator: telemetry, evidence, start/stop · analyst: telemetry, evidence · auditor: telemetry, audit log. Optional MFA: set VPN4HOUND_MFA_SECRET before launching. Root can open an admin session with the one-time link of vpn4hound-server code.", -1)
-			], 64)) : e.kind === "audit" ? (H(), U("pre", II, M((r.value?.events || []).slice().reverse().map((e) => `${e.ts}  ${e.role || "-"}  ${e.result}  ${e.action}${e.reason ? "  " + e.reason : ""}`).join("\n") || "No audit events."), 1)) : e.kind === "ca" ? (H(), U(V, { key: 5 }, [
-				G("pre", LI, M(r.value ? JSON.stringify(r.value, null, 2) : "Loading…"), 1),
-				G("div", RI, [
+			], 64)) : e.kind === "audit" ? (H(), U("pre", RI, M((r.value?.events || []).slice().reverse().map((e) => `${e.ts}  ${e.role || "-"}  ${e.result}  ${e.action}${e.reason ? "  " + e.reason : ""}`).join("\n") || "No audit events."), 1)) : e.kind === "ca" ? (H(), U(V, { key: 5 }, [
+				G("pre", zI, M(r.value ? JSON.stringify(r.value, null, 2) : "Loading…"), 1),
+				G("div", BI, [
 					K(f, {
 						loading: i.value,
 						onClick: u[7] ||= (e) => _("prepare")
@@ -27732,19 +27740,19 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			], 64)) : J("", !0)]);
 		};
 	}
-}, BI = { class: "v4h-panel" }, VI = { class: "v4h-panel-head" }, HI = { class: "v4h-kv" }, UI = { class: "v4h-mono" }, WI = {
+}, HI = { class: "v4h-panel" }, UI = { class: "v4h-panel-head" }, WI = { class: "v4h-kv" }, GI = { class: "v4h-mono" }, KI = {
 	key: 0,
 	class: "v4h-muted"
-}, GI = {
+}, qI = {
 	key: 1,
 	class: "v4h-muted"
-}, KI = { class: "v4h-kv" }, qI = { class: "v4h-kv" }, JI = { class: "v4h-mono" }, YI = { class: "v4h-fields" }, XI = { class: "v4h-actions" }, ZI = {
+}, JI = { class: "v4h-kv" }, YI = { class: "v4h-kv" }, XI = { class: "v4h-mono" }, ZI = { class: "v4h-fields" }, QI = { class: "v4h-actions" }, $I = {
 	key: 2,
 	class: "v4h-muted"
-}, QI = {
+}, eL = {
 	key: 3,
 	class: "v4h-muted"
-}, $I = { key: 0 }, eL = { class: "v4h-muted v4h-mono" }, tL = {
+}, tL = { key: 0 }, nL = { class: "v4h-muted v4h-mono" }, rL = {
 	__name: "SecurityPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N([]), r = /* @__PURE__ */ N(!1), i = /* @__PURE__ */ N(!1), a = /* @__PURE__ */ Zt({
@@ -27792,8 +27800,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			}, 1e4);
 		}), na(() => clearInterval(v)), (e, t) => {
 			let m = B("v-btn"), v = B("v-alert"), y = B("v-select"), b = B("v-text-field");
-			return H(), U("section", BI, [
-				G("div", VI, [t[5] ||= G("h3", null, "Security · alerts and responses", -1), K(m, {
+			return H(), U("section", HI, [
+				G("div", UI, [t[5] ||= G("h3", null, "Security · alerts and responses", -1), K(m, {
 					size: "x-small",
 					variant: "text",
 					onClick: p
@@ -27812,19 +27820,19 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [q("security.json was refused, the previous rules stay active: " + M(c.value.error), 1)]),
 						_: 1
 					})) : J("", !0),
-					G("dl", HI, [
+					G("dl", WI, [
 						t[7] ||= G("dt", null, "Rules", -1),
-						G("dd", UI, M(c.value.version) + " · " + M(c.value.rateLimits) + " rate limits · detection " + M(c.value.detection ? "on" : "off"), 1),
+						G("dd", GI, M(c.value.version) + " · " + M(c.value.rateLimits) + " rate limits · detection " + M(c.value.detection ? "on" : "off"), 1),
 						t[8] ||= G("dt", null, "Automatic response", -1),
 						G("dd", null, M(c.value.response.enabled ? `${c.value.response.action} from ${c.value.response.minSeverity} severity, ${c.value.response.seconds} s, at most ${c.value.response.maxPeers} devices` : "off (alerts only)"), 1),
 						t[9] ||= G("dt", null, "Alerts since start", -1),
-						G("dd", null, [q(M(d.value), 1), c.value.suppressed ? (H(), U("span", WI, " · " + M(c.value.suppressed) + " repeated, not shown", 1)) : J("", !0)]),
+						G("dd", null, [q(M(d.value), 1), c.value.suppressed ? (H(), U("span", KI, " · " + M(c.value.suppressed) + " repeated, not shown", 1)) : J("", !0)]),
 						t[10] ||= G("dt", null, "Dropped packets", -1),
 						G("dd", null, M(f.value), 1)
 					]),
 					t[15] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Held devices")], -1),
-					c.value.holds.length ? J("", !0) : (H(), U("p", GI, "No device is in quarantine or throttled.")),
-					G("dl", KI, [(H(!0), U(V, null, ma(c.value.holds, (e) => (H(), U(V, { key: e.peer }, [G("dt", null, M(e.peer), 1), G("dd", null, [q(M(e.action) + " · " + M(e.reason) + " · by " + M(e.by) + " · " + M(e.secondsLeft) + " s left ", 1), K(m, {
+					c.value.holds.length ? J("", !0) : (H(), U("p", qI, "No device is in quarantine or throttled.")),
+					G("dl", JI, [(H(!0), U(V, null, ma(c.value.holds, (e) => (H(), U(V, { key: e.peer }, [G("dt", null, M(e.peer), 1), G("dd", null, [q(M(e.action) + " · " + M(e.reason) + " · by " + M(e.by) + " · " + M(e.secondsLeft) + " s left ", 1), K(m, {
 						size: "x-small",
 						color: "primary",
 						loading: i.value,
@@ -27833,7 +27841,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [...t[11] ||= [q("Release", -1)]]),
 						_: 1
 					}, 8, ["loading", "onClick"])])], 64))), 128))]),
-					c.value.bans.length ? (H(), U(V, { key: 2 }, [t[13] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Banned handshake sources")], -1), G("dl", qI, [(H(!0), U(V, null, ma(c.value.bans, (e) => (H(), U(V, { key: e.ip }, [G("dt", JI, M(e.ip), 1), G("dd", null, [q(M(e.secondsLeft) + " s left ", 1), K(m, {
+					c.value.bans.length ? (H(), U(V, { key: 2 }, [t[13] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Banned handshake sources")], -1), G("dl", YI, [(H(!0), U(V, null, ma(c.value.bans, (e) => (H(), U(V, { key: e.ip }, [G("dt", XI, M(e.ip), 1), G("dd", null, [q(M(e.secondsLeft) + " s left ", 1), K(m, {
 						size: "x-small",
 						loading: i.value,
 						onClick: (t) => g(e.ip)
@@ -27842,7 +27850,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["loading", "onClick"])])], 64))), 128))])], 64)) : J("", !0),
 					t[16] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Hold a device by hand")], -1),
-					G("div", YI, [
+					G("div", ZI, [
 						K(y, {
 							modelValue: a.peer,
 							"onUpdate:modelValue": t[0] ||= (e) => a.peer = e,
@@ -27868,7 +27876,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							label: "Reason"
 						}, null, 8, ["modelValue"])
 					]),
-					G("div", XI, [K(m, {
+					G("div", QI, [K(m, {
 						color: "warning",
 						disabled: !a.peer,
 						loading: i.value,
@@ -27887,8 +27895,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				})),
 				t[17] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Latest alerts")], -1),
-				r.value ? (H(), U("p", ZI, "Your role does not see the full alert history (it names destinations); these are the newest ones of the running server.")) : J("", !0),
-				n.value.length ? J("", !0) : (H(), U("p", QI, "No alerts.")),
+				r.value ? (H(), U("p", $I, "Your role does not see the full alert history (it names destinations); these are the newest ones of the running server.")) : J("", !0),
+				n.value.length ? J("", !0) : (H(), U("p", eL, "No alerts.")),
 				(H(!0), U(V, null, ma(n.value, (e) => (H(), U("div", {
 					key: e.id,
 					class: "v4h-alert-line"
@@ -27900,8 +27908,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [
 						G("strong", null, M(e.message), 1),
 						q(" · " + M(s(e.time)), 1),
-						e.action && e.action !== "none" ? (H(), U("span", $I, " · response: " + M(e.action), 1)) : J("", !0),
-						G("div", eL, M(u(e)), 1)
+						e.action && e.action !== "none" ? (H(), U("span", tL, " · response: " + M(e.action), 1)) : J("", !0),
+						G("div", nL, M(u(e)), 1)
 					]),
 					_: 2
 				}, 1032, ["type"])]))), 128)),
@@ -27909,19 +27917,19 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, nL = { class: "v4h-panel" }, rL = { class: "v4h-panel-head" }, iL = { class: "v4h-kv" }, aL = { class: "v4h-mono" }, oL = { class: "v4h-actions" }, sL = {
+}, iL = { class: "v4h-panel" }, aL = { class: "v4h-panel-head" }, oL = { class: "v4h-kv" }, sL = { class: "v4h-mono" }, cL = { class: "v4h-actions" }, lL = {
 	key: 2,
 	class: "v4h-muted"
-}, cL = { class: "v4h-kv" }, lL = { class: "v4h-muted" }, uL = {
+}, uL = { class: "v4h-kv" }, dL = { class: "v4h-muted" }, fL = {
 	key: 0,
 	class: "v4h-muted"
-}, dL = { key: 1 }, fL = {
+}, pL = { key: 1 }, mL = {
 	key: 2,
 	class: "v4h-muted"
-}, pL = { class: "v4h-muted v4h-mono" }, mL = { class: "v4h-actions" }, hL = {
+}, hL = { class: "v4h-muted v4h-mono" }, gL = { class: "v4h-actions" }, _L = {
 	key: 4,
 	class: "v4h-pre"
-}, gL = {
+}, vL = {
 	__name: "DnsPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N(null), r = /* @__PURE__ */ N(!1), i = (e) => e ? (/* @__PURE__ */ new Date(e * 1e3)).toLocaleString() : "never", a = X(() => t.value?.active || null), o = X(() => {
@@ -27952,8 +27960,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			}, 5e3);
 		}), na(() => clearInterval(m)), (e, t) => {
 			let d = B("v-btn"), m = B("v-alert");
-			return H(), U("section", nL, [
-				G("div", rL, [t[2] ||= G("h3", null, "DNS cache and block lists", -1), K(d, {
+			return H(), U("section", iL, [
+				G("div", aL, [t[2] ||= G("h3", null, "DNS cache and block lists", -1), K(d, {
 					size: "x-small",
 					variant: "text",
 					onClick: u
@@ -27961,7 +27969,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...t[1] ||= [q("Refresh", -1)]]),
 					_: 1
 				})]),
-				a.value?.enabled ? (H(), U(V, { key: 1 }, [G("dl", iL, [
+				a.value?.enabled ? (H(), U(V, { key: 1 }, [G("dl", oL, [
 					t[4] ||= G("dt", null, "Queries", -1),
 					G("dd", null, M(a.value.queries) + " · cache hits " + M(a.value.cacheHits) + " (" + M(o.value) + ") · blocked " + M((a.value.blocklisted || 0) + (a.value.denied || 0)), 1),
 					t[5] ||= G("dt", null, "Cache", -1),
@@ -27969,8 +27977,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					t[6] ||= G("dt", null, "Only this resolver", -1),
 					G("dd", null, M(a.value.enforced ? "yes: DNS and DNS over TLS to other servers are dropped" : "no (enforce: false)"), 1),
 					t[7] ||= G("dt", null, "Upstreams", -1),
-					G("dd", aL, M(Object.entries(a.value.upstreams || {}).map(([e, t]) => `${e} ${t.ok}✓ ${t.failed}✗`).join(" · ")), 1)
-				]), G("div", oL, [K(d, {
+					G("dd", sL, M(Object.entries(a.value.upstreams || {}).map(([e, t]) => `${e} ${t.ok}✓ ${t.failed}✗`).join(" · ")), 1)
+				]), G("div", cL, [K(d, {
 					loading: r.value,
 					onClick: f
 				}, {
@@ -27986,12 +27994,12 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				})),
 				t[11] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Block lists")], -1),
-				n.value?.lists?.length ? J("", !0) : (H(), U("p", sL, "No lists yet. Add them to \"blocklists\" in dns.json (Insert example shows the format), then download them here.")),
-				G("dl", cL, [(H(!0), U(V, null, ma(n.value?.lists || [], (e) => (H(), U(V, { key: e.id }, [G("dt", null, [q(M(e.id) + " ", 1), G("span", lL, M(e.category), 1)]), G("dd", null, [
-					e.enabled ? J("", !0) : (H(), U("span", uL, "disabled · ")),
+				n.value?.lists?.length ? J("", !0) : (H(), U("p", lL, "No lists yet. Add them to \"blocklists\" in dns.json (Insert example shows the format), then download them here.")),
+				G("dl", uL, [(H(!0), U(V, null, ma(n.value?.lists || [], (e) => (H(), U(V, { key: e.id }, [G("dt", null, [q(M(e.id) + " ", 1), G("span", dL, M(e.category), 1)]), G("dd", null, [
+					e.enabled ? J("", !0) : (H(), U("span", fL, "disabled · ")),
 					q(" " + M(s(e.id) ?? 0) + " domains loaded · " + M(c(e.id)) + " blocked · stored " + M(e.domains ?? 0) + ", " + M(i(e.updated)) + " ", 1),
-					e.alert ? (H(), U("span", dL, " · alert " + M(e.alert), 1)) : J("", !0),
-					l(e.id) ? (H(), U("span", fL, " · " + M(l(e.id)), 1)) : J("", !0),
+					e.alert ? (H(), U("span", pL, " · alert " + M(e.alert), 1)) : J("", !0),
+					l(e.id) ? (H(), U("span", mL, " · " + M(l(e.id)), 1)) : J("", !0),
 					e.url ? (H(), W(d, {
 						key: 3,
 						size: "x-small",
@@ -28001,9 +28009,9 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [...t[9] ||= [q("Download", -1)]]),
 						_: 1
 					}, 8, ["loading", "onClick"])) : J("", !0),
-					G("div", pL, M(e.url || e.file), 1)
+					G("div", hL, M(e.url || e.file), 1)
 				])], 64))), 128))]),
-				G("div", mL, [K(d, {
+				G("div", gL, [K(d, {
 					color: "primary",
 					disabled: !n.value?.lists?.some((e) => e.url),
 					loading: r.value || n.value?.job?.running,
@@ -28020,18 +28028,18 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				}, {
 					default: R(() => [q(M(n.value.job.error), 1)]),
 					_: 1
-				})) : n.value?.job?.report ? (H(), U("pre", hL, M(n.value.job.report.lists.map((e) => `${e.id}: ${e.ok ? e.domains + " domains" : e.error}`).join("\n")), 1)) : J("", !0),
+				})) : n.value?.job?.report ? (H(), U("pre", _L, M(n.value.job.report.lists.map((e) => `${e.id}: ${e.ok ? e.domains + " domains" : e.error}`).join("\n")), 1)) : J("", !0),
 				t[12] ||= G("p", { class: "v4h-muted v4h-note" }, "Lists are downloaded over HTTPS by this panel and loaded by the server in the background. A listed domain blocks its subdomains; an \"allow\" rule in dns.json is an exception. Devices that use another resolver skip the lists unless \"enforce\" is true (DNS over HTTPS cannot be stopped by port).", -1)
 			]);
 		};
 	}
-}, _L = { class: "v4h-panel-head" }, vL = {
+}, yL = { class: "v4h-panel-head" }, bL = {
 	key: 0,
 	class: "v4h-muted v4h-mono"
-}, yL = {
+}, xL = {
 	key: 0,
 	class: "v4h-muted"
-}, bL = { class: "v4h-kv" }, xL = { class: "v4h-mono" }, SL = { class: "v4h-mono v4h-muted" }, CL = { class: "v4h-actions" }, wL = { class: "v4h-actions" }, TL = { class: "v4h-actions" }, EL = { class: "v4h-mono" }, DL = { class: "v4h-actions" }, OL = ["disabled"], kL = { class: "v4h-muted" }, AL = 4194304, jL = {
+}, SL = { class: "v4h-kv" }, CL = { class: "v4h-mono" }, wL = { class: "v4h-mono v4h-muted" }, TL = { class: "v4h-actions" }, EL = { class: "v4h-actions" }, DL = { class: "v4h-actions" }, OL = { class: "v4h-mono" }, kL = { class: "v4h-actions" }, AL = ["disabled"], jL = { class: "v4h-muted" }, ML = {
 	__name: "ModelFiles",
 	props: { files: {
 		type: Object,
@@ -28104,7 +28112,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					let r = await fetch(`/api/manage/analyst/upload?name=${encodeURIComponent(t)}&offset=${n}&size=${e.size}`, {
 						method: "POST",
 						headers: { "Content-Type": "application/octet-stream" },
-						body: e.slice(n, n + AL)
+						body: e.slice(n, n + IF)
 					}), i = await r.json().catch(() => ({}));
 					if (!r.ok) throw Error(i.error || `HTTP ${r.status}`);
 					n = i.received, o.sent = n;
@@ -28123,9 +28131,9 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		return (t, n) => {
 			let d = B("v-chip"), _ = B("v-btn"), v = B("v-select"), y = B("v-text-field"), b = B("v-switch"), x = B("v-progress-linear"), S = B("v-alert");
 			return H(), U("div", null, [
-				G("div", _L, [n[7] ||= G("h3", null, "Models on the server", -1), e.files ? (H(), U("span", vL, M(e.files.dir) + " · " + M(e.files.freeMb ?? "?") + " MiB free", 1)) : J("", !0)]),
-				e.files?.models?.length ? J("", !0) : (H(), U("p", yL, "No model yet: download one or upload a .gguf file.")),
-				G("dl", bL, [(H(!0), U(V, null, ma(e.files?.models || [], (e) => (H(), U(V, { key: e.name }, [G("dt", xL, M(e.name), 1), G("dd", null, [
+				G("div", yL, [n[7] ||= G("h3", null, "Models on the server", -1), e.files ? (H(), U("span", bL, M(e.files.dir) + " · " + M(e.files.freeMb ?? "?") + " MiB free", 1)) : J("", !0)]),
+				e.files?.models?.length ? J("", !0) : (H(), U("p", xL, "No model yet: download one or upload a .gguf file.")),
+				G("dl", SL, [(H(!0), U(V, null, ma(e.files?.models || [], (e) => (H(), U(V, { key: e.name }, [G("dt", CL, M(e.name), 1), G("dd", null, [
 					q(M(F(SF)(e.bytes)) + " ", 1),
 					e.inUse ? (H(), W(d, {
 						key: 0,
@@ -28153,7 +28161,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [...n[10] ||= [q("Delete", -1)]]),
 						_: 1
 					}, 8, ["onClick"]))
-				])], 64))), 128)), (H(!0), U(V, null, ma(e.files?.partial || [], (e) => (H(), U(V, { key: e.name + ".part" }, [G("dt", SL, M(e.name) + " (incomplete)", 1), G("dd", null, [q(M(F(SF)(e.bytes)) + " ", 1), K(_, {
+				])], 64))), 128)), (H(!0), U(V, null, ma(e.files?.partial || [], (e) => (H(), U(V, { key: e.name + ".part" }, [G("dt", wL, M(e.name) + " (incomplete)", 1), G("dd", null, [q(M(F(SF)(e.bytes)) + " ", 1), K(_, {
 					size: "x-small",
 					variant: "text",
 					disabled: o.running || c.value,
@@ -28180,7 +28188,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					density: "compact",
 					class: "v4h-mono"
 				}, null, 8, ["modelValue"]),
-				G("div", CL, [K(y, {
+				G("div", TL, [K(y, {
 					modelValue: a.name,
 					"onUpdate:modelValue": n[2] ||= (e) => a.name = e,
 					label: "File name (optional)",
@@ -28193,7 +28201,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					density: "compact",
 					class: "v4h-mono"
 				}, null, 8, ["modelValue"])]),
-				G("div", wL, [K(b, {
+				G("div", EL, [K(b, {
 					modelValue: a.use,
 					"onUpdate:modelValue": n[4] ||= (e) => a.use = e,
 					label: "Use when done",
@@ -28210,7 +28218,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				}, 8, ["loading", "disabled"])]),
 				s.value ? (H(), U(V, { key: 1 }, [
-					G("div", TL, [G("span", EL, M(s.value.name) + " · " + M(s.value.state) + " · " + M(F(SF)(s.value.bytes)) + M(s.value.total ? ` of ${F(SF)(s.value.total)}` : ""), 1), c.value ? (H(), W(_, {
+					G("div", DL, [G("span", OL, M(s.value.name) + " · " + M(s.value.state) + " · " + M(F(SF)(s.value.bytes)) + M(s.value.total ? ` of ${F(SF)(s.value.total)}` : ""), 1), c.value ? (H(), W(_, {
 						key: 0,
 						size: "x-small",
 						variant: "text",
@@ -28237,13 +28245,13 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					})) : J("", !0)
 				], 64)) : J("", !0),
 				n[17] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Upload from this computer")], -1),
-				G("div", DL, [
+				G("div", kL, [
 					G("input", {
 						type: "file",
 						accept: ".gguf",
 						disabled: o.running,
 						onChange: h
-					}, null, 40, OL),
+					}, null, 40, AL),
 					K(b, {
 						modelValue: o.use,
 						"onUpdate:modelValue": n[5] ||= (e) => o.use = e,
@@ -28271,7 +28279,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					})) : J("", !0)
 				]),
-				o.file ? (H(), U(V, { key: 2 }, [G("span", kL, M(u(o.file.name)) + " · " + M(F(SF)(o.sent)) + " of " + M(F(SF)(o.file.size)), 1), K(x, {
+				o.file ? (H(), U(V, { key: 2 }, [G("span", jL, M(u(o.file.name)) + " · " + M(F(SF)(o.sent)) + " of " + M(F(SF)(o.file.size)), 1), K(x, {
 					"model-value": l(o.sent, o.file.size),
 					color: "primary",
 					class: "mb-2"
@@ -28279,16 +28287,16 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, ML = { class: "v4h-panel" }, NL = { class: "v4h-panel-head" }, PL = { class: "v4h-kv" }, FL = { key: 0 }, IL = {
+}, NL = { class: "v4h-panel" }, PL = { class: "v4h-panel-head" }, FL = { class: "v4h-kv" }, IL = { key: 0 }, LL = {
 	key: 1,
 	style: { color: "rgb(var(--v-theme-error))" }
-}, LL = { class: "v4h-actions" }, RL = { class: "v4h-actions" }, zL = { class: "v4h-actions" }, BL = { class: "v4h-actions" }, VL = { class: "v4h-panel-head" }, HL = { class: "v4h-muted" }, UL = { key: 0 }, WL = { key: 0 }, GL = { class: "v4h-mono" }, KL = {
+}, RL = { class: "v4h-actions" }, zL = { class: "v4h-actions" }, BL = { class: "v4h-actions" }, VL = { class: "v4h-actions" }, HL = { class: "v4h-panel-head" }, UL = { class: "v4h-muted" }, WL = { key: 0 }, GL = { key: 0 }, KL = { class: "v4h-mono" }, qL = {
 	key: 0,
 	class: "v4h-muted"
-}, qL = { key: 0 }, JL = {
+}, JL = { key: 0 }, YL = {
 	key: 1,
 	class: "v4h-kv"
-}, YL = { class: "v4h-kv" }, XL = { class: "v4h-kv" }, ZL = {
+}, XL = { class: "v4h-kv" }, ZL = { class: "v4h-kv" }, QL = {
 	__name: "AnalystPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N(!1), r = /* @__PURE__ */ N(null), i = /* @__PURE__ */ N([]), a = /* @__PURE__ */ N(!1), o = /* @__PURE__ */ Zt({
@@ -28407,8 +28415,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			clearInterval(E), clearTimeout(w);
 		}), (e, y) => {
 			let w = B("v-btn"), T = B("v-text-field"), E = B("v-switch"), D = B("v-select"), ee = B("v-alert"), te = B("v-progress-linear"), ne = B("v-chip");
-			return H(), U("section", ML, [
-				G("div", NL, [y[11] ||= G("h3", null, "Analyst · local model", -1), K(w, {
+			return H(), U("section", NL, [
+				G("div", PL, [y[11] ||= G("h3", null, "Analyst · local model", -1), K(w, {
 					size: "x-small",
 					variant: "text",
 					onClick: m
@@ -28417,11 +28425,11 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				})]),
 				y[24] ||= G("p", { class: "v4h-muted" }, "A GGUF model on this computer helps to read the traffic: questions become searches, alerts are ranked and explained. It runs at low priority in the panel, reads totals, names and alerts (never payloads) and only suggests: nothing is applied.", -1),
-				G("dl", PL, [
+				G("dl", FL, [
 					y[12] ||= G("dt", null, "Model", -1),
 					G("dd", null, M(p.value), 1),
-					u.value.error ? (H(), U("dt", FL, "Error")) : J("", !0),
-					u.value.error ? (H(), U("dd", IL, M(u.value.error), 1)) : J("", !0)
+					u.value.error ? (H(), U("dt", IL, "Error")) : J("", !0),
+					u.value.error ? (H(), U("dd", LL, M(u.value.error), 1)) : J("", !0)
 				]),
 				K(T, {
 					modelValue: o.model,
@@ -28431,7 +28439,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					density: "compact",
 					class: "v4h-mono"
 				}, null, 8, ["modelValue"]),
-				G("div", LL, [
+				G("div", RL, [
 					K(T, {
 						modelValue: o.max_context,
 						"onUpdate:modelValue": y[1] ||= (e) => o.max_context = e,
@@ -28465,7 +28473,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						color: "primary"
 					}, null, 8, ["modelValue"])
 				]),
-				G("div", RL, [
+				G("div", zL, [
 					K(w, {
 						loading: n.value,
 						onClick: v
@@ -28491,13 +28499,13 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["loading", "disabled"])
 				]),
-				K(jL, {
+				K(ML, {
 					files: t.value?.files,
 					onChanged: h,
 					onUse: _
 				}, null, 8, ["files"]),
 				y[25] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Ask")], -1),
-				G("div", zL, [K(D, {
+				G("div", BL, [K(D, {
 					modelValue: s.task,
 					"onUpdate:modelValue": y[7] ||= (e) => s.task = e,
 					items: c,
@@ -28523,7 +28531,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					counter: "500",
 					onKeyup: pu(b, ["enter"])
 				}, null, 8, ["modelValue"]),
-				G("div", BL, [K(w, {
+				G("div", VL, [K(w, {
 					color: "primary",
 					loading: n.value || f.value,
 					disabled: !u.value.configured || !s.question.trim(),
@@ -28549,7 +28557,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				})),
 				r.value ? (H(), U(V, { key: 1 }, [
-					G("div", VL, [y[18] ||= G("h3", null, "Answer", -1), G("span", HL, [q(M(r.value.state), 1), d.value ? (H(), U("span", UL, " · " + M(d.value.model) + " · " + M(d.value.seconds) + " s", 1)) : J("", !0)])]),
+					G("div", HL, [y[18] ||= G("h3", null, "Answer", -1), G("span", UL, [q(M(r.value.state), 1), d.value ? (H(), U("span", WL, " · " + M(d.value.model) + " · " + M(d.value.seconds) + " s", 1)) : J("", !0)])]),
 					f.value ? (H(), W(te, {
 						key: 0,
 						indeterminate: "",
@@ -28566,12 +28574,12 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					})) : J("", !0),
 					d.value ? (H(), U(V, { key: 2 }, [
-						d.value.why || d.value.answer || d.value.summary || d.value.explanation ? (H(), U("p", WL, M(d.value.why || d.value.answer || d.value.summary || d.value.explanation), 1)) : J("", !0),
+						d.value.why || d.value.answer || d.value.summary || d.value.explanation ? (H(), U("p", GL, M(d.value.why || d.value.answer || d.value.summary || d.value.explanation), 1)) : J("", !0),
 						(H(!0), U(V, null, ma([d.value.query === void 0 ? d.value.search : d.value].filter((e) => e && e.query), (e) => (H(), U("div", {
 							key: e.query,
 							class: "v4h-actions"
 						}, [
-							G("code", GL, M(e.query), 1),
+							G("code", KL, M(e.query), 1),
 							K(w, {
 								size: "x-small",
 								color: "primary",
@@ -28581,15 +28589,15 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								default: R(() => [...y[19] ||= [q("Open in Traffic", -1)]]),
 								_: 1
 							}, 8, ["onClick"]),
-							e.dropped?.length ? (H(), U("span", KL, "dropped: " + M(e.dropped.join(" ")), 1)) : J("", !0)
+							e.dropped?.length ? (H(), U("span", qL, "dropped: " + M(e.dropped.join(" ")), 1)) : J("", !0)
 						]))), 128)),
 						(H(), U(V, null, ma([
 							"benign",
 							"risky",
 							"check",
 							"next"
-						], (e) => (H(), U(V, { key: e }, [d.value[e]?.length ? (H(), U("ul", qL, [(H(!0), U(V, null, ma(d.value[e], (t) => (H(), U("li", { key: t }, [G("b", null, M(e) + ":", 1), q(" " + M(t), 1)]))), 128))])) : J("", !0)], 64))), 64)),
-						d.value.findings?.length ? (H(), U("dl", JL, [(H(!0), U(V, null, ma(d.value.findings, (e, t) => (H(), U(V, { key: t }, [G("dt", null, [K(ne, {
+						], (e) => (H(), U(V, { key: e }, [d.value[e]?.length ? (H(), U("ul", JL, [(H(!0), U(V, null, ma(d.value[e], (t) => (H(), U("li", { key: t }, [G("b", null, M(e) + ":", 1), q(" " + M(t), 1)]))), 128))])) : J("", !0)], 64))), 64)),
+						d.value.findings?.length ? (H(), U("dl", YL, [(H(!0), U(V, null, ma(d.value.findings, (e, t) => (H(), U(V, { key: t }, [G("dt", null, [K(ne, {
 							size: "x-small",
 							color: l[e.severity]
 						}, {
@@ -28608,7 +28616,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								_: 2
 							}, 1032, ["onClick"])) : J("", !0)
 						])], 64))), 128))])) : J("", !0),
-						d.value.leads?.length ? (H(), U(V, { key: 2 }, [y[21] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "From the alerts")], -1), G("dl", YL, [(H(!0), U(V, null, ma(d.value.leads, (e) => (H(), U(V, { key: e.alert }, [G("dt", null, [K(ne, {
+						d.value.leads?.length ? (H(), U(V, { key: 2 }, [y[21] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "From the alerts")], -1), G("dl", XL, [(H(!0), U(V, null, ma(d.value.leads, (e) => (H(), U(V, { key: e.alert }, [G("dt", null, [K(ne, {
 							size: "x-small",
 							color: l[e.severity]
 						}, {
@@ -28635,7 +28643,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						])], 64))), 128))])], 64)) : J("", !0)
 					], 64)) : J("", !0)
 				], 64)) : J("", !0),
-				!a.value && i.value.length ? (H(), U(V, { key: 2 }, [y[23] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Explain an alert")], -1), G("dl", XL, [(H(!0), U(V, null, ma(i.value.slice(0, 8), (e) => (H(), U(V, { key: e.id }, [G("dt", null, [K(ne, {
+				!a.value && i.value.length ? (H(), U(V, { key: 2 }, [y[23] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Explain an alert")], -1), G("dl", ZL, [(H(!0), U(V, null, ma(i.value.slice(0, 8), (e) => (H(), U(V, { key: e.id }, [G("dt", null, [K(ne, {
 					size: "x-small",
 					color: l[e.severity]
 				}, {
@@ -28653,31 +28661,31 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, QL = { class: "v4h-panel" }, $L = { class: "v4h-panel-head" }, eR = {
+}, $L = { class: "v4h-panel" }, eR = { class: "v4h-panel-head" }, tR = {
 	key: 1,
 	class: "v4h-kv"
-}, tR = { class: "v4h-mono" }, nR = { class: "v4h-mono" }, rR = {
+}, nR = { class: "v4h-mono" }, rR = { class: "v4h-mono" }, iR = {
 	key: 2,
 	class: "v4h-kv"
-}, iR = { key: 0 }, aR = { class: "v4h-mono" }, oR = { class: "v4h-muted v4h-mono" }, sR = {
+}, aR = { key: 0 }, oR = { class: "v4h-mono" }, sR = { class: "v4h-muted v4h-mono" }, cR = {
 	key: 1,
 	class: "v4h-muted"
-}, cR = { class: "v4h-actions" }, lR = {
+}, lR = { class: "v4h-actions" }, uR = {
 	key: 3,
 	class: "v4h-muted"
-}, uR = {
+}, dR = {
 	key: 4,
 	class: "v4h-kv"
-}, dR = { class: "v4h-mono" }, fR = { class: "v4h-mono" }, pR = { class: "v4h-panel-head" }, mR = {
+}, fR = { class: "v4h-mono" }, pR = { class: "v4h-mono" }, mR = { class: "v4h-panel-head" }, hR = {
 	key: 5,
 	class: "v4h-muted"
-}, hR = {
+}, gR = {
 	key: 6,
 	class: "v4h-muted"
-}, gR = {
+}, _R = {
 	key: 7,
 	class: "v4h-kv"
-}, _R = { class: "v4h-mono" }, vR = { class: "v4h-muted v4h-note" }, yR = {
+}, vR = { class: "v4h-mono" }, yR = { class: "v4h-muted v4h-note" }, bR = {
 	__name: "PrivatePanel",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = X(() => cO.state?.tunnelPanel || null), r = X(() => t.value?.active || null), i = X(() => r.value?.catalog || null), a = (e) => (e || []).join(", ") || "—", o = X(() => (n.value?.peers || []).map((e) => `${e.name} (${e.role})`).join(", "));
@@ -28695,8 +28703,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			}, 1e4);
 		}), na(() => clearInterval(c)), (e, t) => {
 			let s = B("v-chip"), c = B("v-alert"), l = B("v-btn");
-			return H(), U("section", QL, [
-				G("div", $L, [t[0] ||= G("h3", null, "Panel in the tunnel", -1), K(s, {
+			return H(), U("section", $L, [
+				G("div", eR, [t[0] ||= G("h3", null, "Panel in the tunnel", -1), K(s, {
 					size: "x-small",
 					variant: "tonal",
 					color: n.value?.listening ? "success" : void 0
@@ -28713,24 +28721,24 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [q(M(n.value.reason || "Starts with the listener when tunnel_panel is on in the panel settings."), 1)]),
 					_: 1
 				})) : J("", !0),
-				n.value?.listening ? (H(), U("dl", eR, [
+				n.value?.listening ? (H(), U("dl", tR, [
 					t[1] ||= G("dt", null, "Address", -1),
-					G("dd", tR, M(n.value.url) + " · " + M(a(n.value.addresses)), 1),
+					G("dd", nR, M(n.value.url) + " · " + M(a(n.value.addresses)), 1),
 					t[2] ||= G("dt", null, "Protocols", -1),
 					G("dd", null, M(a(n.value.protocols)) + " · UDP and TCP " + M(n.value.port) + "; TCP 80 leads there", 1),
 					t[3] ||= G("dt", null, "Key exchange", -1),
-					G("dd", nR, M(a(n.value.keyExchange)), 1),
+					G("dd", rR, M(a(n.value.keyExchange)), 1),
 					t[4] ||= G("dt", null, "Certificate", -1),
 					G("dd", null, "until " + M(n.value.certificateNotAfter || "—") + " (renewed by itself)", 1),
 					t[5] ||= G("dt", null, "Signed in by address", -1),
 					G("dd", null, M(o.value || "nobody: give a peer a panel role in Peers"), 1)
 				])) : J("", !0),
-				n.value?.ca ? (H(), U("dl", rR, [t[6] ||= G("dt", null, "Private CA", -1), n.value.ca.exists ? (H(), U("dd", iR, [
-					G("span", aR, M(n.value.ca.subject), 1),
+				n.value?.ca ? (H(), U("dl", iR, [t[6] ||= G("dt", null, "Private CA", -1), n.value.ca.exists ? (H(), U("dd", aR, [
+					G("span", oR, M(n.value.ca.subject), 1),
 					q(" · until " + M(n.value.ca.notAfter) + " ", 1),
-					G("div", oR, "SHA-256 " + M(n.value.ca.fingerprintSha256), 1)
-				])) : (H(), U("dd", sR, "Created the first time the panel listens in the tunnel."))])) : J("", !0),
-				G("div", cR, [n.value?.ca?.exists ? (H(), W(l, {
+					G("div", sR, "SHA-256 " + M(n.value.ca.fingerprintSha256), 1)
+				])) : (H(), U("dd", cR, "Created the first time the panel listens in the tunnel."))])) : J("", !0),
+				G("div", lR, [n.value?.ca?.exists ? (H(), W(l, {
 					key: 0,
 					size: "small",
 					href: "/panel-ca.pem",
@@ -28740,23 +28748,23 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					_: 1
 				})) : J("", !0)]),
 				t[14] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Private DNS")], -1),
-				r.value?.enabled ? (H(), U("dl", uR, [
+				r.value?.enabled ? (H(), U("dl", dR, [
 					t[8] ||= G("dt", null, "Panel record", -1),
-					G("dd", dR, M(r.value.panel || "off (\"panel\": \"\")") + " → " + M(a(n.value?.addresses)) + " (A, AAAA, HTTPS h3)", 1),
+					G("dd", fR, M(r.value.panel || "off (\"panel\": \"\")") + " → " + M(a(n.value?.addresses)) + " (A, AAAA, HTTPS h3)", 1),
 					t[9] ||= G("dt", null, "Local zones", -1),
-					G("dd", fR, M(a(r.value.zones)), 1),
+					G("dd", pR, M(a(r.value.zones)), 1),
 					t[10] ||= G("dt", null, "Records", -1),
 					G("dd", null, M(r.value.records) + " · " + M(r.value.rules) + " block and allow rules", 1)
-				])) : (H(), U("p", lR, "The DNS of the server is off or the server is stopped: devices will not find " + M(n.value?.name || "vpn.internal") + ". It is on unless dns.json has \"enabled\": false.", 1)),
-				G("div", pR, [t[11] ||= G("h3", null, "Private network catalog", -1), K(s, {
+				])) : (H(), U("p", uR, "The DNS of the server is off or the server is stopped: devices will not find " + M(n.value?.name || "vpn.internal") + ". It is on unless dns.json has \"enabled\": false.", 1)),
+				G("div", mR, [t[11] ||= G("h3", null, "Private network catalog", -1), K(s, {
 					size: "x-small",
 					variant: "tonal"
 				}, {
 					default: R(() => [q(M(i.value?.enabled ? `${i.value.services.length} services` : "off"), 1)]),
 					_: 1
 				})]),
-				i.value?.enabled ? i.value.services.length ? (H(), U("dl", gR, [(H(!0), U(V, null, ma(i.value.services, (e) => (H(), U(V, { key: e.instance + e.type }, [G("dt", null, M(e.instance), 1), G("dd", _R, M(e.type) + " · " + M(e.host) + ":" + M(e.port) + " · " + M(a(e.addresses)), 1)], 64))), 128))])) : (H(), U("p", hR, "Nothing found yet; the network is browsed every 2 minutes.")) : (H(), U("p", mR, "Set \"catalog\": true in dns.json to publish what mDNS finds on the network of the server (printers, storage, TVs) as DNS-SD under " + M(i.value?.domain || "home.arpa") + ".", 1)),
-				G("p", vR, [
+				i.value?.enabled ? i.value.services.length ? (H(), U("dl", _R, [(H(!0), U(V, null, ma(i.value.services, (e) => (H(), U(V, { key: e.instance + e.type }, [G("dt", null, M(e.instance), 1), G("dd", vR, M(e.type) + " · " + M(e.host) + ":" + M(e.port) + " · " + M(a(e.addresses)), 1)], 64))), 128))])) : (H(), U("p", gR, "Nothing found yet; the network is browsed every 2 minutes.")) : (H(), U("p", hR, "Set \"catalog\": true in dns.json to publish what mDNS finds on the network of the server (printers, storage, TVs) as DNS-SD under " + M(i.value?.domain || "home.arpa") + ".", 1)),
+				G("p", yR, [
 					q("Devices connected with the CLI resolve " + M(n.value?.name || "vpn.internal") + " through the server and trust its CA after ", 1),
 					t[12] ||= G("span", { class: "v4h-mono" }, "vpn4hound-cli --trust-panel", -1),
 					t[13] ||= q(". Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.", -1)
@@ -28764,13 +28772,13 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, bR = { class: "v4h-panel" }, xR = { class: "v4h-panel-head" }, SR = { class: "v4h-kv" }, CR = { key: 0 }, wR = { class: "v4h-muted v4h-mono" }, TR = {
+}, xR = { class: "v4h-panel" }, SR = { class: "v4h-panel-head" }, CR = { class: "v4h-kv" }, wR = { key: 0 }, TR = { class: "v4h-muted v4h-mono" }, ER = {
 	key: 0,
 	class: "v4h-muted"
-}, ER = { key: 1 }, DR = { class: "v4h-actions" }, OR = {
+}, DR = { key: 1 }, OR = { class: "v4h-actions" }, kR = {
 	key: 1,
 	class: "v4h-note"
-}, kR = { class: "v4h-kv" }, AR = { class: "v4h-muted" }, jR = {
+}, AR = { class: "v4h-kv" }, jR = { class: "v4h-muted" }, MR = {
 	__name: "SnifferPanel",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N(!1), r = /* @__PURE__ */ Zt({
@@ -28823,8 +28831,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			}, 5e3);
 		}), na(() => clearInterval(u)), (e, o) => {
 			let s = B("v-btn"), u = B("v-alert"), d = B("v-switch"), f = B("v-text-field");
-			return H(), U("section", bR, [
-				G("div", xR, [o[7] ||= G("h3", null, "Sniffer and honeypot", -1), K(s, {
+			return H(), U("section", xR, [
+				G("div", SR, [o[7] ||= G("h3", null, "Sniffer and honeypot", -1), K(s, {
 					size: "x-small",
 					variant: "text",
 					onClick: o[0] ||= (e) => c(!0)
@@ -28841,17 +28849,17 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [q(M(i.value.error), 1)]),
 					_: 1
 				})) : J("", !0),
-				G("dl", SR, [
+				G("dl", CR, [
 					o[8] ||= G("dt", null, "Decoders", -1),
 					G("dd", null, M(i.value ? i.value.decoders ? "on: SSH, SMB, SIP, QUIC, Kerberos, MQTT and 25 more named in the packet list" : "off" : "starts with the listener"), 1),
 					o[9] ||= G("dt", null, "Signatures", -1),
 					G("dd", null, M(i.value ? i.value.signatures ? `${i.value.signatureCount} attack strings (${i.value.extraSignatures} of yours)` : "off" : "—"), 1),
 					o[10] ||= G("dt", null, "Honeypot", -1),
-					a.value?.running ? (H(), U("dd", CR, [
+					a.value?.running ? (H(), U("dd", wR, [
 						q(M(a.value.listening.length) + " decoys · " + M(a.value.sessions) + " probes · " + M(a.value.refused) + " refused ", 1),
-						G("div", wR, M(a.value.listening.join(" · ")), 1),
-						a.value.errors.length ? (H(), U("div", TR, M(a.value.errors.join(" · ")), 1)) : J("", !0)
-					])) : (H(), U("dd", ER, "off"))
+						G("div", TR, M(a.value.listening.join(" · ")), 1),
+						a.value.errors.length ? (H(), U("div", ER, M(a.value.errors.join(" · ")), 1)) : J("", !0)
+					])) : (H(), U("dd", DR, "off"))
 				]),
 				G("form", {
 					class: "v4h-fields v4h-subform",
@@ -28895,7 +28903,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						label: "Decoy UDP ports",
 						disabled: !r.honeypot
 					}, null, 8, ["modelValue", "disabled"]),
-					G("div", DR, [K(s, {
+					G("div", OR, [K(s, {
 						color: "primary",
 						type: "submit",
 						loading: n.value
@@ -28904,15 +28912,15 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["loading"])])
 				], 32),
-				t.value?.signatures?.length ? (H(), U("details", OR, [o[12] ||= G("summary", null, "Built-in signatures", -1), G("dl", kR, [(H(!0), U(V, null, ma(t.value.signatures, (e) => (H(), U(V, { key: e.name }, [G("dt", null, M(e.name), 1), G("dd", AR, M(e.category) + " · " + M(e.severity), 1)], 64))), 128))])])) : J("", !0),
+				t.value?.signatures?.length ? (H(), U("details", kR, [o[12] ||= G("summary", null, "Built-in signatures", -1), G("dl", AR, [(H(!0), U(V, null, ma(t.value.signatures, (e) => (H(), U(V, { key: e.name }, [G("dt", null, M(e.name), 1), G("dd", jR, M(e.category) + " · " + M(e.severity), 1)], 64))), 128))])])) : J("", !0),
 				o[13] ||= G("p", { class: "v4h-muted v4h-note" }, "Each finding is an alert of the device (kinds \"signature\" and \"honeypot\") with what it sent, and follows the responses of security.json. No device has a reason to open a decoy: whoever does is probing the server. Signatures of your own go in \"extra_signatures\" of sniffer.json.", -1)
 			]);
 		};
 	}
-}, MR = { class: "v4h-panel" }, NR = { class: "v4h-panel-head" }, PR = { class: "v4h-mono" }, FR = { class: "v4h-muted" }, IR = { class: "v4h-actions" }, LR = { class: "v4h-muted v4h-note" }, RR = {
+}, NR = { class: "v4h-panel" }, PR = { class: "v4h-panel-head" }, FR = { class: "v4h-mono" }, IR = { class: "v4h-muted" }, LR = { class: "v4h-actions" }, RR = { class: "v4h-muted v4h-note" }, zR = {
 	key: 1,
 	class: "v4h-muted"
-}, zR = {
+}, BR = {
 	__name: "InterfaceChoice",
 	props: { service: String },
 	setup(e) {
@@ -28947,7 +28955,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		}
 		return (e, t) => {
 			let n = B("v-chip"), c = B("v-alert"), l = B("v-switch"), m = B("v-checkbox"), h = B("v-btn");
-			return H(), U("section", MR, [G("div", NR, [G("h3", null, M(r.value.title), 1), u.value ? (H(), W(n, {
+			return H(), U("section", NR, [G("div", PR, [G("h3", null, M(r.value.title), 1), u.value ? (H(), W(n, {
 				key: 0,
 				size: "x-small",
 				color: "warning",
@@ -28983,14 +28991,14 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					density: "compact",
 					"hide-details": ""
 				}, {
-					label: R(() => [G("span", PR, M(e.name), 1), G("span", FR, "\xA0· " + M(e.missing ? "not present now" : e.addresses.map(d).join(", ")), 1)]),
+					label: R(() => [G("span", FR, M(e.name), 1), G("span", IR, "\xA0· " + M(e.missing ? "not present now" : e.addresses.map(d).join(", ")), 1)]),
 					_: 2
 				}, 1032, [
 					"modelValue",
 					"value",
 					"disabled"
 				]))), 128)),
-				G("div", IR, [K(h, {
+				G("div", LR, [K(h, {
 					color: "primary",
 					loading: s.value,
 					disabled: !u.value,
@@ -29006,32 +29014,32 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...t[4] ||= [q("Revert", -1)]]),
 					_: 1
 				}, 8, ["disabled"])]),
-				G("p", LR, "Applies at once. This computer always gets in. " + M(r.value.note), 1)
-			], 64)) : (H(), U("p", RR, "Loading…"))]);
+				G("p", RR, "Applies at once. This computer always gets in. " + M(r.value.note), 1)
+			], 64)) : (H(), U("p", zR, "Loading…"))]);
 		};
 	}
-}, BR = { class: "v4h-drawer" }, VR = { class: "v4h-drawer-head" }, HR = { class: "v4h-badge" }, UR = { class: "v4h-grow" }, WR = { class: "v4h-muted" }, GR = { class: "v4h-statusline" }, KR = { class: "v4h-muted v4h-mono" }, qR = {
+}, VR = { class: "v4h-drawer" }, HR = { class: "v4h-drawer-head" }, UR = { class: "v4h-badge" }, WR = { class: "v4h-grow" }, GR = { class: "v4h-muted" }, KR = { class: "v4h-statusline" }, qR = { class: "v4h-muted v4h-mono" }, JR = {
 	key: 0,
 	class: "v4h-alert-line"
-}, JR = {
+}, YR = {
 	key: 4,
 	class: "v4h-panel"
-}, YR = { class: "v4h-panel-head" }, XR = { class: "v4h-actions" }, ZR = { class: "v4h-muted v4h-note" }, QR = {
+}, XR = { class: "v4h-panel-head" }, ZR = { class: "v4h-actions" }, QR = { class: "v4h-muted v4h-note" }, $R = {
 	key: 5,
 	class: "v4h-panel"
-}, $R = { class: "v4h-panel-head" }, ez = { class: "v4h-kv" }, tz = {
+}, ez = { class: "v4h-panel-head" }, tz = { class: "v4h-kv" }, nz = {
 	key: 6,
 	class: "v4h-panel"
-}, nz = {
+}, rz = {
 	key: 0,
 	class: "v4h-muted"
-}, rz = { class: "v4h-kv" }, iz = { class: "v4h-fields" }, az = { class: "v4h-actions" }, oz = {
+}, iz = { class: "v4h-kv" }, az = { class: "v4h-fields" }, oz = { class: "v4h-actions" }, sz = {
 	key: 19,
 	class: "v4h-panel"
-}, sz = { class: "v4h-panel-head" }, cz = { class: "v4h-pre" }, lz = { class: "v4h-actions" }, uz = { class: "v4h-actions" }, dz = {
+}, cz = { class: "v4h-panel-head" }, lz = { class: "v4h-pre" }, uz = { class: "v4h-actions" }, dz = { class: "v4h-actions" }, fz = {
 	key: 21,
 	class: "v4h-panel v4h-open"
-}, fz = {
+}, pz = {
 	__name: "NodeDrawer",
 	props: { node: Object },
 	emits: ["close"],
@@ -29093,10 +29101,10 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			t.node.panels.some((e) => e.t === "datastore") && m(), dO("state");
 		}, { immediate: !0 }), (t, l) => {
 			let _ = B("v-icon"), v = B("v-btn"), y = B("v-chip"), b = B("v-alert"), x = B("v-text-field");
-			return H(), U("div", BR, [
-				G("header", VR, [
-					G("span", HR, M(e.node.id), 1),
-					G("div", UR, [G("h2", null, M(e.node.title), 1), G("div", WR, M(e.node.sub), 1)]),
+			return H(), U("div", VR, [
+				G("header", HR, [
+					G("span", UR, M(e.node.id), 1),
+					G("div", WR, [G("h2", null, M(e.node.title), 1), G("div", GR, M(e.node.sub), 1)]),
 					K(v, {
 						icon: "",
 						variant: "text",
@@ -29107,7 +29115,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					})
 				]),
-				G("div", GR, [
+				G("div", KR, [
 					K(y, {
 						size: "small",
 						variant: "tonal",
@@ -29123,9 +29131,9 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [q(M(F(KP)[e.node.host]), 1)]),
 						_: 1
 					}),
-					G("span", KR, M(r.value.metric), 1)
+					G("span", qR, M(r.value.metric), 1)
 				]),
-				F(cO).error ? (H(), U("div", qR, [K(b, {
+				F(cO).error ? (H(), U("div", JR, [K(b, {
 					type: "error",
 					variant: "tonal",
 					density: "compact"
@@ -29142,21 +29150,21 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					"group",
 					"fields",
 					"title"
-				])) : t.t === "peers" ? (H(), W(qF, { key: 1 })) : t.t === "logs" ? (H(), W(eI, {
+				])) : t.t === "peers" ? (H(), W(YF, { key: 1 })) : t.t === "logs" ? (H(), W(nI, {
 					key: 2,
 					mode: "logs"
-				})) : t.t === "checks" ? (H(), W(eI, {
+				})) : t.t === "checks" ? (H(), W(nI, {
 					key: 3,
 					mode: "checks"
-				})) : t.t === "service" ? (H(), U("section", JR, [
-					G("div", YR, [G("h3", null, M(t.name === "vpn" ? "Server listener" : "Transparent MITM"), 1), K(y, {
+				})) : t.t === "service" ? (H(), U("section", YR, [
+					G("div", XR, [G("h3", null, M(t.name === "vpn" ? "Server listener" : "Transparent MITM"), 1), K(y, {
 						size: "x-small",
 						variant: "tonal"
 					}, {
 						default: R(() => [q(M(d(t.name)), 1)]),
 						_: 2
 					}, 1024)]),
-					G("div", XR, [
+					G("div", ZR, [
 						K(v, {
 							color: "primary",
 							disabled: u(t.name, "start"),
@@ -29180,18 +29188,18 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							_: 1
 						}, 8, ["disabled", "onClick"])
 					]),
-					G("p", ZR, M(t.name === "vpn" ? "Accepts vpn4hound-cli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
-				])) : t.t === "info" ? (H(), U("section", QR, [G("div", $R, [G("h3", null, M(t.title), 1)]), G("dl", ez, [(H(!0), U(V, null, ma(t.rows(n.value), ([e, t]) => (H(), U(V, { key: e }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (H(), U("section", tz, [
+					G("p", QR, M(t.name === "vpn" ? "Accepts vpn4hound-cli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
+				])) : t.t === "info" ? (H(), U("section", $R, [G("div", ez, [G("h3", null, M(t.title), 1)]), G("dl", tz, [(H(!0), U(V, null, ma(t.rows(n.value), ([e, t]) => (H(), U(V, { key: e }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (H(), U("section", nz, [
 					l[8] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Connected peers")], -1),
-					F(cO).state?.services?.vpn?.peers?.length ? J("", !0) : (H(), U("p", nz, "No peer connection status yet. Start the listener and connect a client.")),
-					G("dl", rz, [(H(!0), U(V, null, ma(F(cO).state?.services?.vpn?.peers, (e) => (H(), U(V, { key: e.name }, [G("dt", null, M(e.online ? "● " : "○ ") + M(e.name), 1), G("dd", null, M(e.ip) + " · " + M(e.endpoint || "—"), 1)], 64))), 128))])
-				])) : t.t === "ca" ? (H(), W(cI, { key: 7 })) : t.t === "preset" ? (H(), W(aI, { key: 8 })) : t.t === "keylog" ? (H(), W(pI, { key: 9 })) : t.t === "doc" ? (H(), W(bI, {
+					F(cO).state?.services?.vpn?.peers?.length ? J("", !0) : (H(), U("p", rz, "No peer connection status yet. Start the listener and connect a client.")),
+					G("dl", iz, [(H(!0), U(V, null, ma(F(cO).state?.services?.vpn?.peers, (e) => (H(), U(V, { key: e.name }, [G("dt", null, M(e.online ? "● " : "○ ") + M(e.name), 1), G("dd", null, M(e.ip) + " · " + M(e.endpoint || "—"), 1)], 64))), 128))])
+				])) : t.t === "ca" ? (H(), W(uI, { key: 7 })) : t.t === "preset" ? (H(), W(sI, { key: 8 })) : t.t === "keylog" ? (H(), W(hI, { key: 9 })) : t.t === "doc" ? (H(), W(SI, {
 					key: 10,
 					kind: t.kind
-				}, null, 8, ["kind"])) : t.t === "security" ? (H(), W(tL, { key: 11 })) : t.t === "dnsops" ? (H(), W(gL, { key: 12 })) : t.t === "analyst" ? (H(), W(ZL, { key: 13 })) : t.t === "privatepanel" ? (H(), W(yR, { key: 14 })) : t.t === "sniffer" ? (H(), W(jR, { key: 15 })) : t.t === "interfaces" ? (H(), W(zR, {
+				}, null, 8, ["kind"])) : t.t === "security" ? (H(), W(rL, { key: 11 })) : t.t === "dnsops" ? (H(), W(vL, { key: 12 })) : t.t === "analyst" ? (H(), W(QL, { key: 13 })) : t.t === "privatepanel" ? (H(), W(bR, { key: 14 })) : t.t === "sniffer" ? (H(), W(MR, { key: 15 })) : t.t === "interfaces" ? (H(), W(BR, {
 					key: 16,
 					service: t.service
-				}, null, 8, ["service"])) : t.t === "ops" ? (H(), W(zI, {
+				}, null, 8, ["service"])) : t.t === "ops" ? (H(), W(VI, {
 					key: 17,
 					kind: t.kind
 				}, null, 8, ["kind"])) : t.t === "init" && F(cO).state && !F(cO).state.initialized ? (H(), U("form", {
@@ -29200,7 +29208,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					onSubmit: du(p, ["prevent"])
 				}, [
 					l[10] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Initialize server")], -1),
-					G("div", iz, [
+					G("div", az, [
 						K(x, {
 							modelValue: a.listen,
 							"onUpdate:modelValue": l[1] ||= (e) => a.listen = e,
@@ -29220,7 +29228,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							"persistent-hint": ""
 						}, null, 8, ["modelValue"])
 					]),
-					G("div", az, [K(v, {
+					G("div", oz, [K(v, {
 						color: "primary",
 						type: "submit"
 					}, {
@@ -29228,8 +29236,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					})]),
 					l[11] ||= G("p", { class: "v4h-muted v4h-note" }, "Creates keys only when no configuration exists.", -1)
-				], 32)) : t.t === "datastore" ? (H(), U("section", oz, [
-					G("div", sz, [l[13] ||= G("h3", null, "Datastore", -1), K(v, {
+				], 32)) : t.t === "datastore" ? (H(), U("section", sz, [
+					G("div", cz, [l[13] ||= G("h3", null, "Datastore", -1), K(v, {
 						size: "x-small",
 						variant: "text",
 						onClick: m
@@ -29237,8 +29245,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [...l[12] ||= [q("Refresh", -1)]]),
 						_: 1
 					})]),
-					G("pre", cz, M(c.value ? JSON.stringify(c.value, null, 2) : "Loading…"), 1),
-					G("div", lz, [K(v, {
+					G("pre", lz, M(c.value ? JSON.stringify(c.value, null, 2) : "Loading…"), 1),
+					G("div", uz, [K(v, {
 						href: "/api/manage/export",
 						download: "http-captures.json"
 					}, {
@@ -29262,7 +29270,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						type: "url",
 						placeholder: "https://example.com"
 					}, null, 8, ["modelValue"]),
-					G("div", uz, [K(v, {
+					G("div", dz, [K(v, {
 						color: "primary",
 						type: "submit",
 						loading: s.value,
@@ -29271,7 +29279,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [...l[17] ||= [q("Fetch & inspect", -1)]]),
 						_: 1
 					}, 8, ["loading", "disabled"])])
-				], 32)) : t.t === "open" ? (H(), U("div", dz, [K(v, {
+				], 32)) : t.t === "open" ? (H(), U("div", fz, [K(v, {
 					block: "",
 					variant: "tonal",
 					color: "secondary",
@@ -29284,14 +29292,14 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, pz = { class: "v4h-map" }, mz = { class: "v4h-map-bar" }, hz = { class: "v4h-chips" }, gz = { class: "v4h-list" }, _z = ["onClick"], vz = { class: "v4h-grow" }, yz = { class: "v4h-list-metric" }, bz = { class: "v4h-canvas" }, xz = { class: "v4h-zoom" }, Sz = {
+}, mz = { class: "v4h-map" }, hz = { class: "v4h-map-bar" }, gz = { class: "v4h-chips" }, _z = { class: "v4h-list" }, vz = ["onClick"], yz = { class: "v4h-grow" }, bz = { class: "v4h-list-metric" }, xz = { class: "v4h-canvas" }, Sz = { class: "v4h-zoom" }, Cz = {
 	class: "v4h-legend",
 	role: "group",
 	"aria-label": "Flow types"
-}, Cz = ["onClick"], wz = {
+}, wz = ["onClick"], Tz = {
 	key: 1,
 	class: "v4h-drawer"
-}, Tz = { class: "v4h-drawer-head" }, Ez = { class: "v4h-panel" }, Dz = { class: "v4h-panel" }, Oz = { class: "v4h-actions" }, kz = { class: "v4h-panel" }, Az = { class: "v4h-chips v4h-wrap" }, jz = { class: "v4h-chips v4h-wrap mt-2" }, Mz = {
+}, Ez = { class: "v4h-drawer-head" }, Dz = { class: "v4h-panel" }, Oz = { class: "v4h-panel" }, kz = { class: "v4h-actions" }, Az = { class: "v4h-panel" }, jz = { class: "v4h-chips v4h-wrap" }, Mz = { class: "v4h-chips v4h-wrap mt-2" }, Nz = {
 	__name: "MapView",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N(""), r = /* @__PURE__ */ N(!1), i = /* @__PURE__ */ N("node"), a = /* @__PURE__ */ N(null), o = X(() => GP.find((e) => e.id === a.value)), s = oO.map, c, l, u, d, f, p, m, h, g, _ = (e, t) => Math.max(-t, Math.min(t, e)), v = (e) => s.layers.includes(e.layer), y = (e) => s.kinds.includes(e.kind) && v(e.source) && v(e.target), b = (e, t) => e.length > t ? e.slice(0, t - 1) + "…" : e;
@@ -29467,8 +29475,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		})), fe = (e, t) => e.includes(t) ? e.splice(e.indexOf(t), 1) : e.push(t);
 		return (e, a) => {
 			let c = B("v-text-field"), l = B("v-chip"), u = B("v-spacer"), d = B("v-btn"), f = B("v-icon"), p = B("v-switch"), m = B("v-slider"), h = B("v-navigation-drawer");
-			return H(), U("div", pz, [
-				G("div", mz, [
+			return H(), U("div", mz, [
+				G("div", hz, [
 					K(c, {
 						modelValue: n.value,
 						"onUpdate:modelValue": a[0] ||= (e) => n.value = e,
@@ -29478,7 +29486,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						clearable: "",
 						"hide-details": ""
 					}, null, 8, ["modelValue", "prepend-inner-icon"]),
-					G("div", hz, [(H(!0), U(V, null, ma(F(ue), (e) => (H(), W(l, {
+					G("div", gz, [(H(!0), U(V, null, ma(F(ue), (e) => (H(), W(l, {
 						key: e.value,
 						size: "small",
 						variant: F(s).layers.includes(e.value) ? "flat" : "tonal",
@@ -29516,7 +29524,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])
 				]),
-				G("div", gz, [(H(!0), U(V, null, ma(le.value, (e) => (H(), U("section", {
+				G("div", _z, [(H(!0), U(V, null, ma(le.value, (e) => (H(), U("section", {
 					key: e.id,
 					class: j(`layer-${e.id}`)
 				}, [G("h2", null, M(e.title), 1), (H(!0), U(V, null, ma(e.nodes, (e) => (H(), U("button", {
@@ -29529,10 +29537,10 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						icon: e.icon,
 						size: "22"
 					}, null, 8, ["icon"]),
-					G("span", vz, [G("strong", null, M(e.title), 1), G("small", null, M(e.sub), 1)]),
-					G("span", yz, [G("i", { class: j(["v4h-dot", e.status]) }, null, 2), q(M(e.metric), 1)])
-				], 8, _z))), 128))], 2))), 128))]),
-				G("div", bz, [
+					G("span", yz, [G("strong", null, M(e.title), 1), G("small", null, M(e.sub), 1)]),
+					G("span", bz, [G("i", { class: j(["v4h-dot", e.status]) }, null, 2), q(M(e.metric), 1)])
+				], 8, vz))), 128))], 2))), 128))]),
+				G("div", xz, [
 					(H(), U("svg", {
 						ref_key: "svgEl",
 						ref: t,
@@ -29540,7 +29548,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						role: "group",
 						"aria-label": "Vpn4Hound component map"
 					}, null, 512)),
-					G("div", xz, [K(d, {
+					G("div", Sz, [K(d, {
 						icon: "",
 						size: "small",
 						"aria-label": "Zoom in",
@@ -29557,12 +29565,12 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [K(f, { icon: F(kD) }, null, 8, ["icon"])]),
 						_: 1
 					})]),
-					G("div", Sz, [(H(!0), U(V, null, ma(F(de), (e) => (H(), U("button", {
+					G("div", Cz, [(H(!0), U(V, null, ma(F(de), (e) => (H(), U("button", {
 						key: e.value,
 						type: "button",
 						class: j({ off: !F(s).kinds.includes(e.value) }),
 						onClick: (t) => fe(F(s).kinds, e.value)
-					}, [G("i", { style: A({ background: e.color }) }, null, 4), q(M(e.title), 1)], 10, Cz))), 128))]),
+					}, [G("i", { style: A({ background: e.color }) }, null, 4), q(M(e.title), 1)], 10, wz))), 128))]),
 					a[18] ||= G("div", { class: "v4h-hint" }, "Click a node to configure it · drag to rearrange · scroll to zoom", -1)
 				]),
 				K(h, {
@@ -29573,19 +29581,19 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					width: "520",
 					class: "v4h-side"
 				}, {
-					default: R(() => [i.value === "node" && o.value ? (H(), W(fz, {
+					default: R(() => [i.value === "node" && o.value ? (H(), W(pz, {
 						key: 0,
 						node: o.value,
 						onClose: a[4] ||= (e) => r.value = !1
-					}, null, 8, ["node"])) : (H(), U("div", wz, [
-						G("header", Tz, [a[20] ||= G("div", { class: "v4h-grow" }, [G("h2", null, "Configure map"), G("div", { class: "v4h-muted" }, "Saved in this browser")], -1), K(d, {
+					}, null, 8, ["node"])) : (H(), U("div", Tz, [
+						G("header", Ez, [a[20] ||= G("div", { class: "v4h-grow" }, [G("h2", null, "Configure map"), G("div", { class: "v4h-muted" }, "Saved in this browser")], -1), K(d, {
 							variant: "text",
 							onClick: a[5] ||= (e) => r.value = !1
 						}, {
 							default: R(() => [...a[19] ||= [q("Close", -1)]]),
 							_: 1
 						})]),
-						G("section", Ez, [
+						G("section", Dz, [
 							a[21] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Display")], -1),
 							K(p, {
 								modelValue: F(s).labels,
@@ -29632,7 +29640,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								class: "mt-3"
 							}, null, 8, ["modelValue"])
 						]),
-						G("section", Dz, [
+						G("section", Oz, [
 							a[24] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Layout")], -1),
 							K(p, {
 								modelValue: F(s).pin,
@@ -29654,7 +29662,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								color: "primary",
 								class: "mt-3"
 							}, null, 8, ["modelValue"]),
-							G("div", Oz, [K(d, { onClick: se }, {
+							G("div", kz, [K(d, { onClick: se }, {
 								default: R(() => [...a[22] ||= [q("Reset layout", -1)]]),
 								_: 1
 							}), K(d, {
@@ -29669,9 +29677,9 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								_: 1
 							})])
 						]),
-						G("section", kz, [
+						G("section", Az, [
 							a[25] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Layers & flows")], -1),
-							G("div", Az, [(H(!0), U(V, null, ma(F(ue), (e) => (H(), W(l, {
+							G("div", jz, [(H(!0), U(V, null, ma(F(ue), (e) => (H(), W(l, {
 								key: e.value,
 								variant: F(s).layers.includes(e.value) ? "flat" : "tonal",
 								color: F(s).layers.includes(e.value) ? "primary" : void 0,
@@ -29684,7 +29692,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								"color",
 								"onClick"
 							]))), 128))]),
-							G("div", jz, [(H(!0), U(V, null, ma(F(de), (e) => (H(), W(l, {
+							G("div", Mz, [(H(!0), U(V, null, ma(F(de), (e) => (H(), W(l, {
 								key: e.value,
 								variant: F(s).kinds.includes(e.value) ? "flat" : "tonal",
 								color: F(s).kinds.includes(e.value) ? "primary" : void 0,
@@ -29704,34 +29712,34 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, Nz = ["aria-busy"], Pz = { class: "v4h-detail-top" }, Fz = { class: "v4h-eyebrow" }, Iz = { class: "v4h-actions" }, Lz = { class: "v4h-muted" }, Rz = { class: "v4h-statusline" }, zz = { class: "v4h-muted" }, Bz = { class: "v4h-detail-title" }, Vz = { class: "v4h-muted" }, Hz = {
+}, Pz = ["aria-busy"], Fz = { class: "v4h-detail-top" }, Iz = { class: "v4h-eyebrow" }, Lz = { class: "v4h-actions" }, Rz = { class: "v4h-muted" }, zz = { class: "v4h-statusline" }, Bz = { class: "v4h-muted" }, Vz = { class: "v4h-detail-title" }, Hz = { class: "v4h-muted" }, Uz = {
 	key: 0,
 	class: "v4h-muted"
-}, Uz = {
+}, Wz = {
 	key: 2,
 	class: "v4h-panel"
-}, Wz = { class: "v4h-panel-head" }, Gz = { class: "v4h-statusline" }, Kz = { class: "v4h-muted" }, qz = { class: "v4h-mono" }, Jz = { class: "v4h-pre" }, Yz = { class: "v4h-pre" }, Xz = {
+}, Gz = { class: "v4h-panel-head" }, Kz = { class: "v4h-statusline" }, qz = { class: "v4h-muted" }, Jz = { class: "v4h-mono" }, Yz = { class: "v4h-pre" }, Xz = { class: "v4h-pre" }, Zz = {
 	key: 1,
 	class: "v4h-pre"
-}, Zz = {
+}, Qz = {
 	key: 1,
 	class: "v4h-pre"
-}, Qz = { class: "v4h-kv" }, $z = {
+}, $z = { class: "v4h-kv" }, eB = {
 	key: 4,
 	class: "v4h-headers"
-}, eB = {
+}, tB = {
 	key: 0,
 	class: "v4h-kv"
-}, tB = {
+}, nB = {
 	key: 1,
 	class: "v4h-muted"
-}, nB = { class: "v4h-body-bar" }, rB = {
+}, rB = { class: "v4h-body-bar" }, iB = {
 	key: 5,
 	class: "v4h-muted"
-}, iB = {
+}, aB = {
 	key: 6,
 	class: "v4h-pre v4h-payload"
-}, aB = { class: "v4h-actions mt-3" }, oB = {
+}, oB = { class: "v4h-actions mt-3" }, sB = {
 	__name: "RecordDetail",
 	props: {
 		record: Object,
@@ -29819,7 +29827,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				"aria-busy": e.busy,
 				"aria-label": "Traffic record detail"
 			}, [
-				G("div", Pz, [G("span", Fz, "RECORD " + M(e.record?.id ?? "…"), 1), G("div", Iz, [
+				G("div", Fz, [G("span", Iz, "RECORD " + M(e.record?.id ?? "…"), 1), G("div", Lz, [
 					K(C, {
 						icon: "",
 						size: "small",
@@ -29832,7 +29840,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [K(p, { icon: F(pD) }, null, 8, ["icon"])]),
 						_: 1
 					}, 8, ["disabled"]),
-					G("span", Lz, M(e.position), 1),
+					G("span", Rz, M(e.position), 1),
 					K(C, {
 						icon: "",
 						size: "small",
@@ -29873,7 +29881,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					color: "primary"
 				})) : J("", !0),
 				e.record ? (H(), U(V, { key: 1 }, [
-					G("div", Rz, [
+					G("div", zz, [
 						K(T, {
 							size: "small",
 							color: i.value ? x(e.record.proto) : x(g.value.state),
@@ -29891,17 +29899,17 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							default: R(() => [q("HTTP " + M(g.value.status), 1)]),
 							_: 1
 						}, 8, ["color"])) : J("", !0),
-						G("span", zz, M(F(SF)(g.value.length)), 1)
+						G("span", Bz, M(F(SF)(g.value.length)), 1)
 					]),
-					G("h2", Bz, M(i.value ? g.value.source + " → " + g.value.destination : e.record.url), 1),
-					G("p", Vz, M(i.value ? e.record.summary : e.record.mode), 1),
+					G("h2", Vz, M(i.value ? g.value.source + " → " + g.value.destination : e.record.url), 1),
+					G("p", Hz, M(i.value ? e.record.summary : e.record.mode), 1),
 					e.record.error ? (H(), W(E, {
 						key: 0,
 						type: "warning",
 						variant: "tonal",
 						density: "compact"
 					}, {
-						default: R(() => [q(M(e.record.errorStage || "Connection failure") + " · " + M(e.record.error) + M(e.record.errorNumber ? " · code " + e.record.errorNumber : ""), 1), e.record.note ? (H(), U("div", Hz, M(e.record.note), 1)) : J("", !0)]),
+						default: R(() => [q(M(e.record.errorStage || "Connection failure") + " · " + M(e.record.error) + M(e.record.errorNumber ? " · code " + e.record.errorNumber : ""), 1), e.record.note ? (H(), U("div", Uz, M(e.record.note), 1)) : J("", !0)]),
 						_: 1
 					})) : e.record.closeReason ? (H(), W(E, {
 						key: 1,
@@ -29912,8 +29920,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [q("Closed (" + M(e.record.closeReason) + ") · not a failure", 1)]),
 						_: 1
 					})) : J("", !0),
-					l.value ? (H(), U("section", Uz, [
-						G("div", Wz, [n[8] ||= G("h3", null, "Encrypted · open with key log", -1), K(C, {
+					l.value ? (H(), U("section", Wz, [
+						G("div", Gz, [n[8] ||= G("h3", null, "Encrypted · open with key log", -1), K(C, {
 							color: "primary",
 							loading: c.value,
 							onClick: u
@@ -29931,7 +29939,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							_: 1
 						})) : J("", !0),
 						s.value && !s.value.error ? (H(), U(V, { key: 1 }, [
-							G("div", Gz, [
+							G("div", Kz, [
 								K(T, {
 									size: "small",
 									color: "success",
@@ -29947,7 +29955,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 									default: R(() => [q(M(s.value.suite), 1)]),
 									_: 1
 								}),
-								G("span", Kz, M(F(SF)(s.value.clientBytes)) + " sent · " + M(F(SF)(s.value.serverBytes)) + " received" + M(s.value.truncated ? " · retained prefix only" : ""), 1)
+								G("span", qz, M(F(SF)(s.value.clientBytes)) + " sent · " + M(F(SF)(s.value.serverBytes)) + " received" + M(s.value.truncated ? " · retained prefix only" : ""), 1)
 							]),
 							s.value.decoderNote ? (H(), W(E, {
 								key: 0,
@@ -29962,7 +29970,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								key: t,
 								class: "v4h-exchange"
 							}, [
-								G("strong", qz, M(e.method) + " " + M(e.url), 1),
+								G("strong", Jz, M(e.method) + " " + M(e.url), 1),
 								e.status ? (H(), W(T, {
 									key: 0,
 									size: "x-small",
@@ -29972,11 +29980,11 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 									default: R(() => [q(M(e.status), 1)]),
 									_: 2
 								}, 1032, ["color"])) : J("", !0),
-								G("pre", Jz, M(d(e.requestHeaders)), 1),
-								G("pre", Yz, M(d(e.responseHeaders)), 1),
-								e.responseBody?.text ? (H(), U("pre", Xz, M(e.responseBody.text), 1)) : J("", !0)
+								G("pre", Yz, M(d(e.requestHeaders)), 1),
+								G("pre", Xz, M(d(e.responseHeaders)), 1),
+								e.responseBody?.text ? (H(), U("pre", Zz, M(e.responseBody.text), 1)) : J("", !0)
 							]))), 128)),
-							!s.value.exchanges.length && s.value.preview ? (H(), U("pre", Zz, M(s.value.preview), 1)) : J("", !0)
+							!s.value.exchanges.length && s.value.preview ? (H(), U("pre", Qz, M(s.value.preview), 1)) : J("", !0)
 						], 64)) : J("", !0)
 					])) : J("", !0),
 					K(ee, {
@@ -29984,7 +29992,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						class: "mt-3"
 					}, {
 						default: R(() => [K(D, { title: "Metadata" }, {
-							text: R(() => [G("dl", Qz, [(H(!0), U(V, null, ma(y.value, ([e, t]) => (H(), U(V, { key: e }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])]),
+							text: R(() => [G("dl", $z, [(H(!0), U(V, null, ma(y.value, ([e, t]) => (H(), U(V, { key: e }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])]),
 							_: 1
 						})]),
 						_: 1
@@ -30006,8 +30014,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						})]),
 						_: 1
 					}, 8, ["modelValue"])),
-					i.value ? J("", !0) : (H(), U("div", $z, [n[11] ||= G("h3", null, "Headers", -1), h.value.length ? (H(), U("dl", eB, [(H(!0), U(V, null, ma(h.value, ([e, t], n) => (H(), U(V, { key: n }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])) : (H(), U("p", tB, "No headers retained."))])),
-					G("div", nB, [
+					i.value ? J("", !0) : (H(), U("div", eB, [n[11] ||= G("h3", null, "Headers", -1), h.value.length ? (H(), U("dl", tB, [(H(!0), U(V, null, ma(h.value, ([e, t], n) => (H(), U(V, { key: n }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])) : (H(), U("p", nB, "No headers retained."))])),
+					G("div", rB, [
 						G("h3", null, M(i.value ? "Packet payload" : "Body"), 1),
 						K(O, {
 							modelValue: o.value,
@@ -30057,8 +30065,8 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							_: 1
 						}, 8, ["disabled"])
 					]),
-					i.value ? J("", !0) : (H(), U("p", rB, M(F(SF)(f.value.capturedBytes)) + " retained / " + M(F(SF)(f.value.bytes)) + " transferred" + M(f.value.truncated ? " · truncated" : ""), 1)),
-					v.value ? (H(), U("pre", iB, M(v.value), 1)) : (H(), W(E, {
+					i.value ? J("", !0) : (H(), U("p", iB, M(F(SF)(f.value.capturedBytes)) + " retained / " + M(F(SF)(f.value.bytes)) + " transferred" + M(f.value.truncated ? " · truncated" : ""), 1)),
+					v.value ? (H(), U("pre", aB, M(v.value), 1)) : (H(), W(E, {
 						key: 7,
 						type: "info",
 						variant: "tonal",
@@ -30067,7 +30075,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						default: R(() => [q(M(b.value), 1)]),
 						_: 1
 					})),
-					G("div", aB, [K(C, {
+					G("div", oB, [K(C, {
 						size: "small",
 						"prepend-icon": F(xD),
 						onClick: n[6] ||= (e) => r("download")
@@ -30076,23 +30084,23 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])])
 				], 64)) : J("", !0)
-			], 8, Nz);
+			], 8, Pz);
 		};
 	}
-}, sB = { class: "v4h-traffic" }, cB = {
+}, cB = { class: "v4h-traffic" }, lB = {
 	key: 0,
 	class: "v4h-cards"
-}, lB = ["onClick"], uB = { class: "v4h-stat-title" }, dB = { class: "v4h-muted" }, fB = { class: "v4h-toolbar" }, pB = { class: "v4h-kv" }, mB = { class: "v4h-mono" }, hB = {
+}, uB = ["onClick"], dB = { class: "v4h-stat-title" }, fB = { class: "v4h-muted" }, pB = { class: "v4h-toolbar" }, mB = { class: "v4h-kv" }, hB = { class: "v4h-mono" }, gB = {
 	class: "v4h-chips v4h-quick",
 	role: "group",
 	"aria-label": "Quick filters"
-}, gB = { class: "v4h-resultbar" }, _B = { class: "v4h-muted" }, vB = { class: "v4h-tablewrap" }, yB = ["title"], bB = { class: "v4h-day" }, xB = ["title"], SB = ["title", "onClick"], CB = ["title", "onClick"], wB = { class: "v4h-mono" }, TB = {
+}, _B = { class: "v4h-resultbar" }, vB = { class: "v4h-muted" }, yB = { class: "v4h-tablewrap" }, bB = ["title"], xB = { class: "v4h-day" }, SB = ["title"], CB = ["title", "onClick"], wB = ["title", "onClick"], TB = { class: "v4h-mono" }, EB = {
 	key: 1,
 	class: "v4h-muted"
-}, EB = {
+}, DB = {
 	key: 1,
 	class: "v4h-muted"
-}, DB = ["title"], OB = { class: "v4h-empty" }, kB = { class: "v4h-drawer" }, AB = { class: "v4h-drawer-head" }, jB = { class: "v4h-panel" }, MB = { class: "v4h-fields v4h-row2" }, NB = { class: "v4h-panel" }, PB = { class: "v4h-chips v4h-wrap" }, FB = { class: "v4h-panel" }, IB = { class: "v4h-chips v4h-wrap" }, LB = { class: "v4h-actions" }, RB = {
+}, OB = ["title"], kB = { class: "v4h-empty" }, AB = { class: "v4h-drawer" }, jB = { class: "v4h-drawer-head" }, MB = { class: "v4h-panel" }, NB = { class: "v4h-fields v4h-row2" }, PB = { class: "v4h-panel" }, FB = { class: "v4h-chips v4h-wrap" }, IB = { class: "v4h-panel" }, LB = { class: "v4h-chips v4h-wrap" }, RB = { class: "v4h-actions" }, zB = {
 	__name: "TrafficView",
 	setup(e) {
 		let t = oO.traffic, n = /* @__PURE__ */ N(t.query), r = /* @__PURE__ */ N(1), i = /* @__PURE__ */ N([{
@@ -30455,18 +30463,18 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			clearInterval(b), clearTimeout(x), S?.abort(), C?.abort(), window.removeEventListener("keydown", Me), document.removeEventListener("visibilitychange", Pe);
 		}), (e, y) => {
 			let b = B("v-text-field"), S = B("v-icon"), C = B("v-btn"), w = B("v-card-text"), T = B("v-card"), E = B("v-menu"), te = B("v-btn-toggle"), k = B("v-checkbox-btn"), ue = B("v-list-item"), he = B("v-list"), Oe = B("v-chip"), je = B("v-alert"), Me = B("v-data-table-server"), Ne = B("v-select"), Pe = B("v-switch"), Fe = B("v-navigation-drawer");
-			return H(), U("div", sB, [
-				F(t).cards.length ? (H(), U("div", cB, [(H(!0), U(V, null, ma(de.filter((e) => F(t).cards.includes(e.id)), (e) => (H(), U("button", {
+			return H(), U("div", cB, [
+				F(t).cards.length ? (H(), U("div", lB, [(H(!0), U(V, null, ma(de.filter((e) => F(t).cards.includes(e.id)), (e) => (H(), U("button", {
 					key: e.id,
 					type: "button",
 					class: j(["v4h-stat", "tone-" + e.color]),
 					onClick: (t) => Te(e)
 				}, [
-					G("span", uB, M(e.title), 1),
+					G("span", dB, M(e.title), 1),
 					G("strong", null, M(e.value()), 1),
-					G("span", dB, M(e.sub()), 1)
-				], 10, lB))), 128))])) : J("", !0),
-				G("div", fB, [
+					G("span", fB, M(e.sub()), 1)
+				], 10, uB))), 128))])) : J("", !0),
+				G("div", pB, [
 					K(b, {
 						modelValue: n.value,
 						"onUpdate:modelValue": y[0] ||= (e) => n.value = e,
@@ -30498,7 +30506,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							title: "Query syntax"
 						}, {
 							default: R(() => [K(w, null, {
-								default: R(() => [G("dl", pB, [(H(), U(V, null, ma(pe, ([e, t]) => (H(), U(V, { key: e }, [G("dt", mB, M(e), 1), G("dd", null, M(t), 1)], 64))), 64))]), y[23] ||= G("p", { class: "v4h-muted" }, "Tokens combine with AND. Click cells, cards and quick filters to write them for you.", -1)]),
+								default: R(() => [G("dl", mB, [(H(), U(V, null, ma(pe, ([e, t]) => (H(), U(V, { key: e }, [G("dt", hB, M(e), 1), G("dd", null, M(t), 1)], 64))), 64))]), y[23] ||= G("p", { class: "v4h-muted" }, "Tokens combine with AND. Click cells, cards and quick filters to write them for you.", -1)]),
 								_: 1
 							})]),
 							_: 1
@@ -30599,7 +30607,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 						_: 1
 					}, 8, ["prepend-icon"])
 				]),
-				G("div", hB, [
+				G("div", gB, [
 					ee.value === "all" ? (H(), W(C, {
 						key: 0,
 						size: "x-small",
@@ -30674,18 +30682,18 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [q(M(d.value), 1)]),
 					_: 1
 				})) : J("", !0),
-				G("div", gB, [
+				G("div", _B, [
 					G("span", { class: j(["v4h-live", { paused: l.value }]) }, null, 2),
 					G("strong", null, M(o.value.toLocaleString()), 1),
 					y[27] ||= q(" records", -1),
 					y[28] ||= G("span", { class: "v4h-sep" }, "/", -1),
 					G("strong", null, M(F(SF)(s.value)), 1),
-					G("span", _B, M(ne.value.hint) + " " + M(f.value ? `Updated ${f.value} · ${p.value} ms` : "") + M(l.value ? " · paused (capture continues)" : ""), 1)
+					G("span", vB, M(ne.value.hint) + " " + M(f.value ? `Updated ${f.value} · ${p.value} ms` : "") + M(l.value ? " · paused (capture continues)" : ""), 1)
 				]),
 				G("div", { class: j(["v4h-split", {
 					"with-detail": h.value || _.value,
 					wide: F(t).wide && (h.value || _.value)
-				}]) }, [G("div", vB, [K(Me, {
+				}]) }, [G("div", yB, [K(Me, {
 					modelValue: m.value,
 					"onUpdate:modelValue": y[9] ||= (e) => m.value = e,
 					page: r.value,
@@ -30717,7 +30725,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					"item.created_at": R(({ item: e }) => [G("span", {
 						class: "v4h-time",
 						title: e.dateLabel
-					}, M(e.clock), 9, yB), G("span", bB, M(e.day), 1)]),
+					}, M(e.clock), 9, bB), G("span", xB, M(e.day), 1)]),
 					"item.kind": R(({ item: e }) => [K(Oe, {
 						size: "x-small",
 						color: re[e.src],
@@ -30737,20 +30745,20 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					"item.host": R(({ item: e }) => [G("span", {
 						class: "v4h-mono",
 						title: e.host
-					}, M(e.host || "—"), 9, xB)]),
+					}, M(e.host || "—"), 9, SB)]),
 					"item.source": R(({ item: e }) => [G("button", {
 						type: "button",
 						class: "v4h-link v4h-mono",
 						title: "Filter " + e.source,
 						onClick: du((t) => we(e, "source"), ["stop"])
-					}, M(e.source), 9, SB)]),
+					}, M(e.source), 9, CB)]),
 					"item.destination": R(({ item: e }) => [G("button", {
 						type: "button",
 						class: "v4h-link v4h-mono",
 						title: "Filter " + e.destination,
 						onClick: du((t) => we(e, "destination"), ["stop"])
-					}, M(e.destination), 9, CB)]),
-					"item.length": R(({ item: e }) => [G("span", wB, M(F(SF)(e.length)), 1)]),
+					}, M(e.destination), 9, wB)]),
+					"item.length": R(({ item: e }) => [G("span", TB, M(F(SF)(e.length)), 1)]),
 					"item.status": R(({ item: e }) => [e.status ? (H(), W(Oe, {
 						key: 0,
 						size: "x-small",
@@ -30759,7 +30767,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					}, {
 						default: R(() => [q(M(e.status), 1)]),
 						_: 2
-					}, 1032, ["color"])) : (H(), U("span", TB, "—"))]),
+					}, 1032, ["color"])) : (H(), U("span", EB, "—"))]),
 					"item.state": R(({ item: e }) => [e.state ? (H(), W(Oe, {
 						key: 0,
 						size: "x-small",
@@ -30768,12 +30776,12 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					}, {
 						default: R(() => [q(M(e.state), 1)]),
 						_: 2
-					}, 1032, ["color"])) : (H(), U("span", EB, "—"))]),
+					}, 1032, ["color"])) : (H(), U("span", DB, "—"))]),
 					"item.summary": R(({ item: e }) => [G("span", {
 						class: "v4h-summary",
 						title: e.summary
-					}, M(e.summary), 9, DB)]),
-					"no-data": R(() => [G("div", OB, [
+					}, M(e.summary), 9, OB)]),
+					"no-data": R(() => [G("div", kB, [
 						G("strong", null, M(n.value ? "No traffic matches this query." : "No traffic records yet."), 1),
 						y[30] ||= G("p", null, "Start the listener on the map and connect a client. Raw packets appear as soon as capture writes them; decoded HTTP needs the MITM scope.", -1),
 						n.value ? (H(), W(C, {
@@ -30796,7 +30804,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					"items-length",
 					"loading",
 					"density"
-				])]), h.value || _.value ? (H(), W(oB, {
+				])]), h.value || _.value ? (H(), W(sB, {
 					key: 0,
 					record: h.value,
 					busy: _.value,
@@ -30826,17 +30834,17 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					width: "520",
 					class: "v4h-side"
 				}, {
-					default: R(() => [G("div", kB, [
-						G("header", AB, [y[32] ||= G("div", { class: "v4h-grow" }, [G("h2", null, "Configure traffic"), G("div", { class: "v4h-muted" }, "Table settings stay in this browser · server settings apply immediately")], -1), K(C, {
+					default: R(() => [G("div", AB, [
+						G("header", jB, [y[32] ||= G("div", { class: "v4h-grow" }, [G("h2", null, "Configure traffic"), G("div", { class: "v4h-muted" }, "Table settings stay in this browser · server settings apply immediately")], -1), K(C, {
 							variant: "text",
 							onClick: y[15] ||= (e) => v.value = !1
 						}, {
 							default: R(() => [...y[31] ||= [q("Close", -1)]]),
 							_: 1
 						})]),
-						G("section", jB, [
+						G("section", MB, [
 							y[33] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Table")], -1),
-							G("div", MB, [
+							G("div", NB, [
 								K(Ne, {
 									modelValue: F(t).density,
 									"onUpdate:modelValue": y[16] ||= (e) => F(t).density = e,
@@ -30913,7 +30921,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								"hide-details": ""
 							}, null, 8, ["modelValue"])
 						]),
-						G("section", NB, [y[34] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Columns")], -1), G("div", PB, [(H(), U(V, null, ma(ie, (e) => K(Oe, {
+						G("section", PB, [y[34] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Columns")], -1), G("div", FB, [(H(), U(V, null, ma(ie, (e) => K(Oe, {
 							key: e.key,
 							variant: F(t).columns.includes(e.key) ? "flat" : "tonal",
 							color: F(t).columns.includes(e.key) ? "primary" : void 0,
@@ -30926,7 +30934,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							"color",
 							"onClick"
 						])), 64))])]),
-						G("section", FB, [y[35] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Summary cards")], -1), G("div", IB, [(H(), U(V, null, ma(de, (e) => K(Oe, {
+						G("section", IB, [y[35] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Summary cards")], -1), G("div", LB, [(H(), U(V, null, ma(de, (e) => K(Oe, {
 							key: e.id,
 							variant: F(t).cards.includes(e.id) ? "flat" : "tonal",
 							color: F(t).cards.includes(e.id) ? "primary" : void 0,
@@ -30939,7 +30947,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							"color",
 							"onClick"
 						])), 64))])]),
-						K(aI),
+						K(sI),
 						K(aF, {
 							group: "mitm",
 							fields: [
@@ -30962,7 +30970,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							],
 							title: "Proxy retention & packet database"
 						}),
-						G("div", LB, [K(C, {
+						G("div", RB, [K(C, {
 							variant: "text",
 							onClick: y[21] ||= (e) => {
 								F(sO)("traffic"), n.value = "";
@@ -30977,19 +30985,19 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, zB = {
+}, BB = {
 	class: "v4h-path",
 	"aria-label": "Live traffic path"
-}, BB = { class: "v4h-path-stages" }, VB = ["title"], HB = { class: "v4h-path-message" }, UB = {
+}, VB = { class: "v4h-path-stages" }, HB = ["title"], UB = { class: "v4h-path-message" }, WB = {
 	__name: "TrafficHealth",
 	setup(e) {
 		let t = X(() => LP(cO, cO.now));
 		return (e, n) => {
 			let r = B("v-btn");
-			return H(), U("section", zB, [G("div", BB, [(H(!0), U(V, null, ma(t.value.stages, (e) => (H(), U("span", {
+			return H(), U("section", BB, [G("div", VB, [(H(!0), U(V, null, ma(t.value.stages, (e) => (H(), U("span", {
 				key: e.label,
 				title: e.note
-			}, [G("i", { class: j(["v4h-dot", e.status]) }, null, 2), q(M(e.label), 1)], 8, VB))), 128))]), G("div", HB, [G("span", null, M(t.value.message), 1), K(r, {
+			}, [G("i", { class: j(["v4h-dot", e.status]) }, null, 2), q(M(e.label), 1)], 8, HB))), 128))]), G("div", UB, [G("span", null, M(t.value.message), 1), K(r, {
 				size: "x-small",
 				variant: "text",
 				onClick: n[0] ||= (e) => F(tO)(t.value.node)
@@ -30999,10 +31007,10 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			})])]);
 		};
 	}
-}, WB = ["title"], GB = { class: "v4h-notes" }, KB = {
+}, GB = ["title"], KB = { class: "v4h-notes" }, qB = {
 	key: 3,
 	class: "mt-3"
-}, qB = {
+}, JB = {
 	__name: "UpdateControl",
 	setup(e) {
 		let t = /* @__PURE__ */ N(null), n = /* @__PURE__ */ N(!1), r = /* @__PURE__ */ N(""), i = /* @__PURE__ */ N(""), a = /* @__PURE__ */ N(!1), o = {
@@ -31057,7 +31065,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					key: 0,
 					class: "v4h-pill",
 					title: t.value?.error ? `Update check failed: ${t.value.error}` : `Latest release: ${t.value?.latest ? "v" + t.value.latest : "unknown"}`
-				}, M(l.value), 9, WB)) : J("", !0),
+				}, M(l.value), 9, GB)) : J("", !0),
 				u.value ? (H(), W(s, {
 					key: 1,
 					size: "small",
@@ -31084,7 +31092,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					}, {
 						default: R(() => [K(p, null, {
 							default: R(() => [
-								G("pre", GB, M(t.value?.notes || "No release notes."), 1),
+								G("pre", KB, M(t.value?.notes || "No release notes."), 1),
 								t.value?.installable ? (H(), W(c, {
 									key: 0,
 									type: "warning",
@@ -31114,7 +31122,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 									default: R(() => [q(M(i.value), 1)]),
 									_: 1
 								})) : J("", !0),
-								a.value ? (H(), U("div", KB, [K(f, {
+								a.value ? (H(), U("div", qB, [K(f, {
 									indeterminate: "",
 									color: "primary",
 									class: "mb-2"
@@ -31162,7 +31170,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			], 64);
 		};
 	}
-}, JB = { class: "v4h-pills" }, YB = { class: "v4h-pill" }, XB = { class: "v4h-pill" }, ZB = { class: "v4h-pill" }, QB = ["title"], $B = "/icon.svg", eV = {
+}, YB = { class: "v4h-pills" }, XB = { class: "v4h-pill" }, ZB = { class: "v4h-pill" }, QB = { class: "v4h-pill" }, $B = ["title"], eV = "/icon.svg", tV = {
 	__name: "App",
 	setup(e) {
 		let t = X(() => cO.state?.services?.vpn), n = X(() => _O("mitm")), r = X(() => (t.value?.peers || []).filter((e) => e.online).length), i = X(() => cO.state ? cO.state.initialized ? t.value.running || t.value.external ? ["Listener running", "on"] : ["Listener stopped", "off"] : ["Not initialized", "warn"] : ["Connecting…", "idle"]);
@@ -31189,7 +31197,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								title: "Vpn4Hound Server"
 							}, [G("img", {
 								class: "v4h-logo",
-								src: $B,
+								src: eV,
 								alt: "",
 								width: "32",
 								height: "32"
@@ -31217,15 +31225,15 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 								_: 1
 							}, 8, ["modelValue"]),
 							K(c),
-							G("div", JB, [
-								K(qB),
-								G("span", YB, [G("i", { class: j(["v4h-dot", i.value[1]]) }, null, 2), q(M(i.value[0]), 1)]),
-								G("span", XB, [G("i", { class: j(["v4h-dot", n.value ? "on" : "off"]) }, null, 2), q("MITM " + M(n.value ? "on" : "off"), 1)]),
-								G("span", ZB, [G("i", { class: j(["v4h-dot", r.value ? "on" : "idle"]) }, null, 2), q(M(r.value) + " peer" + M(r.value === 1 ? "" : "s") + " online", 1)]),
+							G("div", YB, [
+								K(JB),
+								G("span", XB, [G("i", { class: j(["v4h-dot", i.value[1]]) }, null, 2), q(M(i.value[0]), 1)]),
+								G("span", ZB, [G("i", { class: j(["v4h-dot", n.value ? "on" : "off"]) }, null, 2), q("MITM " + M(n.value ? "on" : "off"), 1)]),
+								G("span", QB, [G("i", { class: j(["v4h-dot", r.value ? "on" : "idle"]) }, null, 2), q(M(r.value) + " peer" + M(r.value === 1 ? "" : "s") + " online", 1)]),
 								G("span", {
 									class: "v4h-pill v4h-pill-wide",
 									title: F(cO).state?.web?.limits
-								}, M(F(cO).state?.web?.transport || "—"), 9, QB),
+								}, M(F(cO).state?.web?.transport || "—"), 9, $B),
 								K(l, {
 									size: "small",
 									variant: "text",
@@ -31242,9 +31250,9 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					}),
 					K(d, { class: "v4h-main" }, {
 						default: R(() => [
-							K(UB),
-							_r(K(Mz, null, null, 512), [[Hc, F(QD) === "map"]]),
-							F(QD) === "traffic" ? (H(), W(RB, { key: 0 })) : J("", !0)
+							K(WB),
+							_r(K(Nz, null, null, 512), [[Hc, F(QD) === "map"]]),
+							F(QD) === "traffic" ? (H(), W(zB, { key: 0 })) : J("", !0)
 						]),
 						_: 1
 					}),
@@ -31271,7 +31279,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			});
 		};
 	}
-}, tV = A_({
+}, nV = A_({
 	components: {
 		VApp: N_,
 		VAppBar: Lv,
@@ -31350,4 +31358,4 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 		}
 	}
 });
-xu(eV).use(tV).mount("#app");
+xu(tV).use(nV).mount("#app");
