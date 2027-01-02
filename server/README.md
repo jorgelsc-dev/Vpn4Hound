@@ -51,7 +51,17 @@ To run the server at boot without the panel: `sudo systemctl enable --now vpn4ho
 
 Create one profile for each computer or phone. Two that share one cut each other off; the panel and `diagnostics` say so.
 
-The panel has two views. **Map** shows each part of the system with its live state; click a node to configure it. **Traffic** is a table of what was captured, with filters such as `proto:dns ip:10.77.0.2 port:443 host:example.com status:>=400 state:decrypted last:15m in:mitm`.
+**Map** shows each part of the system with its live state; click a node to configure it. **Traffic** is a table of what was captured, with filters such as `proto:dns ip:10.77.0.2 port:443 host:example.com status:>=400 state:decrypted last:15m in:mitm`. The other views read the same capture by subject, for the last 2 minutes up to 24 hours, of every device or of one:
+
+| View | What it shows |
+| --- | --- |
+| **Live** | speed by device, destination or protocol as it happens, who talks to what, conversations, and what deserves a look |
+| **DNS** | history of questions with their answer and time, most asked names, the answers that the server keeps, and rules and records to add or remove |
+| **HTTP** | requests that could be read, sites with what protects them, sites without encryption, and the cache of the browser proxy |
+| **TLS** | sites, versions, HTTP/2 and HTTP/3, what the inspection did, and programs by their JA4 fingerprint |
+| **Protocols** | every other protocol of the capture (SSH, ICMP, NTP, mDNS, MQTT…): traffic, messages and risks |
+
+Their security notes are facts of the capture, such as a connection that is not encrypted or a device that asks another DNS server; they are not alerts and nothing acts on them.
 
 Over SSH, forward the same port: `ssh -L 8765:127.0.0.1:8765 host`. Do not publish the panel: it manages root services.
 
@@ -109,7 +119,7 @@ If an application can export its session keys (`SSLKEYLOGFILE`), upload that fil
 
 The certificates of the real servers are always verified. An invalid one is recorded as a failure, never accepted.
 
-**Browser proxy.** Without a VPN client, set the HTTP and HTTPS proxy of a test browser to `127.0.0.1:8080`, or to an address of this computer from another one. It has no password: whoever is on an allowed network may browse through it and is captured. Browsers of other computers reach only public addresses through it (not this computer, its loopback, local networks, containers or the devices of the VPN; the name is resolved and checked here, also with `--socks`), and do not read its cache. It reads the same domains and keeps the requests in memory. `--socks IP:PORT` sends them through a SOCKS5 proxy, such as `vpn4hound-cli phone.json --socks`.
+**Browser proxy.** Without a VPN client, set the HTTP and HTTPS proxy of a test browser to `127.0.0.1:8080`, or to an address of this computer from another one. It has no password: whoever is on an allowed network may browse through it and is captured. Browsers of other computers reach only public addresses through it (not this computer, its loopback, local networks, containers or the devices of the VPN; the name is resolved and checked here, also with `--socks`), and do not read its cache. It reads the same domains and keeps the requests in memory. Plain HTTP pages are cached as long as their site says; **HTTP → Cache** makes caches of your own (`http_cache` in `web.json`): a site, optionally a path, and how long to keep its pages or never. They never keep answers with cookies, `private` or `no-store`. HTTPS and the traffic of the VPN are not cached. `--socks IP:PORT` sends them through a SOCKS5 proxy, such as `vpn4hound-cli phone.json --socks`.
 
 ## Network
 
@@ -123,9 +133,9 @@ A firewall with its own drop policy for forwarded traffic, such as firewalld, ca
 
 **Policy.** `policy.json` says what each device may reach: rules with `peers`, `dst`, `proto`, `ports`, `action` (`allow` or `drop`), `priority` and `state`, and a `default`. The highest priority wins. New rules apply to new flows; `terminate: true` also cuts current ones. An invalid file never replaces the active policy.
 
-**DNS.** A resolver inside the VPN, on by default and configured in `dns.json`: names for each device (`phone.vpn4hound.internal`), own records, rules by domain and several upstreams. Names are not logged. Profiles use it unless they or `client_dns` choose another.
+**DNS.** A resolver inside the VPN, on by default and configured in `dns.json`: names for each device (`phone.vpn4hound.internal`), own records, rules by domain and several upstreams. Names are not logged; the **DNS** view reads them from the packet capture. Profiles use it unless they or `client_dns` choose another.
 
-**DNS cache and block lists.** `cache` in `dns.json` sets its size and TTLs (`size`, `min_ttl`, `max_ttl`, `negative_ttl`); `dns flush` or the panel (node 04) empties it. `blocklists` names lists of domains to answer with NXDOMAIN: `{"id": "malware", "url": "https://…", "category": "malware"}` or `{"id": "own", "file": "/path"}`, optionally only for some `devices`. Hosts files, plain domain lists and `||domain^` lines are read, and a listed domain blocks its subdomains. `dns update` (or **Download** in the panel) fetches them over HTTPS; the server loads them in the background. An `allow` rule is an exception. Malware and phishing lists raise a security alert when a device asks for a listed name. `"enforce": true` drops DNS (53) and DNS over TLS (853) to any other resolver, so the lists cannot be skipped; DNS over HTTPS cannot be told apart from other HTTPS. A device on this same computer may still reach the upstreams of `dns.json`, because it carries the questions of the server itself.
+**DNS cache and block lists.** `cache` in `dns.json` sets its size and TTLs (`size`, `min_ttl`, `max_ttl`, `negative_ttl`); `dns flush` or the panel (node 04, or **DNS → Cache**, which also shows its answers and forgets one) empties it. While that page is open the server writes the answers to a private file in `/run/vpn4hound`, which it deletes a minute later. `blocklists` names lists of domains to answer with NXDOMAIN: `{"id": "malware", "url": "https://…", "category": "malware"}` or `{"id": "own", "file": "/path"}`, optionally only for some `devices`. Hosts files, plain domain lists and `||domain^` lines are read, and a listed domain blocks its subdomains. `dns update` (or **Download** in the panel) fetches them over HTTPS; the server loads them in the background. An `allow` rule is an exception. Malware and phishing lists raise a security alert when a device asks for a listed name. `"enforce": true` drops DNS (53) and DNS over TLS (853) to any other resolver, so the lists cannot be skipped; DNS over HTTPS cannot be told apart from other HTTPS. A device on this same computer may still reach the upstreams of `dns.json`, because it carries the questions of the server itself.
 
 **Security: rate limits, detection and responses.** `security.json` (node 16, or `changes prepare security.json`) is applied by the server within 3 s:
 

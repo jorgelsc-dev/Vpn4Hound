@@ -115,6 +115,18 @@ pub fn list(path: &Path, kind: Kind) -> Json {
     }
 }
 
+/// The latest rows since `since` with their headers, newest first.
+pub fn heads(path: &Path, kind: Kind, since: f64, most: i64) -> Vec<Json> {
+    let sql = format!("SELECT id, meta FROM {} WHERE time >= ? ORDER BY id DESC LIMIT ?", kind.table());
+    let found = if path.is_file() { db::read(path, Duration::from_secs(2)).and_then(|mut db| db.execute(&sql, &params![since, most])).ok() } else { None };
+    let head = |row: &Row| {
+        let mut head = parse(row.at(1));
+        head.set("id", row.at(0).and_then(Value::as_i64).unwrap_or(0));
+        head
+    };
+    found.map(|found| found.rows.iter().map(head).collect()).unwrap_or_default()
+}
+
 /// Stored rows, or `None` without a usable database.
 pub fn count(path: &Path, kind: Kind) -> Option<i64> {
     let mut db = db::read(path, Duration::from_secs(2)).ok()?;

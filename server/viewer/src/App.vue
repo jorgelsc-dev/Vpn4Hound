@@ -1,12 +1,18 @@
 <script setup>
 import { computed, onMounted, onUnmounted } from 'vue';
-import { mdiGraphOutline, mdiLogout, mdiTable } from '@mdi/js';
+import { mdiChartAreaspline, mdiDnsOutline, mdiGraphOutline, mdiLockOutline, mdiLogout, mdiShapeOutline, mdiTable, mdiWeb } from '@mdi/js';
 import { api, live, notify, running, startPolling, stopPolling, toast, view } from './store.js';
 import MapView from './MapView.vue';
 import TrafficView from './TrafficView.vue';
+import LiveView from './LiveView.vue';
+import DnsView from './DnsView.vue';
+import HttpView from './HttpView.vue';
+import TlsView from './TlsView.vue';
+import ProtocolsView from './ProtocolsView.vue';
 import TrafficHealth from './TrafficHealth.vue';
 import UpdateControl from './UpdateControl.vue';
 
+const PROTOCOLS = {live: LiveView, dns: DnsView, http: HttpView, tls: TlsView, protocols: ProtocolsView};
 const logo = '/icon.svg'; // served by the server, not bundled
 const vpn = computed(() => live.state?.services?.vpn), mitm = computed(() => running('mitm'));
 const online = computed(() => (vpn.value?.peers || []).filter(peer => peer.online).length);
@@ -23,9 +29,14 @@ onUnmounted(stopPolling);
   <v-app class="v4h-app">
     <v-app-bar flat class="v4h-bar" height="56">
       <a class="v4h-brand" href="/" title="Vpn4Hound Server"><img class="v4h-logo" :src="logo" alt="" width="32" height="32"><span class="v4h-brand-text">V4H<span>SERVER</span></span></a>
-      <v-tabs v-model="view" color="primary" class="v4h-tabs" aria-label="Views">
+      <v-tabs v-model="view" color="primary" class="v4h-tabs" show-arrows aria-label="Views">
         <v-tab value="map" :prepend-icon="mdiGraphOutline">Map</v-tab>
         <v-tab value="traffic" :prepend-icon="mdiTable">Traffic</v-tab>
+        <v-tab value="live" :prepend-icon="mdiChartAreaspline">Live</v-tab>
+        <v-tab value="dns" :prepend-icon="mdiDnsOutline">DNS</v-tab>
+        <v-tab value="http" :prepend-icon="mdiWeb">HTTP</v-tab>
+        <v-tab value="tls" :prepend-icon="mdiLockOutline">TLS</v-tab>
+        <v-tab value="protocols" :prepend-icon="mdiShapeOutline">Protocols</v-tab>
       </v-tabs>
       <v-spacer />
       <div class="v4h-pills">
@@ -41,6 +52,7 @@ onUnmounted(stopPolling);
       <TrafficHealth />
       <MapView v-show="view === 'map'" />
       <TrafficView v-if="view === 'traffic'" />
+      <component :is="PROTOCOLS[view]" v-else-if="PROTOCOLS[view]" :key="view" />
     </v-main>
     <v-snackbar v-model="toast.show" :color="toast.color" timeout="6000" location="bottom start" multi-line>{{ toast.text }}<template #actions><v-btn variant="text" @click="toast.show = false">Close</v-btn></template></v-snackbar>
   </v-app>

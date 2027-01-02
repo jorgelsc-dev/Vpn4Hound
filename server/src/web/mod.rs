@@ -13,6 +13,7 @@ pub mod settings;
 pub mod tunnel;
 pub mod unit;
 pub mod update;
+pub mod views;
 
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
@@ -99,7 +100,7 @@ impl Panel {
     fn new(address: SocketAddrV4, proxy: SocketAddrV4, access: Access, overrides: Overrides, services: Services) -> Res<Arc<Panel>> {
         let ca = Arc::new(Ca::open(&ca::dir())?);
         let captures = Arc::new(Captures::new(int(&settings::load(), "request_limit", 0) as usize));
-        Ok(Arc::new(Panel {
+        let panel = Arc::new(Panel {
             address,
             access,
             gate: Gate::new(settings::interfaces(&settings::load())),
@@ -112,7 +113,9 @@ impl Panel {
             overrides: Mutex::new(overrides),
             editing: Mutex::default(),
             successor: Mutex::default(),
-        }))
+        });
+        panel.proxy.cache.configure(settings::http_cache());
+        Ok(panel)
     }
 
     /// Uses the saved settings from now on.
@@ -121,6 +124,7 @@ impl Panel {
         forget(&mut overrides);
         self.gate.set(settings::interfaces(&settings::load()));
         self.proxy.captures.resize(int(&settings::load(), "request_limit", 0) as usize);
+        self.proxy.cache.configure(settings::http_cache());
         self.proxy.configure(proxy_settings(&overrides)?);
         Ok(())
     }

@@ -130,6 +130,17 @@ fn type_code(name: &str) -> Option<u16> {
     })
 }
 
+fn type_name(code: u16) -> String {
+    let known = ["A", "CNAME", "PTR", "MX", "TXT", "AAAA", "SRV"].into_iter().find(|name| type_code(name) == Some(code));
+    let other = match code {
+        2 => Some("NS"),
+        6 => Some("SOA"),
+        HTTPS => Some("HTTPS"),
+        _ => None,
+    };
+    known.or(other).map_or_else(|| format!("TYPE{code}"), String::from)
+}
+
 #[derive(Clone, PartialEq)]
 struct Record {
     name: String,
@@ -502,8 +513,15 @@ pub struct Device {
 }
 
 type CacheKey = (String, u16, Option<SocketAddr>);
-/// Replies and when they stop being valid.
-type Cache = Bounded<CacheKey, (Instant, Vec<u8>)>;
+type Cache = Bounded<CacheKey, Kept>;
+
+/// A reply that is given again until it expires.
+struct Kept {
+    stored: Instant,
+    expires: Instant,
+    reply: Vec<u8>,
+    hits: i64,
+}
 
 const COUNTERS: [&str; 14] = [
     "queries", "local", "cacheHits", "upstream", "nxdomain", "servfail", "refused", "timeouts", "failovers", "rebindingBlocked", "formerr",
@@ -541,7 +559,7 @@ pub struct Resolver {
     generation: AtomicU64,
 }
 
-fn is_private(ip: IpAddr) -> bool {
+pub(crate) fn is_private(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => {
             let [a, b, ..] = ip.octets();
@@ -631,6 +649,32 @@ impl Resolver {
         shared.cache = Bounded::new(shared.zone.cache.size.max(1));
         self.count("cacheFlushes");
         count
+    }
+
+    /// Forgets the cached answers of `name` and of the names under it; returns how many.
+    pub fn forget(&self, name: &str) -> Res<usize> {
+        let name = normalize(name)?;
+        Ok(self.lock().cache.retain(|(cached, ..)| !in_zone(cached, &name)))
+    }
+
+    /// The answers that are valid now, the most used first. They are names that devices asked for: only for who asks to
+    /// see them, never for the status or the logs.
+    pub fn cached(&self, most: usize) -> Json {
+        let (shared, now) = (self.lock(), Instant::now());
+        let mut valid: Vec<(&CacheKey, &Kept)> = shared.cache.iter().filter(|(_, kept)| kept.expires > now).collect();
+        valid.sort_by(|(a, x), (b, y)| y.hits.cmp(&x.hits).then_with(|| y.stored.cmp(&x.stored)).then_with(|| a.cmp(b)));
+        let entries = valid.iter().take(most).map(|((name, kind, upstream), kept)| {
+            let answer = read_answer(&kept.reply);
+            let (rcode, values) = answer.map_or((SERVFAIL, vec![]), |answer| {
+                (answer.rcode, answer.targets.into_iter().chain(answer.addresses.iter().map(IpAddr::to_string)).take(16).map(Json::from).collect())
+            });
+            obj! {
+                "name" => name.as_str(), "type" => type_name(*kind), "answers" => values, "missing" => rcode == NXDOMAIN, "hits" => kept.hits,
+                "ttl" => (kept.expires - now).as_secs() as i64, "age" => (now - kept.stored).as_secs() as i64, "bytes" => kept.reply.len() as i64,
+                "upstream" => upstream.map(|upstream| upstream.to_string()),
+            }
+        });
+        obj! { "entries" => entries.collect::<Vec<_>>(), "total" => valid.len() as i64, "size" => shared.zone.cache.size as i64 }
     }
 
     /// Loads `sources` in a thread of its own; questions keep the previous lists until it ends.
@@ -753,10 +797,11 @@ impl Resolver {
 
     fn forward(&self, query: &Query, own_upstream: Option<SocketAddr>, cacheable: bool) -> Vec<u8> {
         let key = (query.name.clone(), query.kind, own_upstream);
-        let shared = self.lock();
-        if let Some((_, hit)) = shared.cache.get(&key).filter(|(expires, _)| cacheable && *expires > Instant::now()) {
+        let mut shared = self.lock();
+        if let Some(kept) = shared.cache.get_mut(&key).filter(|kept| cacheable && kept.expires > Instant::now()) {
             self.count("cacheHits");
-            return [&query.raw[..2], &hit[2..]].concat();
+            kept.hits += 1;
+            return [&query.raw[..2], &kept.reply[2..]].concat();
         }
         let upstreams = own_upstream.map_or_else(|| shared.zone.upstreams.clone(), |upstream| vec![upstream]);
         let (timeout, block_rebinding, suffix) = (shared.zone.timeout, shared.zone.block_rebinding, shared.zone.suffix.clone());
@@ -798,8 +843,8 @@ impl Resolver {
             if cacheable && !truncated && matches!(answer.rcode, NOERROR | NXDOMAIN) {
                 let limit = if answer.rcode == NOERROR { cache_policy.max_ttl } else { cache_policy.negative_ttl };
                 let ttl = answer.ttl.max(cache_policy.min_ttl).clamp(1, limit.max(1));
-                let expires = Instant::now() + Duration::from_secs(ttl.into());
-                self.lock().cache.insert(key, (expires, reply.clone()));
+                let stored = Instant::now();
+                self.lock().cache.insert(key, Kept { stored, expires: stored + Duration::from_secs(ttl.into()), reply: reply.clone(), hits: 0 });
             }
             return reply;
         }
@@ -1127,9 +1172,17 @@ mod tests {
         assert!(dns.take_hits().is_empty() && counter(&dns, "blocklisted") == 1);
         ask_as(&dns, "10.77.0.2", "good.evil.example", 1);
         assert_eq!((counter(&dns, "cacheHits"), public.seen.load(Ordering::SeqCst)), (1, 1));
-        assert_eq!(dns.flush(), 1);
+        let shown = dns.cached(10);
+        let entry = &items(&shown, "entries")[0];
+        assert_eq!((text(entry, "name"), text(entry, "type"), int(entry, "hits", 0), int(&shown, "total", 0)), ("good.evil.example", "A", 1, 1));
+        assert!(entry.get("answers").unwrap().dump().contains("93.184.216.") && (1..=3600).contains(&int(entry, "ttl", 0)), "{entry:?}");
+        assert!(!dns.status().dump().contains("good.evil.example"), "the status never has names");
+        assert!(dns.forget("bad name").is_err() && dns.forget("other.example") == Ok(0) && dns.forget("evil.example") == Ok(1));
         ask_as(&dns, "10.77.0.2", "good.evil.example", 1);
         assert_eq!(public.seen.load(Ordering::SeqCst), 2);
+        assert_eq!(dns.flush(), 1);
+        ask_as(&dns, "10.77.0.2", "good.evil.example", 1);
+        assert_eq!(public.seen.load(Ordering::SeqCst), 3);
         assert_eq!(ask_as(&dns, "10.77.0.2", "games.example", 1)[3] & 0xf, NXDOMAIN, "a list of one device blocks it");
         assert_eq!(ask_as(&dns, "10.77.0.3", "games.example", 1)[3] & 0xf, NOERROR, "and no other");
         for bad in [r#"{"enforce": "yes"}"#, r#"{"cache": {"min_ttl": 100, "max_ttl": 50}}"#, r#"{"cache": {"size": -1}}"#, r#"{"cache": {"other": 1}}"#] {

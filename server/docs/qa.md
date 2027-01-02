@@ -28,7 +28,9 @@
 | Changes of peers by several processes at once, and one panel CA | Unit `tunnel::config`, `panel_tls` |
 | Panel name, HTTPS record, local zones and DNS-SD catalog | Unit `tunnel::dns` |
 | Sniffer: decoders, signatures once per device, honeypot decoys answering and reporting, sniffer.json from the panel | Unit `sniffer`, `web::routes` |
-| Map and traffic health of the viewer | `npm test` in `server/viewer` |
+| Views by protocol: traffic by device and destination, DNS questions with their answers, TLS, messages, findings, permissions | Unit `capture::views`, `web::routes` |
+| Caches of the browser proxy: rules, what is never kept, variants, forgetting; cached DNS answers shown on request | Unit `web::cache`, `web::proxy`, `tunnel::dns`, `tunnel::server` |
+| Map, traffic health and arithmetic of the charts of the viewer | `npm test` in `server/viewer` |
 
 ## Not automated
 

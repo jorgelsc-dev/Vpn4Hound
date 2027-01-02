@@ -319,7 +319,7 @@ impl BrowserProxy {
         let url = format!("http://{site}{path}");
         // The cache holds pages that browsers of this computer saw, some of them of this computer itself.
         let is_cacheable = is_cacheable(method, headers) && !remote;
-        let mut kept = if is_cacheable { self.cache.get(&url) } else { None };
+        let mut kept = if is_cacheable { self.cache.get(&url, headers) } else { None };
         if let Some(entry) = kept.take_if(|entry| entry.is_fresh()) {
             self.send_cached(client, &url, headers, &entry, "HIT");
             return Ok(());
@@ -359,7 +359,7 @@ impl BrowserProxy {
             let is_complete = exchange.response.total == exchange.response.data.len() as u64 && text(&exchange.facts, "note").is_empty();
             if let Some((cache, url)) = keep.as_ref().filter(|_| is_complete) {
                 let status = exchange.facts.get("status").and_then(Json::as_i64).unwrap_or(0);
-                cache.put(url, status, &exchange.response_headers, &exchange.response.data);
+                cache.put(url, status, &exchange.request_headers, &exchange.response_headers, &exchange.response.data);
             }
             exchange.request.data.truncate(limit);
             exchange.response.data.truncate(limit);
@@ -378,7 +378,7 @@ impl BrowserProxy {
             };
             let (line, news) = parse_head(&answer[..answer.len() - 4])?;
             if line.split(' ').nth(1) == Some("304") {
-                let entry = self.cache.renew(&url, &entry, &news);
+                let entry = self.cache.renew(&url, &entry, headers, &news);
                 self.send_cached(client, &url, headers, &entry, "REVALIDATED");
                 return Ok(());
             }
@@ -604,6 +604,14 @@ mod tests {
             let again = ask(&bench, &request);
             assert!(again.contains(&format!("X-Vpn4Hound-Cache: {how}\r\n")) && again.ends_with("\r\n\r\npage"), "{again}");
         }
+        // A cache of the operator keeps what the site leaves open, also for pages that the panel fetches ahead.
+        let silent = site(None, |_| "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npage".into());
+        let plan = r#"{"rules": [{"name": "own", "host": "127.0.0.1", "action": "keep", "ttl": 60}]}"#;
+        bench.proxy.cache.configure(crate::web::cache::Plan::compile(&Json::parse(plan).unwrap()).unwrap());
+        let seen = bench.proxy.captures.list("").len();
+        bench.proxy.fetch(&format!("http://127.0.0.1:{silent}/own")).unwrap();
+        rows(&bench, seen + 1);
+        assert!(ask(&bench, &format!("GET http://127.0.0.1:{silent}/own HTTP/1.1\r\n\r\n")).contains("X-Vpn4Hound-Cache: HIT"));
     }
 
     #[test]
