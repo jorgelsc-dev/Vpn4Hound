@@ -1,7 +1,7 @@
 //! Who may use the panel: roles, sessions that can be revoked, limits on wrong credentials and an audit trail.
 //!
 //! The token printed at the start belongs to the administrator, who can invite others with a role. Root can also
-//! make one-time codes with `Vpn4HoundServer code` (see `codes`), which open an administrator session without the
+//! make one-time codes with `vpn4hound-server code` (see `codes`), which open an administrator session without the
 //! token. Sessions live in memory, so stopping the panel ends them all.
 
 use std::collections::{HashMap, VecDeque};

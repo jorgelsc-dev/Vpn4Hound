@@ -1,4 +1,4 @@
-//! One-time sign-in codes: `Vpn4HoundServer code` makes one, the panel that runs as a service accepts it once.
+//! One-time sign-in codes: `vpn4hound-server code` makes one, the panel that runs as a service accepts it once.
 //!
 //! Each code is a file in a directory only root can read, named by the SHA-256 of the code, with the time it
 //! expires. Taking a code deletes its file first, so two browsers can never both use it. The panel also writes
@@ -79,7 +79,7 @@ fn panel_file() -> PathBuf {
 pub fn announce(host: &str, port: u16) {
     let state = obj! { "pid" => i64::from(std::process::id()), "host" => host, "port" => i64::from(port), "started" => unix_now() };
     if let Err(error) = write_private(&panel_file(), state.dump().as_bytes()) {
-        eprintln!("Cannot write {}: {error}. Vpn4HoundServer code will not find this panel.", panel_file().display());
+        eprintln!("Cannot write {}: {error}. vpn4hound-server code will not find this panel.", panel_file().display());
     }
 }
 

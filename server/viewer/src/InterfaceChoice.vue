@@ -6,7 +6,7 @@ import { act, live } from './store.js';
 const props = defineProps({service: String});
 const SPEC = {
   panel: {title: 'Interfaces of this panel', path: '/api/manage/web', field: 'interfaces',
-    note: 'The interface you use now cannot be removed from here. From another device, sign in with the one-time link of Vpn4HoundServer code. Plain HTTP: allow only networks you trust.'},
+    note: 'The interface you use now cannot be removed from here. From another device, sign in with the one-time link of vpn4hound-server code. Plain HTTP: allow only networks you trust.'},
   proxy: {title: 'Interfaces of the browser proxy', path: '/api/manage/web', field: 'proxy_interfaces',
     note: 'No password: anyone on a chosen network may browse through it, and what they browse is captured here. Other computers cannot reach this one through it, nor use its cache.'},
   vpn: {title: 'Interfaces of the VPN listener', path: '/api/manage/server', field: 'interfaces',

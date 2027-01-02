@@ -207,7 +207,7 @@ impl Services {
         self.start(service)?;
         Ok(match service {
             Service::Vpn if action == "restart" => "Server restarted. Start MITM again when it is ready.",
-            Service::Vpn => "Server started. Connect from Vpn4HoundCli.",
+            Service::Vpn => "Server started. Connect from vpn4hound-cli.",
             Service::Mitm if mitm::has_scope(&mitm::settings_path()) => "MITM started with the saved domains. The clients must trust the public CA.",
             Service::Mitm => "MITM started, but no domain is chosen, so HTTPS stays encrypted. Choose domains in the settings and restart MITM.",
         }

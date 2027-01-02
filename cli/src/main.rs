@@ -11,7 +11,7 @@ use vpn4hound_common::{process, updates, VERSION};
 const PACKAGE: updates::Package = updates::Package { name: "vpn4hound-cli", executable: "Vpn4HoundCli" };
 
 const USAGE: &str = "\
-usage: Vpn4HoundCli [options] [peer]
+usage: vpn4hound-cli [options] [peer]
 
 Connect with a peer JSON file or URL. IPv4-only profiles block IPv6; dual-stack
 profiles need a compatible server gateway.
@@ -123,10 +123,10 @@ fn update(check_only: bool) -> Result<(), String> {
     let status = updates::check(PACKAGE, Duration::from_secs(5)).map_err(|e| format!("Update check failed: {e}"))?;
     let latest = &status.release.version;
     if !status.available {
-        println!("Vpn4HoundCli {VERSION}: nothing to update (latest release {latest}). {}", status.reason);
+        println!("vpn4hound-cli {VERSION}: nothing to update (latest release {latest}). {}", status.reason);
         return Ok(());
     }
-    println!("Vpn4HoundCli {latest} is available (installed {VERSION}): {}", status.release.url);
+    println!("vpn4hound-cli {latest} is available (installed {VERSION}): {}", status.release.url);
     if check_only {
         return Ok(());
     }
@@ -148,7 +148,7 @@ fn trust_panel(source: Option<String>, remove: bool, system_only: bool) -> Resul
     let source = source.or_else(ask_peer).filter(|source| !source.is_empty()).ok_or("Give the peer profile of this server.")?;
     let source = if config::is_url(&source) { source } else { config::absolute(&source) };
     let profile = config::load(&source)?;
-    let panel = profile.panel.ok_or("This profile does not name a panel: download it again from the server (Vpn4HoundServer show-peer).")?;
+    let panel = profile.panel.ok_or("This profile does not name a panel: download it again from the server (vpn4hound-server show-peer).")?;
     if process::is_root() {
         println!("{}", trust::system(&panel.ca, remove)?);
         if !system_only {
@@ -183,8 +183,8 @@ fn notice() {
     }
     if let Ok(status) = updates::check(PACKAGE, Duration::from_secs(3)) {
         if status.available {
-            let hint = if status.installable { "sudo Vpn4HoundCli --update" } else { &status.release.url };
-            eprintln!("Update available: Vpn4HoundCli {} (installed {VERSION}): {hint}", status.release.version);
+            let hint = if status.installable { "sudo vpn4hound-cli --update" } else { &status.release.url };
+            eprintln!("Update available: vpn4hound-cli {} (installed {VERSION}): {hint}", status.release.version);
         }
     }
 }
@@ -246,7 +246,7 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         Ok(())
     } else if args.version {
-        println!("Vpn4HoundCli {VERSION}");
+        println!("vpn4hound-cli {VERSION}");
         Ok(())
     } else if args.update || args.check_update {
         update(args.check_update)

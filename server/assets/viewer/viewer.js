@@ -25373,7 +25373,7 @@ function LP({ state: e, diag: t, inspection: n, error: r }, i = Date.now()) {
 		note: c ? c.message : p ? "Client rejected TLS; check CA trust, pinning and client certificate requirements" : d?.all_domains || d?.domains?.length ? m ? "Completed decrypted TLS observed; incompatible protocols can remain encrypted" : "Scope configured; successful TLS inspection has not been observed" : "Empty TLS scope: HTTPS passes encrypted"
 	});
 	let h, g;
-	return r ? (h = "Control API unavailable: " + r, g = "12") : e?.initialized ? o ? a.status === "error" || a.status === "warn" ? (h = a.metric, g = "06") : l ? (h = l.message, g = "02") : c ? (h = c.message, g = "05") : u[3].status === "on" ? t.server.rx ? u[4].status === "on" ? (h = "Client traffic, network replies, capture and compatible TLS inspection observed.", g = "12") : (h = "Tunnel traffic and capture are separate from HTTPS decryption. " + u[4].note + ".", g = "05") : (h = "Listener ready. Connect Vpn4HoundCli and generate traffic on that client.", g = "02") : (h = u[3].note, g = "09") : (h = "No current server heartbeat. This view may contain retained history; start/check the listener.", g = "03") : (h = e ? "Initialize the server, start its listener, then connect Vpn4HoundCli on the client." : "Connecting to server controls…", g = "14"), {
+	return r ? (h = "Control API unavailable: " + r, g = "12") : e?.initialized ? o ? a.status === "error" || a.status === "warn" ? (h = a.metric, g = "06") : l ? (h = l.message, g = "02") : c ? (h = c.message, g = "05") : u[3].status === "on" ? t.server.rx ? u[4].status === "on" ? (h = "Client traffic, network replies, capture and compatible TLS inspection observed.", g = "12") : (h = "Tunnel traffic and capture are separate from HTTPS decryption. " + u[4].note + ".", g = "05") : (h = "Listener ready. Connect vpn4hound-cli and generate traffic on that client.", g = "02") : (h = u[3].note, g = "09") : (h = "No current server heartbeat. This view may contain retained history; start/check the listener.", g = "03") : (h = e ? "Initialize the server, start its listener, then connect vpn4hound-cli on the client." : "Connecting to server controls…", g = "14"), {
 		stages: u,
 		message: h,
 		node: g
@@ -25448,7 +25448,7 @@ var RP = 1920, zP = [
 	},
 	{
 		id: "02",
-		title: "Vpn4HoundCli",
+		title: "vpn4hound-cli",
 		sub: "Full IPv4 TUN · IPv6 blocked",
 		icon: _D,
 		layer: 1,
@@ -26976,7 +26976,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					size: "x-small",
 					variant: "text",
 					href: "/api/manage/diagnostics",
-					download: "Vpn4HoundServer-diagnostics.json"
+					download: "vpn4hound-server-diagnostics.json"
 				}, {
 					default: R(() => [...s[3] ||= [q("Download report", -1)]]),
 					_: 1
@@ -27146,7 +27146,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 			]);
 		};
 	}
-}, oI = { class: "v4h-panel" }, sI = "# System store and curl\nsudo cp Vpn4HoundServer-ca.pem /usr/local/share/ca-certificates/vpn4hound.crt && sudo update-ca-certificates\n\n# Chrome / Chromium (NSS, needs libnss3-tools)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i Vpn4HoundServer-ca.pem -d sql:$HOME/.pki/nssdb\n\n# Firefox (replace <profile>)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i Vpn4HoundServer-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>\n\n# Node.js tools such as Claude Code (no system store needed)\nexport NODE_EXTRA_CA_CERTS=$HOME/Vpn4HoundServer-ca.pem\n\n# One-off check\ncurl --cacert Vpn4HoundServer-ca.pem https://example.com", cI = {
+}, oI = { class: "v4h-panel" }, sI = "# System store and curl\nsudo cp vpn4hound-server-ca.pem /usr/local/share/ca-certificates/vpn4hound.crt && sudo update-ca-certificates\n\n# Chrome / Chromium (NSS, needs libnss3-tools)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i vpn4hound-server-ca.pem -d sql:$HOME/.pki/nssdb\n\n# Firefox (replace <profile>)\ncertutil -A -n Vpn4Hound -t \"C,,\" -i vpn4hound-server-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>\n\n# Node.js tools such as Claude Code (no system store needed)\nexport NODE_EXTRA_CA_CERTS=$HOME/vpn4hound-server-ca.pem\n\n# One-off check\ncurl --cacert vpn4hound-server-ca.pem https://example.com", cI = {
 	__name: "CaPanel",
 	setup(e) {
 		let t = X(() => Object.entries(cO.inspection?.coverage?.clientTlsRejected || {}));
@@ -27157,7 +27157,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				K(r, {
 					color: "primary",
 					href: "/ca.pem",
-					download: "Vpn4HoundServer-ca.pem"
+					download: "vpn4hound-server-ca.pem"
 				}, {
 					default: R(() => [...n[0] ||= [q("Download public CA", -1)]]),
 					_: 1
@@ -27655,7 +27655,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...u[17] ||= [q("Restore", -1)]]),
 					_: 1
 				}, 8, ["loading", "onClick"])])], 64))), 128))]),
-				u[18] ||= G("p", { class: "v4h-muted v4h-note" }, "Without the panel: Vpn4HoundServer snapshots list | restore ID. The CA and the TLS key log are never snapshotted.", -1)
+				u[18] ||= G("p", { class: "v4h-muted v4h-note" }, "Without the panel: vpn4hound-server snapshots list | restore ID. The CA and the TLS key log are never snapshotted.", -1)
 			], 64)) : e.kind === "sessions" ? (H(), U(V, { key: 3 }, [
 				G("div", NI, [K(S, {
 					modelValue: o.value,
@@ -27695,7 +27695,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					default: R(() => [...u[21] ||= [q("Revoke", -1)]]),
 					_: 1
 				}, 8, ["onClick"]))])], 64))), 128))]),
-				u[22] ||= G("p", { class: "v4h-muted v4h-note" }, "operator: telemetry, evidence, start/stop · analyst: telemetry, evidence · auditor: telemetry, audit log. Optional MFA: set VPN4HOUND_MFA_SECRET before launching. Root can open an admin session with the one-time link of Vpn4HoundServer code.", -1)
+				u[22] ||= G("p", { class: "v4h-muted v4h-note" }, "operator: telemetry, evidence, start/stop · analyst: telemetry, evidence · auditor: telemetry, audit log. Optional MFA: set VPN4HOUND_MFA_SECRET before launching. Root can open an admin session with the one-time link of vpn4hound-server code.", -1)
 			], 64)) : e.kind === "audit" ? (H(), U("pre", II, M((r.value?.events || []).slice().reverse().map((e) => `${e.ts}  ${e.role || "-"}  ${e.result}  ${e.action}${e.reason ? "  " + e.reason : ""}`).join("\n") || "No audit events."), 1)) : e.kind === "ca" ? (H(), U(V, { key: 5 }, [
 				G("pre", LI, M(r.value ? JSON.stringify(r.value, null, 2) : "Loading…"), 1),
 				G("div", RI, [
@@ -27708,7 +27708,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					}, 8, ["loading"]),
 					K(f, {
 						href: "/ca-next.pem",
-						download: "Vpn4HoundServer-ca-next.pem"
+						download: "vpn4hound-server-ca-next.pem"
 					}, {
 						default: R(() => [...u[24] ||= [q("Download next CA", -1)]]),
 						_: 1
@@ -28921,7 +28921,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				title: "Interfaces of this panel",
 				path: "/api/manage/web",
 				field: "interfaces",
-				note: "The interface you use now cannot be removed from here. From another device, sign in with the one-time link of Vpn4HoundServer code. Plain HTTP: allow only networks you trust."
+				note: "The interface you use now cannot be removed from here. From another device, sign in with the one-time link of vpn4hound-server code. Plain HTTP: allow only networks you trust."
 			},
 			proxy: {
 				title: "Interfaces of the browser proxy",
@@ -29180,7 +29180,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							_: 1
 						}, 8, ["disabled", "onClick"])
 					]),
-					G("p", ZR, M(t.name === "vpn" ? "Accepts Vpn4HoundCli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
+					G("p", ZR, M(t.name === "vpn" ? "Accepts vpn4hound-cli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here." : "Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope."), 1)
 				])) : t.t === "info" ? (H(), U("section", QR, [G("div", $R, [G("h3", null, M(t.title), 1)]), G("dl", ez, [(H(!0), U(V, null, ma(t.rows(n.value), ([e, t]) => (H(), U(V, { key: e }, [G("dt", null, M(e), 1), G("dd", null, M(t), 1)], 64))), 128))])])) : t.t === "peerstatus" ? (H(), U("section", tz, [
 					l[8] ||= G("div", { class: "v4h-panel-head" }, [G("h3", null, "Connected peers")], -1),
 					F(cO).state?.services?.vpn?.peers?.length ? J("", !0) : (H(), U("p", nz, "No peer connection status yet. Start the listener and connect a client.")),
@@ -31186,7 +31186,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 							G("a", {
 								class: "v4h-brand",
 								href: "/",
-								title: "Vpn4HoundServer"
+								title: "Vpn4Hound Server"
 							}, [G("img", {
 								class: "v4h-logo",
 								src: $B,

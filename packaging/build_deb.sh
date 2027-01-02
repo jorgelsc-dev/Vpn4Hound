@@ -16,7 +16,7 @@ case "$component" in
           recommends="sudo"
           summary="Vpn4Hound VPN server, traffic inspection and web control panel"
           details=" Isolated post-quantum (X25519 + ML-KEM-768) UDP VPN server with capture,
- inspection and a loopback web control panel. Run Vpn4HoundServer (or the
+ inspection and a loopback web control panel. Run vpn4hound-server (or the
  desktop launcher): it asks for sudo and prints the panel URL." ;;
   cli)    pkg=vpn4hound-cli exe=Vpn4HoundCli
           extra=""
@@ -36,12 +36,10 @@ mkdir -p "$work/pkg/usr/bin" "$work/pkg/DEBIAN" "$work/pkg/usr/share/doc/$pkg"
 # The shared target directory only caches dependencies; the sources come from HEAD.
 (cd "$work" && VPN4HOUND_VERSION=$version CARGO_TARGET_DIR="$root/target/deb" cargo build --quiet --locked --release -p "$pkg")
 install -m0755 "$root/target/deb/release/$exe" "$work/pkg/usr/bin/$exe"
-programs=("$exe")
-if [[ "$component" == server ]]; then   # the same program, by the name of the package
-  ln -s "$exe" "$work/pkg/usr/bin/$pkg"
-  programs+=("$pkg")
-fi
-[[ "$("$work/pkg/usr/bin/$exe" --version)" == "$exe $version" ]]
+# The command has the name of the package; the file keeps its old name for the units and panels already installed.
+ln -s "$exe" "$work/pkg/usr/bin/$pkg"
+programs=("$exe" "$pkg")
+[[ "$("$work/pkg/usr/bin/$exe" --version)" == "$pkg $version" ]]
 # Weak symbols are optional: the program works without them.
 glibc=$(objdump -T "$work/pkg/usr/bin/$exe" | awk '$2 != "w"' | grep -oE 'GLIBC_[0-9.]+' | cut -d_ -f2 | sort -uV | tail -1)
 depends="libc6 (>= $glibc), libgcc-s1, ca-certificates$extra"

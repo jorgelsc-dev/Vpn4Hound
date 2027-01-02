@@ -36,7 +36,7 @@ const storageRows = ({diag}) => {
 export const NODES = [
   {id: '01', title: 'Apps / browser', sub: 'Normal system applications', icon: mdiLaptop, layer: 1, host: 'client', x: 110, y: 215,
     panels: [{t: 'info', title: 'Client side', rows: ({state}) => [['Role', 'Runs on the client PC'], ['Tunnel peers online', peersOnline(state)], ['Proxy (optional)', state ? `${state.web.proxyHost}:${state.web.proxyPort}` : '—']]}, {t: 'ca'}]},
-  {id: '02', title: 'Vpn4HoundCli', sub: 'Full IPv4 TUN · IPv6 blocked', icon: mdiConsole, layer: 1, host: 'client', x: 390, y: 215,
+  {id: '02', title: 'vpn4hound-cli', sub: 'Full IPv4 TUN · IPv6 blocked', icon: mdiConsole, layer: 1, host: 'client', x: 390, y: 215,
     panels: [{t: 'peers'}, {t: 'form', group: 'server', fields: ['client_dns'], title: 'Default client DNS'}]},
   {id: '03', title: 'VPN UDP listener', sub: 'Authenticates and opens the tunnel', icon: mdiServerNetwork, layer: 1, host: 'server', x: 670, y: 215,
     panels: [{t: 'service', name: 'vpn'}, {t: 'form', group: 'server', fields: ['listen', 'subnet'], title: 'Listener'}, {t: 'interfaces', service: 'vpn'}, {t: 'form', group: 'isolation', fields: ['isolate'], title: 'Reach of the devices'}, {t: 'peerstatus'}, {t: 'doc', kind: 'policy'}, {t: 'ops', kind: 'changes'}]},

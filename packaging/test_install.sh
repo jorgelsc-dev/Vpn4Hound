@@ -11,12 +11,13 @@ for image in "${images[@]}"; do
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null
     apt-get install -y -qq /dist/vpn4hound-cli_*_$(dpkg --print-architecture).deb /dist/vpn4hound-server_*_$(dpkg --print-architecture).deb >/dev/null
-    Vpn4HoundCli --version
-    Vpn4HoundServer --version
-    test -z "$(Vpn4HoundServer --version 2>&1 >/dev/null)"   # the loader has nothing to complain about
+    vpn4hound-cli --version
+    vpn4hound-server --version
+    Vpn4HoundServer --version >/dev/null && Vpn4HoundCli --version >/dev/null   # the old names still work
+    test -z "$(vpn4hound-server --version 2>&1 >/dev/null)"   # the loader has nothing to complain about
     ls /usr/lib/*/libsqlite3.so.0 >/dev/null                 # loaded at run time by the capture
     test -f /usr/lib/systemd/system/vpn4hound-server.service -a -f /usr/lib/systemd/system/vpn4hound-web.service -a -f /usr/lib/systemd/system/vpn4hound-mitm.service -a -f /usr/lib/systemd/system/vpn4hound-cli@.service
-    Vpn4HoundServer list-peers 2>&1 | grep -q init   # runs, and says what is missing
+    vpn4hound-server list 2>&1 | grep -q "vpn4hound-server init"   # runs, and says what is missing
     vpn4hound-server init >/dev/null
     vpn4hound-server add phone 192.0.2.1:51821 >/dev/null 2>&1
     vpn4hound-server list | grep -q phone
@@ -29,7 +30,7 @@ for image in "${images[@]}"; do
     dpkg-reconfigure vpn4hound-server
     test "$(ls /opt/vpn4hound-server)" = desktop-launch
     apt-get purge -y -qq vpn4hound-cli vpn4hound-server >/dev/null
-    test ! -e /opt/vpn4hound-cli -a ! -e /opt/vpn4hound-server -a ! -e /usr/bin/Vpn4HoundCli -a ! -e /usr/bin/Vpn4HoundServer -a ! -L /usr/bin/vpn4hound-server
+    test ! -e /opt/vpn4hound-cli -a ! -e /opt/vpn4hound-server -a ! -e /usr/bin/Vpn4HoundCli -a ! -e /usr/bin/Vpn4HoundServer -a ! -L /usr/bin/vpn4hound-server -a ! -L /usr/bin/vpn4hound-cli
     echo "install/run/purge ok"
   '
 done

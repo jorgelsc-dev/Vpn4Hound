@@ -1,6 +1,6 @@
 [package]
 name = "vpn4hound-cli"
-description = "Independent full-tunnel client for Vpn4HoundServer"
+description = "Independent full-tunnel client for vpn4hound-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -35,7 +35,7 @@
 - Reconnection after Wi-Fi changes and suspend, on real hardware.
 - MTU across real networks and DNS leaks on the real Internet.
 - IPv6 in the end-to-end test.
-- The systemd services on a computer that really starts (also `Vpn4HoundServer enable|start|stop|disable`), and forwarding shared with Docker.
+- The systemd services on a computer that really starts (also `vpn4hound-server enable|start|stop|disable`), and forwarding shared with Docker.
 - Thresholds of the detectors against real traffic: games, torrents or polling apps may look like scans or beaconing. Start with the response off.
 - Downloading real block lists (their servers must speak TLS 1.3).
 - The panel in the tunnel and the honeypot with a real client and browser; mDNS browsing on a real home network.

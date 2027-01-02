@@ -25,7 +25,7 @@ const levelColor = {ok: 'success', warning: 'warning', error: 'error', info: 'in
 
 <template>
   <section v-if="mode === 'checks'" class="v4h-panel">
-    <div class="v4h-panel-head"><h3>Traffic path checks</h3><v-btn size="x-small" variant="text" href="/api/manage/diagnostics" download="Vpn4HoundServer-diagnostics.json">Download report</v-btn></div>
+    <div class="v4h-panel-head"><h3>Traffic path checks</h3><v-btn size="x-small" variant="text" href="/api/manage/diagnostics" download="vpn4hound-server-diagnostics.json">Download report</v-btn></div>
     <p v-if="!live.diag" class="v4h-muted">Loading diagnostics…</p>
     <div v-for="check in live.diag?.checks" :key="check.code" class="v4h-check"><v-chip size="x-small" :color="levelColor[check.level]" variant="tonal">{{ check.level }}</v-chip><span>{{ check.message }}</span></div>
   </section>

@@ -1,4 +1,4 @@
-# Not enabled by default. After `Vpn4HoundServer init`: sudo systemctl enable --now vpn4hound-server
+# Not enabled by default. After `vpn4hound-server init`: sudo systemctl enable --now vpn4hound-server
 [Unit]
 Description=Vpn4Hound VPN server
 Documentation=https://github.com/jorgelsc-dev/vpn4hound

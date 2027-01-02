@@ -1,4 +1,4 @@
-//! Code shared by `Vpn4HoundCli` and `Vpn4HoundServer`: wire protocol, control envelopes,
+//! Code shared by `vpn4hound-cli` and `vpn4hound-server`: wire protocol, control envelopes,
 //! rtnetlink, address checks, HTTPS downloads and self-update.
 
 pub mod contracts;

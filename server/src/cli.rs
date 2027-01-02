@@ -1,4 +1,4 @@
-//! Commands of `Vpn4HoundServer`. Without one it runs the control panel.
+//! Commands of `vpn4hound-server`. Without one it runs the control panel.
 
 use std::ffi::CString;
 use std::io::ErrorKind;
@@ -138,7 +138,7 @@ fn parse(usage: &str, arguments: &[String]) -> Res<Given> {
 }
 
 fn usage() -> String {
-    let mut text = String::from("usage: Vpn4HoundServer [command]\n\nWithout a command it starts the control panel and prints its address. The client is Vpn4HoundCli.\n\ncommands:\n");
+    let mut text = String::from("usage: vpn4hound-server [command]\n\nWithout a command it starts the control panel and prints its address. The client is vpn4hound-cli.\n\ncommands:\n");
     for command in COMMANDS {
         text += &format!("  {:<17} {}\n", command.name, command.help);
     }
@@ -148,7 +148,7 @@ fn usage() -> String {
 /// Runs one command in this process; the assistant uses it too.
 pub fn run(name: &str, arguments: &[String]) -> Res<()> {
     let name = full_name(name);
-    let command = COMMANDS.iter().find(|command| command.name == name).ok_or_else(|| format!("Unknown command {name:?}. See Vpn4HoundServer --help."))?;
+    let command = COMMANDS.iter().find(|command| command.name == name).ok_or_else(|| format!("Unknown command {name:?}. See vpn4hound-server --help."))?;
     (command.run)(&parse(command.usage, arguments)?)
 }
 
@@ -200,7 +200,7 @@ pub fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if first == "--version" {
-        println!("Vpn4HoundServer {VERSION}");
+        println!("vpn4hound-server {VERSION}");
         return ExitCode::SUCCESS;
     }
     if first.is_empty() || first.starts_with('-') {
@@ -208,7 +208,7 @@ pub fn main() -> ExitCode {
     }
     let (name, rest) = (arguments[0].clone(), &arguments[1..]);
     if let Some(command) = COMMANDS.iter().find(|command| command.name == full_name(&name)).filter(|_| rest.iter().any(is_help)) {
-        println!("usage: Vpn4HoundServer {name} {}\n\n{}", command.usage, command.help);
+        println!("usage: vpn4hound-server {name} {}\n\n{}", command.usage, command.help);
         return ExitCode::SUCCESS;
     }
     let is_service = matches!(name.as_str(), "up" | "web" | "watchdog") || name == "mitm" && rest.first().is_some_and(|action| action == "run");
@@ -250,7 +250,7 @@ fn run_panel(given: &Given) -> Res<()> {
 }
 
 fn sign_in_code(given: &Given) -> Res<()> {
-    let panel = codes::running().ok_or("The Web Manager is not running. Start it with: Vpn4HoundServer start")?;
+    let panel = codes::running().ok_or("The Web Manager is not running. Start it with: vpn4hound-server start")?;
     let port = u16::try_from(int(&panel, "port", 0)).map_err(|_| "The Web Manager did not say its port.")?;
     let minutes = given.number("--minutes")?.unwrap_or(codes::DEFAULT_MINUTES);
     let code = codes::create(minutes)?;
@@ -338,7 +338,7 @@ fn list_peers(given: &Given) -> Res<()> {
     let state = if live_status().is_some() { "running" } else { "stopped; start it with: systemctl enable --now vpn4hound-server" };
     println!("VPN: UDP {} ({state})\n", text(&config::load()?, "listen"));
     if peers.is_empty() {
-        println!("No devices yet. Add one with: Vpn4HoundServer add phone ADDRESS:PORT");
+        println!("No devices yet. Add one with: vpn4hound-server add phone ADDRESS:PORT");
     }
     for peer in peers {
         let row = format!("{:<20} {:<15} {}", text(&peer, "name"), text(&peer, "ip"), if flag(&peer, "revoked") { "revoked" } else { "" });
@@ -551,7 +551,7 @@ fn run_evidence(given: &Given) -> Res<()> {
 
 fn status() -> Res<()> {
     if !status_path().exists() {
-        return Err("The server is not running. Start it with: sudo Vpn4HoundServer up".into());
+        return Err("The server is not running. Start it with: sudo vpn4hound-server up".into());
     }
     let status = read_json(&status_path())?;
     let age = unix_now() - num(&status, "updated");
@@ -570,7 +570,7 @@ fn ask_server(action: &str, fields: Json) -> Res<()> {
         return Err("The VPN server is not running.".into());
     }
     commands::send(action, fields)?;
-    println!("Sent: the server applies it within 3 s (see Vpn4HoundServer security show).");
+    println!("Sent: the server applies it within 3 s (see vpn4hound-server security show).");
     Ok(())
 }
 
@@ -585,7 +585,7 @@ fn run_analyst(given: &Given) -> Res<()> {
                 return print_json(&wsbuilder::obj! { "document" => analyst::document(), "valid" => settings.is_ok() });
             }
             match settings {
-                Ok(settings) if settings.model.as_os_str().is_empty() => println!("No model. Choose one: Vpn4HoundServer analyst model /path/model.gguf"),
+                Ok(settings) if settings.model.as_os_str().is_empty() => println!("No model. Choose one: vpn4hound-server analyst model /path/model.gguf"),
                 Ok(settings) => println!(
                     "Model {} ({}), context {} tokens, answers up to {} tokens{}",
                     settings.model.display(), if analyst::is_model_file(&settings.model) { "found" } else { "missing" },
@@ -795,7 +795,7 @@ fn run_diagnostics(given: &Given) -> Res<()> {
     for check in items(&report, "checks") {
         println!("[{}] {}", text(check, "level").to_uppercase(), text(check, "message"));
     }
-    println!("Recent events: Vpn4HoundServer logs --follow");
+    println!("Recent events: vpn4hound-server logs --follow");
     Ok(())
 }
 
