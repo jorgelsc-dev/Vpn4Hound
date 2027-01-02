@@ -26921,7 +26921,7 @@ function gI(e) {
 	}
 	return n.join("\n");
 }
-var _I = 262144;
+var _I = 131072;
 function vI(e, t = _I) {
 	let n = [], r = "";
 	for (let i of e.split(/\r?\n/)) !i || i.startsWith("#") || i.length > t || (r.length + i.length + 1 > t && (n.push(r), r = ""), r += i + "\n");
@@ -28931,19 +28931,19 @@ var yI = { class: "v4h-panel" }, bI = { class: "v4h-panel-head" }, xI = { class:
 	key: 1,
 	class: "v4h-muted"
 }, WR = { class: "v4h-actions" }, GR = {
-	key: 3,
+	key: 4,
 	class: "v4h-muted"
 }, KR = {
-	key: 4,
+	key: 5,
 	class: "v4h-kv"
 }, qR = { class: "v4h-mono" }, JR = { class: "v4h-mono" }, YR = { class: "v4h-panel-head" }, XR = {
-	key: 5,
-	class: "v4h-muted"
-}, ZR = {
 	key: 6,
 	class: "v4h-muted"
-}, QR = {
+}, ZR = {
 	key: 7,
+	class: "v4h-muted"
+}, QR = {
+	key: 8,
 	class: "v4h-kv"
 }, $R = { class: "v4h-mono" }, ez = { class: "v4h-muted v4h-note" }, tz = {
 	__name: "PrivatePanel",
@@ -28962,9 +28962,9 @@ var yI = { class: "v4h-panel" }, bI = { class: "v4h-panel-head" }, xI = { class:
 				document.hidden || s();
 			}, 1e4);
 		}), ta(() => clearInterval(c)), (e, t) => {
-			let s = V("v-chip"), c = V("v-alert"), l = V("v-btn");
+			let s = V("v-chip"), c = V("v-alert"), l = V("v-switch"), u = V("v-btn");
 			return U(), W("section", PR, [
-				K("div", FR, [t[0] ||= K("h3", null, "Panel in the tunnel", -1), q(s, {
+				K("div", FR, [t[1] ||= K("h3", null, "Panel in the tunnel", -1), q(s, {
 					size: "x-small",
 					variant: "tonal",
 					color: n.value?.listening ? "success" : void 0
@@ -28982,41 +28982,51 @@ var yI = { class: "v4h-panel" }, bI = { class: "v4h-panel-head" }, xI = { class:
 					_: 1
 				})) : Y("", !0),
 				n.value?.listening ? (U(), W("dl", IR, [
-					t[1] ||= K("dt", null, "Address", -1),
+					t[2] ||= K("dt", null, "Address", -1),
 					K("dd", LR, N(n.value.url) + " · " + N(a(n.value.addresses)), 1),
-					t[2] ||= K("dt", null, "Protocols", -1),
-					K("dd", null, N(a(n.value.protocols)) + " · UDP and TCP " + N(n.value.port) + "; TCP 80 leads there", 1),
-					t[3] ||= K("dt", null, "Key exchange", -1),
+					t[3] ||= K("dt", null, "Protocols", -1),
+					K("dd", null, N(a(n.value.protocols)) + " · port " + N(n.value.port) + "; TCP 80 leads there", 1),
+					t[4] ||= K("dt", null, "Key exchange", -1),
 					K("dd", RR, N(a(n.value.keyExchange)), 1),
-					t[4] ||= K("dt", null, "Certificate", -1),
+					t[5] ||= K("dt", null, "Certificate", -1),
 					K("dd", null, "until " + N(n.value.certificateNotAfter || "—") + " (renewed by itself)", 1),
-					t[5] ||= K("dt", null, "Signed in by address", -1),
+					t[6] ||= K("dt", null, "Signed in by address", -1),
 					K("dd", null, N(o.value || "nobody: give a peer a panel role in Peers"), 1)
 				])) : Y("", !0),
-				n.value?.ca ? (U(), W("dl", zR, [t[6] ||= K("dt", null, "Private CA", -1), n.value.ca.exists ? (U(), W("dd", BR, [
+				n.value?.ca ? (U(), W("dl", zR, [t[7] ||= K("dt", null, "Private CA", -1), n.value.ca.exists ? (U(), W("dd", BR, [
 					K("span", VR, N(n.value.ca.subject), 1),
 					J(" · until " + N(n.value.ca.notAfter) + " ", 1),
 					K("div", HR, "SHA-256 " + N(n.value.ca.fingerprintSha256), 1)
 				])) : (U(), W("dd", UR, "Created the first time the panel listens in the tunnel."))])) : Y("", !0),
-				K("div", WR, [n.value?.ca?.exists ? (U(), G(l, {
+				n.value?.listening ? (U(), G(l, {
+					key: 3,
+					"model-value": !!n.value.http2,
+					label: "Also accept HTTP/2, for browsers without HTTP/3 (Chrome)",
+					color: "primary",
+					density: "compact",
+					inset: "",
+					"hide-details": "",
+					"onUpdate:modelValue": t[0] ||= (e) => I(OO)("/api/manage/web", { tunnel_http2: e })
+				}, null, 8, ["model-value"])) : Y("", !0),
+				K("div", WR, [n.value?.ca?.exists ? (U(), G(u, {
 					key: 0,
 					size: "small",
 					href: "/panel-ca.pem",
 					download: "vpn4hound-panel-ca.pem"
 				}, {
-					default: z(() => [...t[7] ||= [J("Download panel CA", -1)]]),
+					default: z(() => [...t[8] ||= [J("Download panel CA", -1)]]),
 					_: 1
 				})) : Y("", !0)]),
-				t[14] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Private DNS")], -1),
+				t[15] ||= K("div", { class: "v4h-panel-head" }, [K("h3", null, "Private DNS")], -1),
 				r.value?.enabled ? (U(), W("dl", KR, [
-					t[8] ||= K("dt", null, "Panel record", -1),
+					t[9] ||= K("dt", null, "Panel record", -1),
 					K("dd", qR, N(r.value.panel || "off (\"panel\": \"\")") + " → " + N(a(n.value?.addresses)) + " (A, AAAA, HTTPS h3)", 1),
-					t[9] ||= K("dt", null, "Local zones", -1),
+					t[10] ||= K("dt", null, "Local zones", -1),
 					K("dd", JR, N(a(r.value.zones)), 1),
-					t[10] ||= K("dt", null, "Records", -1),
+					t[11] ||= K("dt", null, "Records", -1),
 					K("dd", null, N(r.value.records) + " · " + N(r.value.rules) + " block and allow rules", 1)
 				])) : (U(), W("p", GR, "The DNS of the server is off or the server is stopped: devices will not find " + N(n.value?.name || "vpn.internal") + ". It is on unless dns.json has \"enabled\": false.", 1)),
-				K("div", YR, [t[11] ||= K("h3", null, "Private network catalog", -1), q(s, {
+				K("div", YR, [t[12] ||= K("h3", null, "Private network catalog", -1), q(s, {
 					size: "x-small",
 					variant: "tonal"
 				}, {
@@ -29026,8 +29036,8 @@ var yI = { class: "v4h-panel" }, bI = { class: "v4h-panel-head" }, xI = { class:
 				i.value?.enabled ? i.value.services.length ? (U(), W("dl", QR, [(U(!0), W(H, null, pa(i.value.services, (e) => (U(), W(H, { key: e.instance + e.type }, [K("dt", null, N(e.instance), 1), K("dd", $R, N(e.type) + " · " + N(e.host) + ":" + N(e.port) + " · " + N(a(e.addresses)), 1)], 64))), 128))])) : (U(), W("p", ZR, "Nothing found yet; the network is browsed every 2 minutes.")) : (U(), W("p", XR, "Set \"catalog\": true in dns.json to publish what mDNS finds on the network of the server (printers, storage, TVs) as DNS-SD under " + N(i.value?.domain || "home.arpa") + ".", 1)),
 				K("p", ez, [
 					J("Devices connected with the CLI resolve " + N(n.value?.name || "vpn.internal") + " through the server and trust its CA after ", 1),
-					t[12] ||= K("span", { class: "v4h-mono" }, "vpn4hound-cli --trust-panel", -1),
-					t[13] ||= J(". Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.", -1)
+					t[13] ||= K("span", { class: "v4h-mono" }, "vpn4hound-cli --trust-panel", -1),
+					t[14] ||= J(". Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.", -1)
 				])
 			]);
 		};

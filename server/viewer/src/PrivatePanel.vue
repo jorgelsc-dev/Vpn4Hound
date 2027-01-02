@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { api, live, notify } from './store.js';
+import { act, api, live, notify } from './store.js';
 
 // The panel inside the tunnel (https://vpn.internal), its private CA, and what the DNS of the server answers for it.
 const dns = ref(null);
@@ -26,7 +26,7 @@ onUnmounted(() => clearInterval(timer));
       {{ tunnel.reason || 'Starts with the listener when tunnel_panel is on in the panel settings.' }}</v-alert>
     <dl v-if="tunnel?.listening" class="v4h-kv">
       <dt>Address</dt><dd class="v4h-mono">{{ tunnel.url }} · {{ groups(tunnel.addresses) }}</dd>
-      <dt>Protocols</dt><dd>{{ groups(tunnel.protocols) }} · UDP and TCP {{ tunnel.port }}; TCP 80 leads there</dd>
+      <dt>Protocols</dt><dd>{{ groups(tunnel.protocols) }} · port {{ tunnel.port }}; TCP 80 leads there</dd>
       <dt>Key exchange</dt><dd class="v4h-mono">{{ groups(tunnel.keyExchange) }}</dd>
       <dt>Certificate</dt><dd>until {{ tunnel.certificateNotAfter || '—' }} (renewed by itself)</dd>
       <dt>Signed in by address</dt><dd>{{ signed || 'nobody: give a peer a panel role in Peers' }}</dd>
@@ -37,6 +37,8 @@ onUnmounted(() => clearInterval(timer));
         <div class="v4h-muted v4h-mono">SHA-256 {{ tunnel.ca.fingerprintSha256 }}</div></dd>
       <dd v-else class="v4h-muted">Created the first time the panel listens in the tunnel.</dd>
     </dl>
+    <v-switch v-if="tunnel?.listening" :model-value="!!tunnel.http2" label="Also accept HTTP/2, for browsers without HTTP/3 (Chrome)" color="primary" density="compact" inset hide-details
+      @update:model-value="value => act('/api/manage/web', {tunnel_http2: value})" />
     <div class="v4h-actions"><v-btn v-if="tunnel?.ca?.exists" size="small" href="/panel-ca.pem" download="vpn4hound-panel-ca.pem">Download panel CA</v-btn></div>
 
     <div class="v4h-panel-head"><h3>Private DNS</h3></div>

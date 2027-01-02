@@ -137,9 +137,9 @@ pub fn browsers(tool: &Path, home: &Path, ca: &Path, remove: bool) -> Vec<String
     let profiles = firefox_profiles(home);
     let failed = profiles.iter().filter(|profile| !allow_http3(profile, remove)).count();
     if failed > 0 {
-        report.push(format!("  {failed} Firefox profiles could not be told to use HTTP/3 with the panel (user.js): they use HTTP/2"));
+        report.push(format!("  {failed} Firefox profiles could not be told to use HTTP/3 with the panel (user.js): it will not open in them"));
     } else if !profiles.is_empty() && !remove {
-        report.push("  Firefox will use HTTP/3 with the panel: restart it if it is open".into());
+        report.push("  Firefox will use HTTP/3 with the panel: quit it and open it again".into());
     }
     report
 }
