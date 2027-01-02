@@ -2,10 +2,10 @@
 
 Encrypted UDP VPN for Linux, in one repository with two independent packages:
 
-| Folder | Package | Executable | What it is |
+| Folder | Package | Command | What it is |
 |---|---|---|---|
-| [`server/`](server/README.md) | `vpn4hound-server` | `Vpn4HoundServer` | Isolated VPN server, traffic capture/inspection and web control panel |
-| [`cli/`](cli/README.md) | `vpn4hound-cli` | `Vpn4HoundCli` | Full-tunnel Linux client |
+| [`server/`](server/README.md) | `vpn4hound-server` | `vpn4hound-server` | Isolated VPN server, traffic capture/inspection and web control panel |
+| [`cli/`](cli/README.md) | `vpn4hound-cli` | `vpn4hound-cli` | Full-tunnel Linux client |
 
 Everything is Rust, on the [wsbuilder](https://github.com/jorgelsc-dev/wsbuilder) library and `libc` (the browser side of the panel is Vue). [`common/`](common) holds the code both packages share: wire protocol, netlink and updates.
 
@@ -38,7 +38,7 @@ Targets: x86_64 (`amd64`) and ARM64 (`arm64`); Debian 12+, Ubuntu 22.04+, Kali. 
 Both packages have a systemd service, disabled until you ask for it:
 
 ```sh
-sudo systemctl enable --now vpn4hound-server      # after Vpn4HoundServer init, or creating the server in the panel
+sudo systemctl enable --now vpn4hound-server      # after vpn4hound-server init, or creating the server in the panel
 
 sudo install -d -m 700 /etc/vpn4hound-cli         # client: one service per profile
 sudo install -m 600 phone.json /etc/vpn4hound-cli/phone.json
@@ -52,7 +52,7 @@ They restart after a failure, for example when the network is not ready yet. Log
 ## Updates
 
 - **Server panel:** the toolbar shows the installed version; when a newer release exists an **Update to vX.Y.Z** button opens the notes and installs it (admin only): download, size + SHA-256 (release `SHA256SUMS`) + control-field check, stop the panel-owned VPN/MITM, `apt-get install`, re-exec on the same URL with the same token and sessions, and resume the services. Checked every 6 h (cached), `GET /api/manage/update?refresh=1` forces it.
-- **Client:** `Vpn4HoundCli --check-update`, `sudo Vpn4HoundCli --update`; interactive starts print one line when a newer release exists (3 s timeout, before any route change; `--no-update-check` or `VPN4HOUND_NO_UPDATE_CHECK=1` disables it).
+- **Client:** `vpn4hound-cli --check-update`, `sudo vpn4hound-cli --update`; interactive starts print one line when a newer release exists (3 s timeout, before any route change; `--no-update-check` or `VPN4HOUND_NO_UPDATE_CHECK=1` disables it).
 - Only `.deb` installations update themselves; source checkouts use `git pull`. Integrity relies on GitHub (HTTPS + the release checksums).
 
 ## Versioning and releases

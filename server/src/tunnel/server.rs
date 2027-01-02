@@ -1096,7 +1096,7 @@ pub fn serve() -> Res<()> {
     let name = network.name.clone();
     let mut running = Server::new(&server, Links { tun, udp, capture, network: Some(network) })?;
     emit("vpn", Level::Info, "service.started", obj! { "port" => i64::from(port), "namespace" => name.as_str() });
-    println!("Server listening on {listen}; isolated network {name}. Connect from Vpn4HoundCli.");
+    println!("Server listening on {listen}; isolated network {name}. Connect from vpn4hound-cli.");
     println!("The host keeps its default route, policy rules and DNS.");
     running.run(is_stopping, &config::load);
     emit("vpn", Level::Info, "service.stopping", Json::object());

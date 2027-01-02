@@ -24,7 +24,7 @@ pub fn server_path() -> PathBuf {
 
 pub fn load() -> Res<Json> {
     if !server_path().exists() {
-        return Err(format!("There is no server in {} yet. Create it with: Vpn4HoundServer init", home().display()));
+        return Err(format!("There is no server in {} yet. Create it with: vpn4hound-server init", home().display()));
     }
     read_json(&server_path())
 }
@@ -212,7 +212,7 @@ fn load_profile(path: &std::path::Path) -> Res<Json> {
 pub fn export_peer(name: &str) -> Res<String> {
     let path = peer_path(name)?;
     let server = load()?;
-    let peer = find_peer(&server, name).ok_or_else(|| format!("Peer {name:?} is not registered. See Vpn4HoundServer list-peers."))?;
+    let peer = find_peer(&server, name).ok_or_else(|| format!("Peer {name:?} is not registered. See vpn4hound-server list-peers."))?;
     let mut client = load_profile(&path)?;
     let parsed = profile::validate(&client)?;
     let public = crypto::b64(&crypto::public_key(&parsed.private_key));

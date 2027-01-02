@@ -1,4 +1,4 @@
-//! The Web Manager as a systemd service: `Vpn4HoundServer enable|disable|start|stop`.
+//! The Web Manager as a systemd service: `vpn4hound-server enable|disable|start|stop`.
 //!
 //! The .deb ships `vpn4hound-web.service`. Without it (a copy built by hand) the first `enable` or `start` writes
 //! one in /etc/systemd/system that runs this same executable.
@@ -18,7 +18,7 @@ const SHIPPED: [&str; 3] = ["/etc/systemd/system", "/usr/lib/systemd/system", "/
 pub fn text(program: &Path) -> String {
     format!(
         "# Vpn4Hound Web Manager: the control panel, on every interface (choose them in the panel).\n\
-         # Sign in with the one-time link of: Vpn4HoundServer code\n\
+         # Sign in with the one-time link of: vpn4hound-server code\n\
          [Unit]\n\
          Description=Vpn4Hound Web Manager\n\
          Documentation=https://github.com/jorgelsc-dev/vpn4hound\n\
@@ -63,17 +63,17 @@ fn foreground_panel() -> Option<i64> {
 
 pub fn control(action: &str) -> Res<()> {
     if !Path::new("/run/systemd/system").exists() {
-        return Err("systemd does not run on this computer: start the Web Manager with Vpn4HoundServer (it stops with Ctrl+C).".into());
+        return Err("systemd does not run on this computer: start the Web Manager with vpn4hound-server (it stops with Ctrl+C).".into());
     }
     match action {
         "enable" => {
             ensure_unit()?;
             systemctl(&["enable", UNIT])?;
-            println!("The Web Manager starts with the computer. Start it now with: Vpn4HoundServer start");
+            println!("The Web Manager starts with the computer. Start it now with: vpn4hound-server start");
         }
         "disable" => {
             systemctl(&["disable", UNIT])?;
-            println!("The Web Manager no longer starts with the computer. It keeps running until: Vpn4HoundServer stop");
+            println!("The Web Manager no longer starts with the computer. It keeps running until: vpn4hound-server stop");
         }
         "start" => {
             ensure_unit()?;
@@ -88,7 +88,7 @@ pub fn control(action: &str) -> Res<()> {
                 std::thread::sleep(Duration::from_millis(200));
             }
             match listening() {
-                Some(panel) => println!("The Web Manager runs on port {}. Sign in with the link of: Vpn4HoundServer code", int(&panel, "port", 0)),
+                Some(panel) => println!("The Web Manager runs on port {}. Sign in with the link of: vpn4hound-server code", int(&panel, "port", 0)),
                 None => return Err(format!("It did not start listening. See: journalctl -u {UNIT} -n 30")),
             }
         }

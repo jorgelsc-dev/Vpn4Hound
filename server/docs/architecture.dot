@@ -8,12 +8,12 @@ digraph Vpn4Hound {
   subgraph cluster_client {
     label="EQUIPO / ROL CLIENTE"; fontsize=17; color="#68b397"; style="rounded,filled"; fillcolor="#eef9f4";
     app [label="01 · Apps / navegador"];
-    cli [label="02 · Vpn4HoundCli\nTUN: IPv4 completo\nIPv6 bloqueado"];
+    cli [label="02 · vpn4hound-cli\nTUN: IPv4 completo\nIPv6 bloqueado"];
     app -> cli [label="tráfico local"];
   }
 
   subgraph cluster_server {
-    label="HOST SERVIDOR · Vpn4HoundServer"; fontsize=18; color="#4d91d2"; style="rounded,filled"; fillcolor="#edf5ff";
+    label="HOST SERVIDOR · Vpn4Hound Server"; fontsize=18; color="#4d91d2"; style="rounded,filled"; fillcolor="#edf5ff";
     listener [label="03 · Listener VPN UDP\nAutenticación y cifrado\nSocket en el host"];
     hostnat [label="06b · NAT de salida\nEnlace veth → uplink\nTabla main"];
 

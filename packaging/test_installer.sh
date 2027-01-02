@@ -27,11 +27,11 @@ for image in "${images[@]}"; do
     sh < /site/install-cli.sh > /tmp/cli.log 2>&1 || { cat /tmp/cli.log; exit 1; }
     head -n 1 /tmp/cli.log | grep -q "^==> Permission granted"
     if grep -q nowhere /tmp/cli.log; then cat /tmp/cli.log; exit 1; fi   # the broken source is not even read
-    Vpn4HoundCli --version
+    vpn4hound-cli --version
     rm -rf /var/lib/apt/lists/*             # no lists: the full refresh fails in part and the install goes on
     sh < /site/install-server.sh > /tmp/server.log 2>&1 || { cat /tmp/server.log; exit 1; }
     grep -q "Warning: some apt sources" /tmp/server.log
-    Vpn4HoundServer --version
+    vpn4hound-server --version
     echo "installer ok"
   '
 done

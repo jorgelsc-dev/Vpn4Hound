@@ -11,12 +11,12 @@ const MENU: &str = "\n1 Init | 2 Devices | 3 Add device | 4 CA\n5 Profile | 6 CA
 
 const HELP: &str = "\
 At each question: ? explains it, Enter takes the value in brackets, back cancels.
-Start the VPN:      sudo Vpn4HoundServer up
-Control panel:      sudo Vpn4HoundServer        (open the address it prints)
-Save a profile:     (umask 077; Vpn4HoundServer show-peer phone > phone.json)
-Connect a device:   Vpn4HoundCli phone.json
-Read HTTPS:         Vpn4HoundServer mitm add example.com; sudo Vpn4HoundServer mitm run
-A profile has the private key of its device. All commands: Vpn4HoundServer --help";
+Start the VPN:      sudo vpn4hound-server up
+Control panel:      sudo vpn4hound-server        (open the address it prints)
+Save a profile:     (umask 077; vpn4hound-server show-peer phone > phone.json)
+Connect a device:   vpn4hound-cli phone.json
+Read HTTPS:         vpn4hound-server mitm add example.com; sudo vpn4hound-server mitm run
+A profile has the private key of its device. All commands: vpn4hound-server --help";
 
 const WORDS: [(&str, &[&str]); 10] = [
     ("0", &["exit", "quit", "salir"]),
@@ -163,7 +163,7 @@ impl<R: BufRead> Terminal<R> {
     }
 
     fn talk(&mut self) {
-        println!("Vpn4HoundServer | Enter: default | ?: help | back: cancel");
+        println!("vpn4hound-server | Enter: default | ?: help | back: cancel");
         loop {
             match self.step() {
                 Ok(()) => {}

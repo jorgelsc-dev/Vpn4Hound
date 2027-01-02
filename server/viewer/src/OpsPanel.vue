@@ -73,7 +73,7 @@ onMounted(load);
     <template v-else-if="kind === 'snapshots'">
       <p v-if="!data?.snapshots?.length" class="v4h-muted">No snapshots yet; one is taken before every configuration change.</p>
       <dl class="v4h-kv"><template v-for="item in data?.snapshots" :key="item.id"><dt>{{ when(item.created) }}</dt><dd>{{ item.reason }} · {{ item.author }} · {{ Object.keys(item.files || {}).length }} files <v-btn size="x-small" variant="text" :loading="busy" @click="restore(item.id)">Restore</v-btn></dd></template></dl>
-      <p class="v4h-muted v4h-note">Without the panel: Vpn4HoundServer snapshots list | restore ID. The CA and the TLS key log are never snapshotted.</p>
+      <p class="v4h-muted v4h-note">Without the panel: vpn4hound-server snapshots list | restore ID. The CA and the TLS key log are never snapshotted.</p>
     </template>
 
     <template v-else-if="kind === 'sessions'">
@@ -81,7 +81,7 @@ onMounted(load);
       <div class="v4h-actions"><v-btn color="primary" :loading="busy" @click="makeInvite">Create one-time invite (10 min)</v-btn><v-btn @click="revoke('others')">Revoke all others</v-btn></div>
       <v-text-field v-if="invite" :model-value="invite" label="Invite URL (shown once)" readonly class="v4h-mono" />
       <dl class="v4h-kv"><template v-for="item in data?.sessions" :key="item.id"><dt>{{ item.role }}{{ item.current ? ' (you)' : '' }}</dt><dd>{{ item.id }}{{ item.via ? ' · by ' + item.via : '' }} · seen {{ when(item.seen) }} <v-btn v-if="!item.current" size="x-small" variant="text" @click="revoke(item.id)">Revoke</v-btn></dd></template></dl>
-      <p class="v4h-muted v4h-note">operator: telemetry, evidence, start/stop · analyst: telemetry, evidence · auditor: telemetry, audit log. Optional MFA: set VPN4HOUND_MFA_SECRET before launching. Root can open an admin session with the one-time link of Vpn4HoundServer code.</p>
+      <p class="v4h-muted v4h-note">operator: telemetry, evidence, start/stop · analyst: telemetry, evidence · auditor: telemetry, audit log. Optional MFA: set VPN4HOUND_MFA_SECRET before launching. Root can open an admin session with the one-time link of vpn4hound-server code.</p>
     </template>
 
     <template v-else-if="kind === 'audit'">
@@ -90,7 +90,7 @@ onMounted(load);
 
     <template v-else-if="kind === 'ca'">
       <pre class="v4h-pre">{{ data ? JSON.stringify(data, null, 2) : 'Loading…' }}</pre>
-      <div class="v4h-actions"><v-btn :loading="busy" @click="rotate('prepare')">1 · Prepare next CA</v-btn><v-btn href="/ca-next.pem" download="Vpn4HoundServer-ca-next.pem">Download next CA</v-btn><v-btn :loading="busy" @click="rotate('activate')">2 · Activate</v-btn><v-btn :loading="busy" @click="rotate('retire')">3 · Retire previous</v-btn></div>
+      <div class="v4h-actions"><v-btn :loading="busy" @click="rotate('prepare')">1 · Prepare next CA</v-btn><v-btn href="/ca-next.pem" download="vpn4hound-server-ca-next.pem">Download next CA</v-btn><v-btn :loading="busy" @click="rotate('activate')">2 · Activate</v-btn><v-btn :loading="busy" @click="rotate('retire')">3 · Retire previous</v-btn></div>
       <p class="v4h-muted v4h-note">Install the next CA on clients before activating it. Restart MITM and this panel after each step. Expired or mismatched CAs fail closed.</p>
     </template>
   </section>

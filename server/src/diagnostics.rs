@@ -103,7 +103,7 @@ fn check_path(checks: &mut Checks, status: &Json, health: &Json, (received, sent
         checks.add("peer_shared", "error", format!("The same profile is in use on two computers, which cut each other off: {shared}. Create one profile for each computer."));
     }
     if !behind.is_empty() {
-        let message = format!("The clock of a device is behind its last connection, so it is refused as a repeated message: {behind}. Set its clock, or give it a new key (Vpn4HoundServer rotate-peer NAME).");
+        let message = format!("The clock of a device is behind its last connection, so it is refused as a repeated message: {behind}. Set its clock, or give it a new key (vpn4hound-server rotate-peer NAME).");
         checks.add("peer_clock", "error", message);
     }
     if count("spoofRejected") > 0 {

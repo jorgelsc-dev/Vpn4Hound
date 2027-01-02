@@ -119,7 +119,7 @@ impl Panel {
         }
         let page = format!(
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Vpn4Hound Web Manager</title></head><body>\
-             <h1>Vpn4Hound Web Manager</h1><p>{}</p><p>To sign in, run <code>Vpn4HoundServer code</code> on the server and open the link it \
+             <h1>Vpn4Hound Web Manager</h1><p>{}</p><p>To sign in, run <code>vpn4hound-server code</code> on the server and open the link it \
              prints: it works once, without a password.</p></body></html>",
             wsbuilder::app::html_escape(&reason)
         );
@@ -137,7 +137,7 @@ impl Panel {
                 return Err(Failure(403, format!("The panel does not accept connections through {interface}. Allow it in the panel, from this computer.")));
             }
             if !self.gate.table().is_own_host(host, self.address.port()) {
-                return Err(Failure(403, "Open the panel by an address of this computer, as Vpn4HoundServer prints it.".into()));
+                return Err(Failure(403, "Open the panel by an address of this computer, as vpn4hound-server prints it.".into()));
             }
         }
         let origin = request.header("origin");
@@ -153,7 +153,7 @@ impl Panel {
                 if self.is_presenting(request) && self.access.is_throttled() {
                     return Err(Failure(429, "Too many invalid credentials. Wait a minute.".into()));
                 }
-                return Err(Failure(401, "Authentication required: open the URL printed by Vpn4HoundServer, or a link of Vpn4HoundServer code.".into()));
+                return Err(Failure(401, "Authentication required: open the URL printed by vpn4hound-server, or a link of vpn4hound-server code.".into()));
             };
             if method == "POST" && session.by_cookie && origin.is_none() {
                 return Err(Failure(403, "Browser actions must come from the panel page (Origin required).".into()));
@@ -832,7 +832,7 @@ mod tests {
         assert!(status == 200 && ended.headers.get("Set-Cookie").unwrap().contains("Max-Age=0"));
         let refused = page(&cookie);
         assert!(refused.status == 401 && refused.headers.get("Content-Type").unwrap().starts_with("text/html"));
-        assert!(refused.body_text().contains("Vpn4HoundServer code"));
+        assert!(refused.body_text().contains("vpn4hound-server code"));
         assert_eq!(bench.send(logout()).0, 401, "the session is gone");
         assert_eq!(bench.send(local("GET", &format!("/?code={code}"))).0, 401, "the code works once");
         assert_eq!(bench.post("/api/auth/logout", "{}").0, 400, "scripts have no session");

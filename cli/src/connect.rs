@@ -34,7 +34,9 @@ const JOURNAL: &str = "/run/vpn4hound-cli/undo.json";
 const STATE: &str = "/var/lib/vpn4hound-cli";
 const RESOLV_CONF: &CStr = c"/etc/resolv.conf";
 /// First line of our own `resolv.conf`: only a file that starts with it is ever unmounted.
-const RESOLV_MARK: &str = "# Vpn4HoundCli: DNS of the VPN; the original file is back when it ends";
+const RESOLV_MARK: &str = "# vpn4hound-cli: DNS of the VPN; the original file is back when it ends";
+/// How the mark began up to 0.13, which may have left its file behind.
+const OLD_RESOLV_MARK: &str = "# Vpn4HoundCli: DNS of the VPN;";
 const RESERVED_PORTS: &str = "/proc/sys/net/ipv4/ip_local_reserved_ports";
 const TCP: u8 = libc::IPPROTO_TCP as u8;
 const UDP: u8 = libc::IPPROTO_UDP as u8;
@@ -225,7 +227,7 @@ fn check(result: libc::c_int) -> io::Result<()> {
 }
 
 fn is_resolv_conf_ours() -> bool {
-    fs::read_to_string("/etc/resolv.conf").is_ok_and(|text| text.starts_with(RESOLV_MARK))
+    fs::read_to_string("/etc/resolv.conf").is_ok_and(|text| text.starts_with(RESOLV_MARK) || text.starts_with(OLD_RESOLV_MARK))
 }
 
 /// Puts `file` over `/etc/resolv.conf` with a read-only bind mount. The original stays as it is, even after a power
@@ -325,10 +327,15 @@ impl Drop for Undo {
 pub fn cleanup() -> Result<(), String> {
     let path = journal_path();
     if !path.exists() {
-        println!("Nothing to clean up: no run of Vpn4HoundCli left changes behind.");
+        println!("Nothing to clean up: no run of vpn4hound-cli left changes behind.");
         return Ok(());
     }
     repair_orphans(&path)
+}
+
+/// Whether a command line is of this client: the command, its executable, or the Python client.
+fn names_client(command: &str) -> bool {
+    ["vpn4hound-cli", "Vpn4HoundCli", "vpn4hound_cli"].iter().any(|name| command.contains(name))
 }
 
 /// Undoes routing left by a run that died without cleanup (SIGKILL, crash, power loss).
@@ -344,11 +351,11 @@ fn repair_orphans(path: &Path) -> Result<(), String> {
     let Some((pid, undo)) = parsed else {
         return Err(format!("Unreadable cleanup journal {}; inspect it, then remove it.", path.display()));
     };
-    // The name guards against PID reuse; "vpn4hound_cli" was the Python client.
+    // The name guards against PID reuse.
     let command = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     let command = String::from_utf8_lossy(&command);
-    if pid != i64::from(std::process::id()) && (command.contains("Vpn4HoundCli") || command.contains("vpn4hound_cli")) {
-        return Err(format!("Another Vpn4HoundCli instance (pid {pid}) is active. Disconnect it first."));
+    if pid != i64::from(std::process::id()) && names_client(&command) {
+        return Err(format!("Another vpn4hound-cli instance (pid {pid}) is active. Disconnect it first."));
     }
     for change in undo.iter().rev().filter_map(Change::from_json) {
         change.undo();
@@ -516,7 +523,7 @@ fn announce_panel(profile: &Profile) {
         fs::write(PANEL_CA, &panel.ca).and_then(|()| fs::set_permissions(PANEL_CA, fs::Permissions::from_mode(0o644)))
     };
     let trusted = Path::new(crate::trust::SYSTEM_FILE).exists();
-    let hint = if trusted { String::new() } else { format!(" Trust its CA once with: Vpn4HoundCli --trust-panel <peer> (copy in {PANEL_CA})") };
+    let hint = if trusted { String::new() } else { format!(" Trust its CA once with: vpn4hound-cli --trust-panel <peer> (copy in {PANEL_CA})") };
     let host = panel_host(profile, &panel.name);
     match saved {
         Ok(()) => log(format_args!("Panel of the server, while it runs: https://{host}/ (TLS 1.3 and HTTP/3, post-quantum key exchange).{hint}")),
@@ -701,6 +708,14 @@ mod tests {
 
     fn profile() -> Profile {
         config::validate(&config::tests::sample()).unwrap()
+    }
+
+    #[test]
+    fn a_running_client_is_known_by_any_of_its_names() {
+        for command in ["vpn4hound-cli\0phone.json", "/usr/bin/Vpn4HoundCli\0phone.json", "python3\0-m\0vpn4hound_cli"] {
+            assert!(names_client(command), "{command}");
+        }
+        assert!(!names_client("vpn4hound-server\0up") && !names_client(""));
     }
 
     #[test]

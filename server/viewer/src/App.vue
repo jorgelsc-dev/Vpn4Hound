@@ -22,7 +22,7 @@ onUnmounted(stopPolling);
 <template>
   <v-app class="v4h-app">
     <v-app-bar flat class="v4h-bar" height="56">
-      <a class="v4h-brand" href="/" title="Vpn4HoundServer"><img class="v4h-logo" :src="logo" alt="" width="32" height="32"><span class="v4h-brand-text">V4H<span>SERVER</span></span></a>
+      <a class="v4h-brand" href="/" title="Vpn4Hound Server"><img class="v4h-logo" :src="logo" alt="" width="32" height="32"><span class="v4h-brand-text">V4H<span>SERVER</span></span></a>
       <v-tabs v-model="view" color="primary" class="v4h-tabs" aria-label="Views">
         <v-tab value="map" :prepend-icon="mdiGraphOutline">Map</v-tab>
         <v-tab value="traffic" :prepend-icon="mdiTable">Traffic</v-tab>

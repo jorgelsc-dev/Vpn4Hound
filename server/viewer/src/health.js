@@ -37,13 +37,13 @@ export function pathHealth({state, diag, inspection, error}, now = Date.now()) {
   stages.push({label: 'HTTPS', status: lost ? 'error' : decrypted && !rejected ? 'on' : 'warn', note: lost ? lost.message : rejected ? 'Client rejected TLS; check CA trust, pinning and client certificate requirements' : !(scope?.all_domains || scope?.domains?.length) ? 'Empty TLS scope: HTTPS passes encrypted' : decrypted ? 'Completed decrypted TLS observed; incompatible protocols can remain encrypted' : 'Scope configured; successful TLS inspection has not been observed'});
   let message, node;
   if (error) { message = 'Control API unavailable: ' + error; node = '12'; }
-  else if (!state?.initialized) { message = state ? 'Initialize the server, start its listener, then connect Vpn4HoundCli on the client.' : 'Connecting to server controls…'; node = '14'; }
+  else if (!state?.initialized) { message = state ? 'Initialize the server, start its listener, then connect vpn4hound-cli on the client.' : 'Connecting to server controls…'; node = '14'; }
   else if (!fresh) { message = 'No current server heartbeat. This view may contain retained history; start/check the listener.'; node = '03'; }
   else if (route.status === 'error' || route.status === 'warn') { message = route.metric; node = '06'; }
   else if (device) { message = device.message; node = '02'; }
   else if (lost) { message = lost.message; node = '05'; }
   else if (stages[3].status !== 'on') { message = stages[3].note; node = '09'; }
-  else if (!diag.server.rx) { message = 'Listener ready. Connect Vpn4HoundCli and generate traffic on that client.'; node = '02'; }
+  else if (!diag.server.rx) { message = 'Listener ready. Connect vpn4hound-cli and generate traffic on that client.'; node = '02'; }
   else if (stages[4].status !== 'on') { message = 'Tunnel traffic and capture are separate from HTTPS decryption. ' + stages[4].note + '.'; node = '05'; }
   else { message = 'Client traffic, network replies, capture and compatible TLS inspection observed.'; node = '12'; }
   return {stages, message, node};

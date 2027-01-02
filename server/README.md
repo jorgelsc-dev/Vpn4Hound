@@ -1,20 +1,20 @@
-# Vpn4HoundServer
+# vpn4hound-server
 
-Linux VPN server, web control panel and traffic inspector in one executable. The client is [`Vpn4HoundCli`](../cli/README.md).
+Linux VPN server, web control panel and traffic inspector in one executable. The client is [`vpn4hound-cli`](../cli/README.md).
 
 Needs Linux with `/dev/net/tun` and network namespaces, `iproute2` and `iptables`. See the [main README](../README.md) for the apt packages. From a checkout, `./run.sh` builds and starts it, and `scripts/install_desktop.sh [--pin | --uninstall]` manages a launcher in `~/.local`.
 
 ## Start
 
 ```sh
-Vpn4HoundServer
+vpn4hound-server
 ```
 
 It asks for sudo when it needs it and prints `http://127.0.0.1:8765/?token=…`. Open that exact URL on this computer. The panel (Web Manager), the browser proxy and the VPN listener listen on every interface, and the addresses of the others are printed too: from another device, sign in with a one-time link (below). `--host 127.0.0.1` keeps the panel and the proxy on the loopback. In the panel:
 
 1. **Map**, node 14: initialize the server and create a profile (peer) for each device.
 2. Node 03: start the listener.
-3. On the other device: `Vpn4HoundCli phone.json`.
+3. On the other device: `vpn4hound-cli phone.json`.
 
 The profile has the private key of its device, so move it over a safe channel. Clients outside your network need your public address or name in it, and the UDP port forwarded. If this computer has a firewall, open the port:
 
@@ -26,9 +26,9 @@ sudo firewall-cmd --permanent --add-port=51821/udp && sudo firewall-cmd --reload
 **The Web Manager as a service** (systemd):
 
 ```sh
-Vpn4HoundServer enable    # start it with the computer
-Vpn4HoundServer start     # start it now (stop, disable: the opposite)
-Vpn4HoundServer code      # one-time link to sign in, as administrator and without a password
+vpn4hound-server enable    # start it with the computer
+vpn4hound-server start     # start it now (stop, disable: the opposite)
+vpn4hound-server code      # one-time link to sign in, as administrator and without a password
 ```
 
 The service never prints the token, which would stay in the journal: sign in with `code`. It prints a link for this computer and one for each allowed interface; the link works once and expires in 10 minutes (`--minutes N`, up to 1440), and signing out ends its session for good. The .deb ships `vpn4hound-web.service`; a copy built by hand writes it in `/etc/systemd/system` the first time. Stopping it stops the services that the panel started.
@@ -45,9 +45,9 @@ Over SSH, forward the same port: `ssh -L 8765:127.0.0.1:8765 host`. Do not publi
 
 ## Commands
 
-`Vpn4HoundServer --help` lists them and `Vpn4HoundServer COMMAND --help` shows the options of one.
+`vpn4hound-server --help` lists them and `vpn4hound-server COMMAND --help` shows the options of one.
 
-The package also installs it as `vpn4hound-server`, with short names for the devices:
+Short names for the devices:
 
 ```sh
 vpn4hound-server init                          # once: creates the server
@@ -75,14 +75,14 @@ vpn4hound-server del phone
 `init` never replaces an existing server. `init --force` does, and if there are devices it also asks for `--backup` (moves them to `backup-<time>/`) or `--discard-peers`.
 
 ```sh
-(umask 077; Vpn4HoundServer show-peer phone > phone.json)
+(umask 077; vpn4hound-server show-peer phone > phone.json)
 ```
 
 ## Inspecting traffic
 
 The server stores every packet that crosses the tunnel, up to a quota. Plain HTTP and DNS can be read from there. For HTTPS:
 
-1. Trust the public CA (`Vpn4HoundServer show-ca`, or the panel) in the device or browser to inspect. Nothing installs it for you.
+1. Trust the public CA (`vpn4hound-server show-ca`, or the panel) in the device or browser to inspect. Nothing installs it for you.
 2. Choose the domains, or all of them, on node 05, and start MITM. Restart it after changing its settings.
 3. Turn on **Retain bounded bodies** to store contents; they may have secrets.
 
@@ -97,7 +97,7 @@ If an application can export its session keys (`SSLKEYLOGFILE`), upload that fil
 
 The certificates of the real servers are always verified. An invalid one is recorded as a failure, never accepted.
 
-**Browser proxy.** Without a VPN client, set the HTTP and HTTPS proxy of a test browser to `127.0.0.1:8080`, or to an address of this computer from another one. It has no password: whoever is on an allowed network may browse through it and is captured. Browsers of other computers reach only public addresses through it (not this computer, its loopback, local networks, containers or the devices of the VPN; the name is resolved and checked here, also with `--socks`), and do not read its cache. It reads the same domains and keeps the requests in memory. `--socks IP:PORT` sends them through a SOCKS5 proxy, such as `Vpn4HoundCli phone.json --socks`.
+**Browser proxy.** Without a VPN client, set the HTTP and HTTPS proxy of a test browser to `127.0.0.1:8080`, or to an address of this computer from another one. It has no password: whoever is on an allowed network may browse through it and is captured. Browsers of other computers reach only public addresses through it (not this computer, its loopback, local networks, containers or the devices of the VPN; the name is resolved and checked here, also with `--socks`), and do not read its cache. It reads the same domains and keeps the requests in memory. `--socks IP:PORT` sends them through a SOCKS5 proxy, such as `vpn4hound-cli phone.json --socks`.
 
 ## Network
 
@@ -131,7 +131,7 @@ Nothing of this touches the network of the computer, its firewall or the panel: 
 
 Findings are alerts of the device (kinds `signature` and `honeypot`) with what it sent, and they follow the cooldown and responses of `security.json`; `"detection": {"signature": {"enabled": false}}` there silences a kind.
 
-**Panel in the tunnel.** While the server runs, the panel also answers inside the VPN at `https://panel.home.arpa` (and the address of the server), over TLS 1.3 on TCP 443 and HTTP/3 on UDP 443, with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `Vpn4HoundCli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be the name or an address of the server, and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
+**Panel in the tunnel.** While the server runs, the panel also answers inside the VPN at `https://panel.home.arpa` (and the address of the server), over TLS 1.3 on TCP 443 and HTTP/3 on UDP 443, with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `vpn4hound-cli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be the name or an address of the server, and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
 
 **Private DNS zones and catalog.** `dns.json` also takes `panel` (the name, `""` turns it off), `zones` (local zones, `home.arpa` by default, never sent upstream) and `catalog`: with `true`, the server browses the network of the computer with mDNS every 2 minutes (printers, scanners, storage, TVs, speakers, SSH and web services) and publishes what it finds as DNS-SD under the first zone, so devices of the VPN can find them by unicast DNS (`_ipp._tcp.home.arpa`).
 
@@ -152,7 +152,7 @@ It only suggests: every search is checked against the grammar of the traffic vie
 
 ## Access
 
-The token of the URL changes on every start and belongs to the administrator. Root can also sign in with `Vpn4HoundServer code`: an administrator session, without the token or the TOTP code, from a link that works once. **Sign out** (toolbar) ends the session of the browser. From the panel, one-time invitations can be created for these roles:
+The token of the URL changes on every start and belongs to the administrator. Root can also sign in with `vpn4hound-server code`: an administrator session, without the token or the TOTP code, from a link that works once. **Sign out** (toolbar) ends the session of the browser. From the panel, one-time invitations can be created for these roles:
 
 | Role | Can |
 |---|---|

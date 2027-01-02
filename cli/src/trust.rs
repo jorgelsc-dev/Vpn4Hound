@@ -1,4 +1,4 @@
-//! `Vpn4HoundCli --trust-panel PEER`: trusts the private authority of the panel, so `https://panel.home.arpa` opens
+//! `vpn4hound-cli --trust-panel PEER`: trusts the private authority of the panel, so `https://panel.home.arpa` opens
 //! without a warning while the VPN is on.
 //!
 //! The system store (`/usr/local/share/ca-certificates`, read by curl and most programs) needs root; browsers on Linux

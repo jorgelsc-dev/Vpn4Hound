@@ -178,7 +178,7 @@ impl Panel {
             "tunnelPanel" => self.tunnel.status(),
             "web" => self.state(),
             "capabilities" => obj! {
-                "ipv4FullTunnel" => true, "ipv6Transport" => true, "clientRepository" => "Vpn4HoundCli", "postQuantumHandshake" => "X25519+ML-KEM-768",
+                "ipv4FullTunnel" => true, "ipv6Transport" => true, "clientRepository" => "vpn4hound-cli", "postQuantumHandshake" => "X25519+ML-KEM-768",
             },
         }
     }
@@ -222,7 +222,7 @@ pub fn run(options: &Options) -> Res<()> {
 
     let busy = |host: Ipv4Addr, port: u16| {
         move |e: std::io::Error| {
-            format!("Cannot listen on {host}:{port}: {e}. Is another panel running (Vpn4HoundServer stop)? Choose other ports with --port and --proxy-port.")
+            format!("Cannot listen on {host}:{port}: {e}. Is another panel running (vpn4hound-server stop)? Choose other ports with --port and --proxy-port.")
         }
     };
     let proxy_port = port("proxy_port", options.proxy_port);
@@ -295,10 +295,10 @@ fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool) -> String {
     let port = panel.address.port();
     let local = if panel.address.ip().is_unspecified() { SocketAddrV4::new(Ipv4Addr::LOCALHOST, port) } else { panel.address };
     let mut text = if is_service {
-        format!("Vpn4Hound Web Manager: http://{local}/\nSign in with the one-time link that this command prints: Vpn4HoundServer code\n")
+        format!("Vpn4Hound Web Manager: http://{local}/\nSign in with the one-time link that this command prints: vpn4hound-server code\n")
     } else {
         format!(
-            "Vpn4HoundServer: http://{local}/?token={}\n\
+            "vpn4hound-server: http://{local}/?token={}\n\
              Open that exact URL: it carries the access token of this run. Over SSH, forward the same local port number.\n",
             panel.access.token
         )
@@ -309,7 +309,7 @@ fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool) -> String {
             text += "No other interface may reach the panel now; choose them in the panel (Web panel node).\n";
         } else {
             let list: Vec<String> = others.iter().map(|(link, interface)| format!("{link}/ ({interface})")).collect();
-            text += &format!("Also on: {}. From another device, sign in with: Vpn4HoundServer code\n", list.join(", "));
+            text += &format!("Also on: {}. From another device, sign in with: vpn4hound-server code\n", list.join(", "));
         }
     }
     let proxy_local = panel.proxy.local();

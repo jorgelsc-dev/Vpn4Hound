@@ -83,7 +83,7 @@ watch(() => props.node.id, () => { if (props.node.panels.some(panel => panel.t =
           <v-btn :disabled="disabled(panel.name, 'stop')" @click="service(panel.name, 'stop')">Stop</v-btn>
           <v-btn :disabled="disabled(panel.name, 'restart')" @click="service(panel.name, 'restart')">Restart</v-btn>
         </div>
-        <p class="v4h-muted v4h-note">{{ panel.name === 'vpn' ? 'Accepts Vpn4HoundCli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here.' : 'Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope.' }}</p>
+        <p class="v4h-muted v4h-note">{{ panel.name === 'vpn' ? 'Accepts vpn4hound-cli connections. The server TUN stays in an isolated network; host routes and DNS stay unchanged. Only panel-owned services can be stopped here.' : 'Needs the listener running. Inspects selected client traffic in the isolated network; clients must trust the public CA. Restart after changing the scope.' }}</p>
       </section>
 
       <section v-else-if="panel.t === 'info'" class="v4h-panel">
