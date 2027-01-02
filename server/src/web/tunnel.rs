@@ -174,14 +174,17 @@ fn redirection(name: &str) -> Arc<App> {
     app.finalize()
 }
 
-/// At most 96 MiB of bodies: 32 connections with 8 requests each.
-fn tcp_limits(tls: Arc<dyn TlsProvider>) -> ServerConfig {
-    ServerConfig { tls: Some(tls), max_connection_workers: 32, max_concurrent_streams: 8, max_request_body_bytes: MAX_BODY, ..ServerConfig::default() }
+/// Limits of each of the `listeners` (one per address). Together at most 96 MiB of bodies: 32 connections, 8 requests each.
+fn tcp_limits(tls: Arc<dyn TlsProvider>, listeners: usize) -> ServerConfig {
+    let workers = (32 / listeners.max(1)).max(1);
+    ServerConfig { tls: Some(tls), max_connection_workers: workers, max_concurrent_streams: 8, max_request_body_bytes: MAX_BODY, ..ServerConfig::default() }
 }
 
-/// At most 600 MiB: QUIC always accepts 100 requests in each connection. Browsers without a place here use HTTP/2.
-fn quic_limits() -> Http3Options {
-    Http3Options { require_address_validation: true, max_connections: 16, max_request_body_bytes: MAX_BODY, ..Http3Options::default() }
+/// Together at most 600 MiB: 8 connections, where QUIC always accepts 100 requests, and each request holds its body and
+/// a frame of the same size that has not ended. Browsers without a place here use HTTP/2.
+fn quic_limits(listeners: usize) -> Http3Options {
+    let connections = (8 / listeners.max(1)).max(1);
+    Http3Options { require_address_validation: true, max_connections: connections, max_request_body_bytes: MAX_BODY, ..Http3Options::default() }
 }
 
 fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
@@ -189,9 +192,10 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     let tls: Arc<dyn TlsProvider> = provider.clone();
     let namespace = if wanted.namespace.is_empty() { None } else { Some(network::open(&wanted.namespace)?) };
     let mut running = Running { wanted: wanted.clone(), namespace, provider, tcp: vec![], quic: vec![] };
+    let listeners = wanted.identity.addresses.len();
     for ip in &wanted.identity.addresses {
         let address = SocketAddr::new(*ip, PORT);
-        let (limits, options) = (tcp_limits(tls.clone()), quic_limits());
+        let (limits, options) = (tcp_limits(tls.clone(), listeners), quic_limits(listeners));
         let (app_tcp, app_quic, tls_quic) = (app.clone(), app.clone(), tls.clone());
         let explain = |e: std::io::Error| format!("Cannot listen on {address} in the tunnel: {e}");
         let bound = network::inside(&wanted.namespace, move || {
@@ -380,7 +384,7 @@ mod tests {
         app.fallback(|request: &Request| Response::text(format!("tls={}", request.tls)));
         let app = app.finalize();
 
-        let (handle, address, join) = Server::bind(app.clone(), "127.0.0.1:0", tcp_limits(provider.clone())).unwrap().spawn();
+        let (handle, address, join) = Server::bind(app.clone(), "127.0.0.1:0", tcp_limits(provider.clone(), 1)).unwrap().spawn();
         let stream = tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, client(&ca, None, b"http/1.1")).unwrap();
         assert_eq!(stream.info().group, NamedGroup::X25519MlKem768);
         let mut stream = stream;
@@ -398,7 +402,7 @@ mod tests {
         handle.stop();
         let _ = join.join();
 
-        let quic = Http3Server::bind(app, "127.0.0.1:0", Some(provider), quic_limits()).unwrap();
+        let quic = Http3Server::bind(app, "127.0.0.1:0", Some(provider), quic_limits(1)).unwrap();
         let serving = quic.start().unwrap();
         let h3 = Http3Client::new("127.0.0.1", quic.local_addr().port(), client(&ca, None, b"h3")).with_server_name(panel_tls::DEFAULT_NAME);
         let response = h3.get("/").unwrap();
