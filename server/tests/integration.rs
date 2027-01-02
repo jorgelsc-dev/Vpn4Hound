@@ -304,26 +304,36 @@ fn scenario(client: Option<&'static str>) {
     let own = "10.77.0.1";
     assert_eq!(lab.resolve(own, name).unwrap(), vec![10, 77, 0, 1]);
     let panel_ca = || CertificateTrust::from_pem(&fs::read_to_string(lab.folder.join("home/panel-tls/ca.pem")).unwrap());
-    let page = wait("the panel answers in the tunnel", || lab.get_https(own, name, panel_ca()).ok());
-    assert!(page.starts_with("HTTP/1.1 401"), "{page}");
+    let quic = |host: &str, path: &str, token: &str| lab.as_client(|| {
+        let config = TlsClientConfig { trust: Some(Arc::new(panel_ca())), ..TlsClientConfig::default() }.alpn(&["h3"]);
+        let mut client = Http3Client::new(own, 443, config).with_server_name(name).with_timeout(SOON);
+        client.authority = host.to_string();
+        let sign = format!("Bearer {token}");
+        let signed = [("authorization", sign.as_str())];
+        let answer = client.request("GET", path, if token.is_empty() { &[] } else { &signed }, b"", None).map_err(|e| format!("{e:?}"))?;
+        client.close();
+        Ok((answer.status, answer.text()))
+    });
+    let page = wait("the panel answers in the tunnel", || quic(name, "/", "").ok());
+    assert_eq!(page.0, 401, "{}", page.1);
+    assert!(lab.as_client(|| connect("10.77.0.1:443", SOON)).is_err(), "only HTTP/3");
     let plain = |host: &str| lab.as_client(|| request(connect("10.77.0.1:80", SOON)?, &format!("GET /?code=abc HTTP/1.1\r\nHost: {host}\r\n\r\n"))).unwrap();
     for host in [name, own] {
         let answer = plain(host);
         assert!(answer.starts_with("HTTP/1.1 308") && answer.contains(&format!("https://{name}/?code=abc\r\n")), "{answer}");
     }
-    assert!(lab.get_https(own, own, panel_ca()).unwrap().starts_with("HTTP/1.1 403"), "not by its address");
+    assert_eq!(quic(own, "/", "").unwrap().0, 403, "not by its address");
     assert!(connect("192.0.2.1:8765", SOON).is_err(), "not from the network of the server");
-    // Over HTTP/3 too, and there the panel still sees the network of the computer.
-    let quic = lab.as_client(|| {
-        let config = TlsClientConfig { trust: Some(Arc::new(panel_ca())), ..TlsClientConfig::default() }.alpn(&["h3"]);
-        let client = Http3Client::new(own, 443, config).with_server_name(name);
-        let sign = format!("Bearer {}", panel.token);
-        let answer = client.request("GET", "/api/manage/diagnostics", &[("host", name), ("authorization", &sign)], b"", None).map_err(|e| format!("{e:?}"))?;
-        client.close();
-        Ok((answer.status, answer.text()))
-    });
-    let (status, report) = quic.unwrap();
+    // The panel sees the network of the computer, not that of the VPN.
+    let (status, report) = quic(name, "/api/manage/diagnostics", &panel.token).unwrap();
     assert!(status == 200 && !report.contains("default route now uses"), "{status} {report}");
+    // The operator may open TCP too, for browsers without HTTP/3.
+    panel.post("/api/manage/web", r#"{"tunnel_http2": true}"#);
+    let page = wait("TCP answers", || lab.get_https(own, name, panel_ca()).ok());
+    assert!(page.starts_with("HTTP/1.1 401"), "{page}");
+    panel.post("/api/manage/web", r#"{"tunnel_http2": false}"#);
+    wait("TCP is closed again", || lab.as_client(|| connect("10.77.0.1:443", SOON)).is_err().then_some(()));
+    wait("HTTP/3 stays", || quic(name, "/", "").ok());
 
     // With it.
     panel.post("/api/manage/services/mitm/start", "{}");

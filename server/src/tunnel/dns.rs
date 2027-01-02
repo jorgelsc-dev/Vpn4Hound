@@ -442,7 +442,7 @@ impl Zone {
 
     /// Adds what the server knows and `dns.json` cannot: the panel name points to the addresses of the server in the
     /// tunnel, with an HTTPS record that announces HTTP/3. Records of the operator for the same name win.
-    pub fn with_server(mut self, addresses: &[IpAddr]) -> Zone {
+    pub fn with_server(mut self, addresses: &[IpAddr], http2: bool) -> Zone {
         let Some(name) = self.panel.clone() else { return self };
         let mut automatic = Vec::new();
         for ip in addresses {
@@ -452,11 +452,15 @@ impl Zone {
             };
             automatic.push(Record { name: name.clone(), kind, ttl: AUTOMATIC_TTL, data, priority: -1 });
         }
-        // SvcPriority 1, the same name (.), alpn h3, h2 and http/1.1, port 443 (RFC 9460).
-        let alpn = [&[2][..], b"h3", &[2], b"h2", &[8], b"http/1.1"].concat();
+        // SvcPriority 1 and the same name (.), then alpn, no-default-alpn (not even HTTP/1.1 over TCP) and port (RFC 9460).
+        let alpn = [&[2][..], b"h3", if http2 { b"\x02h2\x08http/1.1" } else { b"" }].concat();
         let mut https = vec![0, 1, 0];
-        https.extend([&1u16.to_be_bytes()[..], &(alpn.len() as u16).to_be_bytes(), &alpn, &3u16.to_be_bytes(), &2u16.to_be_bytes()].concat());
-        https.extend(crate::web::tunnel::PORT.to_be_bytes());
+        let port = crate::web::tunnel::PORT.to_be_bytes();
+        for (key, value) in [(1u16, Some(&alpn[..])), (2, (!http2).then_some(&[][..])), (3, Some(&port[..]))] {
+            if let Some(value) = value {
+                https.extend([&key.to_be_bytes()[..], &(value.len() as u16).to_be_bytes(), value].concat());
+            }
+        }
         automatic.push(Record { name: name.clone(), kind: HTTPS, ttl: AUTOMATIC_TTL, data: https, priority: -1 });
         automatic.retain(|record| !self.records.iter().any(|own| own.name == record.name && own.kind == record.kind));
         self.records.extend(automatic);
@@ -996,13 +1000,13 @@ mod tests {
     fn the_panel_and_the_catalog_are_answered_by_the_server() {
         let silent = upstream(None);
         let document = format!(r#"{{"upstreams": ["{}"], "timeout": 0.2, "catalog": true}}"#, silent.address);
-        let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
+        let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()], false);
         let dns = Resolver::new(zone);
         dns.set_devices(vec![Device { name: "panel".into(), addresses: vec!["10.77.0.9".parse().unwrap()] }]);
         let panel = answers(&ask_as(&dns, "10.77.0.2", "vpn.internal", 1));
         assert_eq!(panel, [(1, vec![10, 77, 0, 1])]);
         let https = answers(&ask_as(&dns, "10.77.0.2", "Vpn.Internal", HTTPS));
-        assert!(https.len() == 1 && https[0].1.windows(2).any(|pair| pair == b"h3"), "HTTP/3 is announced");
+        assert_eq!(https[0].1, *b"\0\x01\0\0\x01\0\x03\x02h3\0\x02\0\0\0\x03\0\x02\x01\xbb", "only HTTP/3 is announced");
         let ipv6 = ask_as(&dns, "10.77.0.2", "vpn.internal", 28);
         assert_eq!((ipv6[3] & 0xf, answers(&ipv6).len()), (NOERROR, 0), "the name exists, without IPv6");
         assert_eq!(ask_as(&dns, "10.77.0.2", "other.vpn.internal", 1)[3] & 0xf, NXDOMAIN);
@@ -1029,7 +1033,7 @@ mod tests {
         assert_eq!(answers(&ask_as(&dns, "10.77.0.2", "hp-office.home.arpa", 1)), [(1, vec![192, 168, 1, 40])]);
         assert_eq!(items(&dns.status().get("catalog").unwrap().clone(), "services").len(), 2);
 
-        let off = Zone::compile(&Json::parse(r#"{"panel": "", "catalog": false}"#).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
+        let off = Zone::compile(&Json::parse(r#"{"panel": "", "catalog": false}"#).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()], false);
         assert!(off.records.is_empty() && off.catalog_domain().is_none());
         for bad in [r#"{"panel": 5}"#, r#"{"zones": "home.arpa"}"#, r#"{"catalog": "yes"}"#] {
             assert!(Zone::compile(&Json::parse(bad).unwrap()).is_err(), "{bad}");

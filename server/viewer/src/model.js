@@ -178,8 +178,8 @@ export function hexdump(hex) {
   return lines.join('\n');
 }
 
-// The panel in the tunnel takes requests of up to 384 KiB.
-export const UPLOAD_PIECE = 256 * 1024;
+// The panel in the tunnel takes requests of up to 160 KiB.
+export const UPLOAD_PIECE = 128 * 1024;
 
 // The lines of a key log (ASCII), without comments, in texts that fit in one request.
 export function keylogPieces(text, size = UPLOAD_PIECE) {

@@ -1,5 +1,6 @@
 //! The panel inside the tunnel: `https://vpn.internal` on the address of the server in the VPN, port 443,
-//! over TLS 1.3 (TCP) and HTTP/3 (QUIC, UDP), with a post-quantum key exchange. Port 80 only sends browsers there.
+//! over HTTP/3 (QUIC, UDP) with a post-quantum key exchange. Port 80 only sends browsers there. TCP 443 stays closed
+//! unless `tunnel_http2` in `web.json` opens it to browsers without HTTP/3.
 //!
 //! The sockets are opened in the network of the running server, so they exist only while it runs and only peers reach
 //! them; the requests go to the same application as the panel of this computer. A peer whose entry in `server.json`
@@ -23,7 +24,7 @@ use wsbuilder::{obj, Json};
 use vpn4hound_common::net::Cidr;
 
 use crate::events::{emit, Level};
-use crate::files::{items, text};
+use crate::files::{flag, items, text};
 use crate::panel_tls::{self, Identity, Provider};
 use crate::tunnel::{config, dns, network};
 use crate::web::access::{Role, Session};
@@ -35,7 +36,7 @@ pub const PORT: u16 = 443;
 pub const PLAIN_PORT: u16 = 80;
 /// The biggest body of a request. HTTP/2 and HTTP/3 keep it whole before the panel knows who sends it, so the limits of
 /// the listeners bound what strangers can fill; the browser sends files in smaller pieces (`UPLOAD_PIECE`).
-const MAX_BODY: usize = 384 * 1024;
+const MAX_BODY: usize = 160 * 1024;
 const ROUND: Duration = Duration::from_secs(3);
 /// How long a browser may remember that the panel also speaks HTTP/3.
 const ALT_SVC_AGE: u64 = 86400;
@@ -46,6 +47,8 @@ struct Wanted {
     namespace: String,
     identity: Identity,
     exchange: String,
+    /// Whether TCP 443 answers too, with HTTP/2 and HTTP/1.1.
+    http2: bool,
 }
 
 struct Running {
@@ -140,7 +143,7 @@ fn wanted() -> Result<Wanted, String> {
     if addresses.is_empty() {
         return Err("The VPN server has no address in the tunnel.".into());
     }
-    Ok(Wanted { namespace, identity: Identity { name: dns::panel_name(), addresses }, exchange: text(&web, "tunnel_key_exchange").to_string() })
+    Ok(Wanted { namespace, identity: Identity { name: dns::panel_name(), addresses }, exchange: text(&web, "tunnel_key_exchange").to_string(), http2: flag(&web, "tunnel_http2") })
 }
 
 fn read_peers() -> Peers {
@@ -174,16 +177,16 @@ fn redirection(name: &str) -> Arc<App> {
     app.finalize()
 }
 
-/// Limits of each of the `listeners` (one per address). Together at most 96 MiB of bodies: 32 connections, 8 requests each.
+/// Limits of each of the `listeners` (one per address). Together at most 40 MiB of bodies: 32 connections, 8 requests each.
 fn tcp_limits(tls: Arc<dyn TlsProvider>, listeners: usize) -> ServerConfig {
     let workers = (32 / listeners.max(1)).max(1);
     ServerConfig { tls: Some(tls), max_connection_workers: workers, max_concurrent_streams: 8, max_request_body_bytes: MAX_BODY, ..ServerConfig::default() }
 }
 
-/// Together at most 600 MiB: 8 connections, where QUIC always accepts 100 requests, and each request holds its body and
-/// a frame of the same size that has not ended. Browsers without a place here use HTTP/2.
+/// Together at most 500 MiB: 16 connections, where QUIC always accepts 100 requests, and each request holds its body and
+/// a frame of the same size that has not ended.
 fn quic_limits(listeners: usize) -> Http3Options {
-    let connections = (8 / listeners.max(1)).max(1);
+    let connections = (16 / listeners.max(1)).max(1);
     Http3Options { require_address_validation: true, max_connections: connections, max_request_body_bytes: MAX_BODY, ..Http3Options::default() }
 }
 
@@ -196,10 +199,10 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     for ip in &wanted.identity.addresses {
         let address = SocketAddr::new(*ip, PORT);
         let (limits, options) = (tcp_limits(tls.clone(), listeners), quic_limits(listeners));
-        let (app_tcp, app_quic, tls_quic) = (app.clone(), app.clone(), tls.clone());
+        let (app_tcp, app_quic, tls_quic, http2) = (app.clone(), app.clone(), tls.clone(), wanted.http2);
         let explain = |e: std::io::Error| format!("Cannot listen on {address} in the tunnel: {e}");
         let bound = network::inside(&wanted.namespace, move || {
-            let tcp = Server::bind(app_tcp, address, limits).map_err(explain)?;
+            let tcp = http2.then(|| Server::bind(app_tcp, address, limits).map_err(explain)).transpose()?;
             let quic = Http3Server::bind(app_quic, address, Some(tls_quic), options).map_err(explain)?;
             Ok((tcp, quic))
         });
@@ -210,9 +213,11 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
                 return Err(error);
             }
         };
-        let listener = listener_on(address);
-        let (handle, _, join) = tcp.spawn();
-        running.tcp.push((handle, join, listener));
+        if let Some(tcp) = tcp {
+            let listener = listener_on(address);
+            let (handle, _, join) = tcp.spawn();
+            running.tcp.push((handle, join, listener));
+        }
         let join = quic.start().map_err(|e| format!("Cannot start HTTP/3: {e}"))?;
         running.quic.push((quic, join));
 
@@ -324,7 +329,8 @@ impl Tunnel {
             Some(running) => {
                 let mut described = running.provider.describe();
                 described.set("listening", true).set("port", i64::from(PORT)).set("url", format!("https://{}/", running.wanted.identity.name));
-                described.set("protocols", vec![Json::from("TLS 1.3 (TCP)"), Json::from("HTTP/3 (QUIC)")]);
+                let http2 = running.wanted.http2.then_some("HTTP/2 (TCP)");
+                described.set("protocols", ["HTTP/3 (UDP)"].into_iter().chain(http2).map(Json::from).collect::<Vec<_>>()).set("http2", running.wanted.http2);
                 described
             }
             None => obj! { "listening" => false, "reason" => lock(&self.error).as_str() },
@@ -408,7 +414,7 @@ mod tests {
         let response = h3.get("/").unwrap();
         assert_eq!((response.status, response.text(), h3.post_quantum()), (200, "tls=true".to_string(), true));
         let sent = |size: usize| h3.post("/", "application/octet-stream", &vec![0; size]).unwrap().status;
-        assert_eq!((sent(256 * 1024), sent(MAX_BODY + 1)), (200, 413), "a piece of a file fits, and strangers cannot send more");
+        assert_eq!((sent(128 * 1024), sent(MAX_BODY + 1)), (200, 413), "a piece of a file fits, and strangers cannot send more");
         h3.close();
         quic.stop();
         let _ = serving.join();

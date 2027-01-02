@@ -284,6 +284,8 @@ pub struct Server {
     /// The thread that keeps the DNS-SD catalog of the private network, and how to end it.
     catalog: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
     dns_file: Watched,
+    /// The settings of the panel: its record says whether it accepts HTTP/2.
+    web_file: Watched,
     dns_error: String,
     /// When `dns.json` says that devices may ask no other resolver: the addresses of the server, and its upstreams.
     /// A device on this same computer carries the questions of the server to its upstreams, so it may reach them.
@@ -376,6 +378,7 @@ impl Server {
             dns: None,
             catalog: None,
             dns_file: Watched::new(dns::path()),
+            web_file: Watched::new(crate::web::settings::path()),
             dns_error: String::new(),
             dns_enforced: None,
             guard: Guard::new(),
@@ -575,7 +578,8 @@ impl Server {
     }
 
     fn load_dns(&mut self) {
-        if !self.dns_file.changed() {
+        let (dns, web) = (self.dns_file.changed(), self.web_file.changed());
+        if !dns && !web {
             return;
         }
         let result = Zone::load().and_then(|zone| self.apply_dns(zone));
@@ -620,7 +624,7 @@ impl Server {
             return Ok(());
         }
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
-        let zone = zone.with_server(&servers);
+        let zone = zone.with_server(&servers, flag(&crate::web::settings::load(), "tunnel_http2"));
         self.dns_enforced = zone.enforce.then(|| (servers, zone.upstream_addresses()));
         let sources = zone.blocklists.clone();
         if let Some(dns) = &self.dns {
