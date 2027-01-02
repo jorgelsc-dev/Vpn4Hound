@@ -17,7 +17,7 @@ use crate::web::services::{running, Service};
 use crate::web::Panel;
 use crate::Res;
 
-pub const PACKAGE: Package = Package { name: "vpn4hound-server", executable: "Vpn4HoundServer" };
+pub const PACKAGE: Package = Package { name: "vpn4hound-server" };
 /// Seconds that the answer of GitHub is used again.
 const FRESH: f64 = 6.0 * 3600.0;
 /// Environment variable with the descriptor of the handoff. Its content never goes in arguments or variables.
@@ -130,6 +130,14 @@ fn install(panel: &Panel, release: &Release) -> Res<()> {
     Ok(())
 }
 
+/// Deletes the link by which a panel up to 0.13.3 finds this version (see packaging/server/postinst).
+pub fn forget_old_name() {
+    let link = std::path::Path::new("/usr/bin/Vpn4HoundServer");
+    if link.is_symlink() {
+        let _ = std::fs::remove_file(link);
+    }
+}
+
 /// What the previous version left for this process.
 pub fn receive() -> Json {
     let Some(fd) = std::env::var(HANDOFF).ok().and_then(|text| text.parse().ok()).filter(|fd| *fd > 2) else { return Json::Null };
@@ -158,6 +166,6 @@ pub fn hand_over(panel: &Panel, services: &[Service]) -> String {
         return error.to_string();
     }
     println!("Update installed. Starting the new version…");
-    let mut command = Command::new(format!("/usr/bin/{}", PACKAGE.executable));
+    let mut command = Command::new(format!("/usr/bin/{}", PACKAGE.name));
     command.args(std::env::args_os().skip(1)).env(HANDOFF, file.as_raw_fd().to_string()).exec().to_string()
 }

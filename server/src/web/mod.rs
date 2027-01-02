@@ -28,7 +28,7 @@ use crate::events::{emit, Level};
 use crate::files::{flag, int, num, packet_db, text, token, unix_now};
 use crate::mitm::ca::{self, Ca};
 use crate::mitm::proxy::Scope;
-use crate::tunnel::config;
+use crate::tunnel::{config, dns};
 use crate::web::access::Access;
 use crate::web::captures::Captures;
 use crate::web::gate::{links, Choice, Gate, Table};
@@ -253,8 +253,11 @@ pub fn run(options: &Options) -> Res<()> {
     let (handle, _, serving) = server.spawn();
     emit("web", Level::Info, "service.started", obj! { "port" => i64::from(address.port()) });
     codes::announce(&host.to_string(), address.port());
+    update::forget_old_name();
+    // A one-time link would skip the authenticator of who set one, and would stay in the journal of a service.
+    let code = (!options.service && !panel.access.has_mfa()).then(|| codes::create(codes::DEFAULT_MINUTES).ok()).flatten();
     // Unlike println!, this does not end the panel when nobody reads its output.
-    let _ = writeln!(std::io::stdout(), "{}", greeting(&panel, proxy_address, options.service));
+    let _ = writeln!(std::io::stdout(), "{}", greeting(&panel, proxy_address, options.service, code.as_deref()));
     if options.service {
         let _ = std::io::stdout().flush();
     }
@@ -290,8 +293,36 @@ fn panel_host(text: &str) -> Res<Ipv4Addr> {
     }
 }
 
-/// What the panel prints when it starts. A service never prints the token, which would stay in the journal.
-fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool) -> String {
+/// The addresses where a browser of another device signs in with a one-time code, one per line.
+fn code_links(everywhere: bool, choice: &Choice, port: u16, code: &str) -> String {
+    let table = Table::read();
+    let mut rows = if everywhere { links(&table, choice, port) } else { Vec::new() };
+    if let Some(name) = table.local_name().filter(|_| !rows.is_empty()) {
+        rows.push((format!("http://{name}:{port}"), "same networks, by name".into()));
+    }
+    if config::load().is_ok() && settings::load().get("tunnel_panel") != Some(&Json::Bool(false)) {
+        rows.push((format!("https://{}", dns::panel_name()), "inside the VPN, while it runs".into()));
+    }
+    rows.iter().map(|(link, place)| format!("  {link}/?code={code}   ({place})\n")).collect()
+}
+
+/// Makes a one-time code for the panel that runs, and prints its links.
+pub fn print_code(minutes: u64) -> Res<()> {
+    let panel = codes::running().ok_or("The Web Manager is not running. Start it with: vpn4hound-server start")?;
+    let port = u16::try_from(int(&panel, "port", 0)).map_err(|_| "The Web Manager did not say its port.")?;
+    let code = codes::create(minutes)?;
+    let everywhere = text(&panel, "host").parse::<Ipv4Addr>().is_ok_and(|host| host.is_unspecified());
+    let host = if everywhere { "127.0.0.1" } else { text(&panel, "host") };
+    println!("One-time link: administrator, no password. Open one of these addresses: the code works once and expires in {minutes} min.\n");
+    println!("  http://{host}:{port}/?code={code}   (this computer)\n{}", code_links(everywhere, &settings::interfaces(&settings::load()), port, &code));
+    println!("Signing out ends the session. {NEXT_STEPS}\nOver plain HTTP: share it only on networks you trust.");
+    Ok(())
+}
+
+const NEXT_STEPS: &str = "Inside, on the Map: node 14 creates the server and the profiles of the devices, and node 13 invites other people with a role.";
+
+/// What the panel prints when it starts. A service never prints the token or a code, which would stay in the journal.
+fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool, code: Option<&str>) -> String {
     let port = panel.address.port();
     let local = if panel.address.ip().is_unspecified() { SocketAddrV4::new(Ipv4Addr::LOCALHOST, port) } else { panel.address };
     let mut text = if is_service {
@@ -299,11 +330,19 @@ fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool) -> String {
     } else {
         format!(
             "vpn4hound-server: http://{local}/?token={}\n\
-             Open that exact URL: it carries the access token of this run. Over SSH, forward the same local port number.\n",
+             On this computer, open that exact URL: it carries the access token of this run. Over SSH, forward the same local port number.\n",
             panel.access.token
         )
     };
-    if panel.address.ip().is_unspecified() {
+    let everywhere = panel.address.ip().is_unspecified();
+    let signed = code.map(|code| code_links(everywhere, &panel.gate.choice(), port, code)).unwrap_or_default();
+    if !signed.is_empty() {
+        text += &format!(
+            "\nFrom another device, open one of these addresses. The code works once, as administrator and without a password, and expires in {} min:\n\n\
+             {signed}\nAnother code: vpn4hound-server code. Over plain HTTP: use it only on networks you trust.\n{NEXT_STEPS}\n\n",
+            codes::DEFAULT_MINUTES
+        );
+    } else if everywhere {
         let others = links(&Table::read(), &panel.gate.choice(), port);
         if others.is_empty() {
             text += "No other interface may reach the panel now; choose them in the panel (Web panel node).\n";
@@ -323,4 +362,18 @@ fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool) -> String {
         proxies.join(", "),
         if is_service { "" } else { " Ctrl+C stops this service." }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::Sandbox;
+
+    #[test]
+    fn the_links_of_a_code_follow_what_can_be_reached() {
+        let _sandbox = Sandbox::new();
+        assert_eq!(code_links(false, &Choice::All, 8765, "abc"), "", "only this computer, and no VPN yet");
+        config::init_server(&config::Init::default()).unwrap();
+        assert_eq!(code_links(false, &Choice::All, 8765, "abc"), "  https://panel.home.arpa/?code=abc   (inside the VPN, while it runs)\n");
+    }
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use vpn4hound_cli::{config, connect, socks, telemetry, trust};
 use vpn4hound_common::{process, updates, VERSION};
 
-const PACKAGE: updates::Package = updates::Package { name: "vpn4hound-cli", executable: "Vpn4HoundCli" };
+const PACKAGE: updates::Package = updates::Package { name: "vpn4hound-cli" };
 
 const USAGE: &str = "\
 usage: vpn4hound-cli [options] [peer]

@@ -11,14 +11,14 @@ component=${1:?server|cli} version=${2:?version} out=${3:?outdir}
 root=$(git rev-parse --show-toplevel)
 here="$root/packaging"
 case "$component" in
-  server) pkg=vpn4hound-server exe=Vpn4HoundServer
+  server) pkg=vpn4hound-server
           extra=", iproute2, iptables, libsqlite3-0"
           recommends="sudo"
           summary="Vpn4Hound VPN server, traffic inspection and web control panel"
           details=" Isolated post-quantum (X25519 + ML-KEM-768) UDP VPN server with capture,
  inspection and a loopback web control panel. Run vpn4hound-server (or the
  desktop launcher): it asks for sudo and prints the panel URL." ;;
-  cli)    pkg=vpn4hound-cli exe=Vpn4HoundCli
+  cli)    pkg=vpn4hound-cli
           extra=""
           recommends="sudo, systemd-resolved"
           summary="Vpn4Hound full-tunnel VPN client"
@@ -35,13 +35,10 @@ mkdir -p "$work/pkg/usr/bin" "$work/pkg/DEBIAN" "$work/pkg/usr/share/doc/$pkg"
 
 # The shared target directory only caches dependencies; the sources come from HEAD.
 (cd "$work" && VPN4HOUND_VERSION=$version CARGO_TARGET_DIR="$root/target/deb" cargo build --quiet --locked --release -p "$pkg")
-install -m0755 "$root/target/deb/release/$exe" "$work/pkg/usr/bin/$exe"
-# The command has the name of the package; the file keeps its old name for the units and panels already installed.
-ln -s "$exe" "$work/pkg/usr/bin/$pkg"
-programs=("$exe" "$pkg")
-[[ "$("$work/pkg/usr/bin/$exe" --version)" == "$pkg $version" ]]
+install -m0755 "$root/target/deb/release/$pkg" "$work/pkg/usr/bin/$pkg"
+[[ "$("$work/pkg/usr/bin/$pkg" --version)" == "$pkg $version" ]]
 # Weak symbols are optional: the program works without them.
-glibc=$(objdump -T "$work/pkg/usr/bin/$exe" | awk '$2 != "w"' | grep -oE 'GLIBC_[0-9.]+' | cut -d_ -f2 | sort -uV | tail -1)
+glibc=$(objdump -T "$work/pkg/usr/bin/$pkg" | awk '$2 != "w"' | grep -oE 'GLIBC_[0-9.]+' | cut -d_ -f2 | sort -uV | tail -1)
 depends="libc6 (>= $glibc), libgcc-s1, ca-certificates$extra"
 printf 'Vpn4Hound %s\nhttps://github.com/jorgelsc-dev/vpn4hound\nLicense: MIT\n' "$version" > "$work/pkg/usr/share/doc/$pkg/copyright"
 install -d "$work/pkg/usr/lib/systemd/system"
@@ -68,5 +65,5 @@ Description: $summary
 $details
 EOF
 dpkg-deb --root-owner-group --build "$work/pkg" "$out/${pkg}_${version}_${arch}.deb" >/dev/null
-tar -C "$work/pkg/usr/bin" --owner=0 --group=0 -czf "$out/${pkg}_${version}_linux_${arch}.tar.gz" "${programs[@]}"
+tar -C "$work/pkg/usr/bin" --owner=0 --group=0 -czf "$out/${pkg}_${version}_linux_${arch}.tar.gz" "$pkg"
 echo "$out/${pkg}_${version}_${arch}.deb"

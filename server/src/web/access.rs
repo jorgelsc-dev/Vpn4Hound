@@ -200,6 +200,11 @@ impl Access {
         Ok(Access { token, cookie: format!("vpn4hound_{port}"), mfa, state: Mutex::default() })
     }
 
+    /// Whether the token also needs the code of an authenticator.
+    pub fn has_mfa(&self) -> bool {
+        self.mfa.is_some()
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }

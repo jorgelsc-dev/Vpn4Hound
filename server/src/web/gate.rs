@@ -105,6 +105,12 @@ impl Table {
         Table { addresses, addresses6, routes, hostname: hostname() }
     }
 
+    /// The name that Avahi gives to this computer on its networks, when it runs.
+    pub fn local_name(&self) -> Option<String> {
+        let is_announced = !self.hostname.is_empty() && !self.hostname.contains('.') && std::path::Path::new("/run/avahi-daemon/socket").exists();
+        is_announced.then(|| format!("{}.local", self.hostname.to_ascii_lowercase()))
+    }
+
     /// Whether this address leads to this computer.
     pub fn is_own(&self, ip: IpAddr) -> bool {
         let ip = match ip {

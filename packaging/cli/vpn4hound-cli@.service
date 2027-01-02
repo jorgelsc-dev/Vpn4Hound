@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=-/etc/vpn4hound-cli/%i.conf
-ExecStart=/usr/bin/Vpn4HoundCli --no-update-check $OPTIONS /etc/vpn4hound-cli/%i.json
+ExecStart=/usr/bin/vpn4hound-cli --no-update-check $OPTIONS /etc/vpn4hound-cli/%i.json
 Restart=on-failure
 RestartSec=5
 

@@ -1,6 +1,6 @@
 # Server context
 
-- Rust, crate `vpn4hound-server` (executable `Vpn4HoundServer`), migrated from Python on 2026-12-26. Dependencies: `libc` and `wsbuilder` only. Shared code is in `../common`.
+- Rust, crate `vpn4hound-server` (executable `vpn4hound-server`), migrated from Python on 2026-12-26. Dependencies: `libc` and `wsbuilder` only. Shared code is in `../common`.
 - `src/cli.rs`: table of commands; the usage text of each one is also its parser. Runs itself again under sudo when the configuration is not accessible. `src/assistant.rs`: `chat`.
 - `src/tunnel/`: `server.rs` (packet loop, `status.json`), `network.rs` (private namespace `v4hs-…`, NAT, journal for crash recovery; calls `ip` and `iptables`), `config.rs` (server.json and profiles), `dns*.rs`.
 - `src/capture/`: a bounded copy of the tunnel packets written to `packets.db` by a thread of the server. No separate process, no mirror interface.

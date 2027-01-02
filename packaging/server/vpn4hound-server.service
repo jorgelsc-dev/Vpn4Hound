@@ -8,7 +8,7 @@ ConditionPathExists=/etc/vpn4hound/server.json
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/bin/Vpn4HoundServer up
+ExecStart=/usr/bin/vpn4hound-server up
 Restart=on-failure
 RestartSec=5
 
