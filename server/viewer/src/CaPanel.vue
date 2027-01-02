@@ -12,7 +12,7 @@ certutil -A -n Vpn4Hound -t "C,," -i vpn4hound-server-ca.pem -d sql:$HOME/.pki/n
 # Firefox (replace <profile>)
 certutil -A -n Vpn4Hound -t "C,," -i vpn4hound-server-ca.pem -d sql:$HOME/.mozilla/firefox/<profile>
 
-# Node.js tools such as Claude Code (no system store needed)
+# Node.js tools (no system store needed)
 export NODE_EXTRA_CA_CERTS=$HOME/vpn4hound-server-ca.pem
 
 # One-off check

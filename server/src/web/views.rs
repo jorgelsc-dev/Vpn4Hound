@@ -1,6 +1,7 @@
 //! The views of the panel by protocol: what the packet history, the inspection and the caches say about each one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use wsbuilder::{obj, Json};
 
@@ -10,7 +11,7 @@ use crate::files::{flag, home, int, items, lock_dir, mitm_db, num, packet_db, re
 use crate::mitm::exchange::{header, Headers};
 use crate::mitm::store::{self, Kind};
 use crate::tunnel::dns::{normalize, Zone};
-use crate::tunnel::server::{dns_cache_path, live_status};
+use crate::tunnel::server::{blocked_path, dns_cache_path, live_status};
 use crate::web::{cache, settings, Panel};
 use crate::Res;
 
@@ -152,9 +153,9 @@ fn tls(ask: &Ask) -> Json {
     view
 }
 
-/// The cached answers that the server showed last, if it was a moment ago.
-fn dns_cache() -> Json {
-    let shown = read_object(&dns_cache_path());
+/// What the server showed last when somebody asked (its cached answers, its latest blocks), if it was a moment ago.
+fn recent(path: &Path) -> Json {
+    let shown = read_object(path);
     let age = unix_now() - num(&shown, "at");
     if live_status().is_none() || !(-1.0..60.0).contains(&age) {
         return obj! { "available" => false, "running" => live_status().is_some() };
@@ -172,7 +173,8 @@ impl Panel {
         Ok(Some(match name {
             "traffic" => views::traffic(&packet_db(), &Peers::load(), &ask),
             "dns" => views::dns(&packet_db(), &Peers::load(), &ask),
-            "dns-cache" => dns_cache(),
+            "dns-cache" => recent(&dns_cache_path()),
+            "blocked" => recent(&blocked_path()),
             "http" => http(self, &ask, &search),
             "tls" => tls(&ask),
             "messages" => views::messages(&packet_db(), &Peers::load(), &ask),

@@ -11,11 +11,12 @@ use wsbuilder::{obj, Json};
 
 use crate::bounded::Bounded;
 use crate::events::{emit, Level};
-use crate::files::text;
+use crate::files::{int, text};
 use crate::mitm::ca::Ca;
 use crate::mitm::exchange::Exchange;
 use crate::mitm::observe::Observer;
 use crate::mitm::relay::{is_timeout, relay, Stream};
+use crate::policy::judge::{Asker, Judge};
 use crate::tls_hello::{self, Hello, Peek};
 
 /// Direction changes kept per encrypted connection.
@@ -69,6 +70,7 @@ pub fn describe(facts: &mut Json, failure: &Failure) {
         "upstream_connect" => "The destination could not be reached. Check the uplink, DNS, firewall and whether the destination is up.",
         "upstream_tls" => "TLS with the destination failed. Check its certificate and protocol support. No insecure retry was attempted.",
         "refused" => "Browsers of other computers reach only public addresses through the proxy: not this computer, its loopback or local networks.",
+        "policy" => "A rule refused a request of this connection, or one that could not be read while rules about addresses are active.",
         "client_tls" => "The client refused the certificate. Check that it trusts the CA; apps that pin certificates belong in the never-decrypt list.",
         _ => "The connection broke while it was in use.",
     };
@@ -118,6 +120,8 @@ pub struct Inspector {
     pub limit: usize,
     pub idle: Duration,
     pub report: Report,
+    /// Applies the rules to each request.
+    pub judge: Option<Arc<Judge>>,
     skipped: Mutex<Skipped>,
 }
 
@@ -143,7 +147,7 @@ fn upstream(socket: TcpStream, name: &str, config: TlsClientConfig) -> io::Resul
 
 impl Inspector {
     pub fn new(ca: Arc<Ca>, trust: Arc<CertificateTrust>, scope: Scope, limit: usize, report: Report) -> Inspector {
-        Inspector { ca, trust, scope, limit, idle: Duration::from_secs(120), report, skipped: Mutex::new(Bounded::new(1024)) }
+        Inspector { ca, trust, scope, limit, idle: Duration::from_secs(120), report, judge: None, skipped: Mutex::new(Bounded::new(1024)) }
     }
 
     /// Serves one client connection to `port` of `host` (a name, or an address when the client gave none).
@@ -151,7 +155,7 @@ impl Inspector {
     pub fn serve(&self, client: TcpStream, host: &str, port: u16, connect: &dyn Fn() -> Result<TcpStream, Failure>) -> Exchange {
         let mut exchange = Exchange::new("TCP", &format!("tcp://{host}:{port}"), "TCP raw; application encryption possible", self.limit);
         if let Ok(peer) = client.peer_addr() {
-            exchange.facts.set("client", peer.ip().to_string());
+            exchange.facts.set("client", peer.ip().to_string()).set("address", host).set("port", i64::from(port));
         }
         let _ = client.set_write_timeout(Some(self.idle));
         let result = match peek_hello(&client, Duration::from_millis(500).min(self.idle)) {
@@ -211,6 +215,7 @@ impl Inspector {
                 _ if changes < MAX_TURNS => exchange.turns.push((from_client, data.len() as u64)),
                 _ => {}
             }
+            true
         };
         relay(Stream::Plain(client), Stream::Plain(server), self.idle, seen).map_err(at("relay"))
     }
@@ -238,15 +243,21 @@ impl Inspector {
             report(row);
         };
         let mut observer = Observer::new(Box::new(send), about.0, about.1, about.2, self.limit);
+        let asker = |client| Asker { client, far: text(&exchange.facts, "address").parse().ok(), port: int(&exchange.facts, "port", 0) as u16 };
+        if let (Some(judge), Some(asker)) = (self.judge.clone(), text(&exchange.facts, "client").parse().ok().map(asker)) {
+            let must_read = judge.must_read();
+            observer = observer.judged(Box::new(move |method, url| judge.allows(asker, method, url)), must_read);
+        }
         let result = relay(client, server, self.idle, |from_client, data| {
             exchange.body(from_client).feed(data);
             observer.feed(from_client, data);
+            !observer.is_refused
         });
         observer.close();
         if let Some(reason) = observer.error {
             exchange.facts.set("note", format!("The decoder stopped ({reason}); the bytes went on unchanged."));
         }
-        result.map_err(at("relay"))
+        result.map_err(at(if observer.is_refused { "policy" } else { "relay" }))
     }
 }
 
@@ -323,6 +334,7 @@ mod tests {
         let upstream = if site_is_trusted { site.authority.trust() } else { CertificateTrust::default() };
         let mut inspector = Inspector::new(Arc::new(Ca::open(&ca::dir()).unwrap()), Arc::new(upstream), scope, 1000, report);
         inspector.idle = Duration::from_millis(idle);
+        inspector.judge = Some(Arc::new(Judge::default()));
         let (client, near) = pair();
         let browser = std::thread::spawn(move || {
             client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
@@ -366,6 +378,20 @@ mod tests {
         let connection = &seen.connection;
         assert_eq!((text(connection, "alpn"), text(connection, "sni"), text(connection, "client")), ("http/1.1", "shop.example", "127.0.0.1"));
         assert!(text(connection, "mode").contains("decrypted") && connection.get("error").is_none());
+    }
+
+    #[test]
+    fn a_refused_address_never_reaches_the_site() {
+        let _sandbox = Sandbox::new();
+        let rule = |regex: &str| Json::parse(&format!(r#"{{"rules": [{{"id": "shop", "action": "drop", "url_regex": "{regex}"}}]}}"#)).unwrap();
+        crate::files::write_json(&crate::files::home().join("policy.json"), &rule("^shop.example/cart$")).unwrap();
+        let site = site(false);
+        let seen = visit(&site, everything(), true, Some(own_ca()), 5000);
+        assert!(seen.answer.is_err() || seen.answer.as_deref() == Ok(""), "{:?}", seen.answer);
+        assert_eq!((seen.requests.len(), text(&seen.connection, "errorStage")), (1, "policy"));
+        assert!(text(&seen.requests[0], "note").contains("rule") && seen.requests[0].get("status").is_none_or(Json::is_null));
+        crate::files::write_json(&crate::files::home().join("policy.json"), &rule("^shop.example/other$")).unwrap();
+        assert!(visit(&site, everything(), true, Some(own_ca()), 5000).answer.unwrap().ends_with("hello"));
     }
 
     #[test]

@@ -108,6 +108,12 @@ pub fn staged() -> Vec<Json> {
     found.into_iter().map(without_document).collect()
 }
 
+/// The rules in a staged change, if it is of rules.
+pub fn staged_policy(id: &str) -> Option<Json> {
+    let staged = read_json(&staged_path(id).ok()?).ok()?;
+    staged.get("document").filter(|_| text(&staged, "file") == "policy.json").cloned()
+}
+
 fn staged_path(id: &str) -> Res<PathBuf> {
     let valid = !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     Some(staged_dir().join(format!("{id}.json"))).filter(|path| valid && path.is_file()).ok_or_else(|| "Unknown staged change.".into())

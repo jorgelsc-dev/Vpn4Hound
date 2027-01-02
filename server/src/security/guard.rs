@@ -36,13 +36,13 @@ fn state_path() -> PathBuf {
 
 /// A token bucket; a rate of 0 is no limit.
 #[derive(Default)]
-struct Bucket {
+pub struct Bucket {
     tokens: f64,
     last: Option<Instant>,
 }
 
 impl Bucket {
-    fn take(&mut self, amount: f64, rate: f64, burst: f64, now: Instant) -> bool {
+    pub fn take(&mut self, amount: f64, rate: f64, burst: f64, now: Instant) -> bool {
         if rate <= 0.0 {
             return true;
         }
@@ -210,6 +210,7 @@ fn describe(kind: Kind) -> &'static str {
         Kind::RateLimit => "over its rate limit",
         Kind::Signature => "sent a known attack string",
         Kind::Honeypot => "connected to a decoy of the honeypot (probing the server)",
+        Kind::Rule => "a rule of the policy matched",
     }
 }
 
@@ -471,7 +472,9 @@ impl Guard {
 
     fn raise(&mut self, peer: &str, kind: Kind, severity: Option<Severity>, details: Json, now: Instant) {
         let Some(severity) = severity.or_else(|| self.config.severity(kind)) else { return };
-        let key = (peer.to_string(), kind);
+        // Each rule asks for its own alert.
+        let about = if kind == Kind::Rule { format!("{peer}\n{}", text(&details, "rule")) } else { peer.to_string() };
+        let key = (about, kind);
         // A more severe alert of the same kind is never held back.
         if self.cooldowns.get(&key).is_some_and(|(last, before)| now - *last < self.config.cooldown && severity <= *before) {
             self.suppressed += 1;

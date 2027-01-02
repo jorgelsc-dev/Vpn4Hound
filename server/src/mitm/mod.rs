@@ -26,6 +26,7 @@ use crate::files::{flag, home, int, items, lock_dir, mitm_db, read_object, remov
 use crate::mitm::ca::Ca;
 use crate::mitm::proxy::{dial, log, Inspector, Scope};
 use crate::mitm::store::{Kind, Store};
+use crate::policy::judge::Judge;
 use crate::tunnel::{config, network};
 use crate::Res;
 
@@ -220,6 +221,9 @@ fn original_destination(socket: &TcpStream) -> Option<SocketAddrV4> {
 fn accept(listener: &TcpListener, inspector: &Arc<Inspector>, store: &Arc<Store>) {
     let active = Arc::new(AtomicUsize::new(0));
     while !is_stopping() {
+        if let Some(judge) = &inspector.judge {
+            judge.tick();
+        }
         if !wait_readable([listener.as_raw_fd()], Duration::from_millis(500))[0] {
             continue;
         }
@@ -262,7 +266,9 @@ pub fn run(all_domains: bool) -> Res<()> {
     let started = obj! { "allDomains" => scope.all, "domainCount" => scope.domains.len() as i64, "port" => int(&settings, "port", 0), "namespace" => namespace.as_str() };
     let requests = store.clone();
     let report = Arc::new(move |row| requests.add(Kind::Requests, &row));
-    let inspector = Arc::new(Inspector::new(ca, trust, scope, limit, report));
+    let mut inspector = Inspector::new(ca, trust, scope, limit, report);
+    inspector.judge = Some(Arc::new(Judge::default()));
+    let inspector = Arc::new(inspector);
     let subnet = text(&config::load()?, "subnet").to_string();
     handle_signals();
     network::inside(&namespace, || {

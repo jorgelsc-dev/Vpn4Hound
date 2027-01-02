@@ -89,6 +89,7 @@ vpn4hound-server del phone
 | `ca`, `ca inspection` | the public CA of the panel, or of the inspection, and the command that trusts it on a device (`vpn4hound-cli ca …`) |
 | `mitm`, `show-ca` | HTTPS inspection and its CA |
 | `snapshots`, `changes`, `evidence` | copies of the configuration, staged changes, sealed captures |
+| `rules list`, `rules add NAME --action …`, `rules remove NAME`, `rules test DEVICE --name SITE`, `rules blocked`, `rules strict on` | what each device may open |
 | `security show`, `security alerts`, `security release NAME`, `security quarantine NAME`, `security unban IP` | rate limits, alerts and quarantines |
 | `analyst download URL --use`, `analyst models`, `analyst model /path/model.gguf`, `analyst search "DNS of the phone"`, `analyst triage`, `analyst explain ALERT` | a local model that helps to read the traffic |
 | `dns status`, `dns flush`, `dns blocklists`, `dns update [ID]` | cache and block lists of the DNS of the server |
@@ -132,7 +133,41 @@ A firewall with its own drop policy for forwarded traffic, such as firewalld, ca
 
 **What devices reach.** By default they reach each other, the services of this computer that listen on all its addresses (those of the loopback are not exposed; the browser proxy is, unless its choice leaves out the interface of the VPN), the panel by its name and its local networks. That is useful at home and not when the devices belong to different people. `isolate on`, or the switch on node 03, leaves them only the Internet and the DNS servers of the profiles. It goes before the policy.
 
-**Policy.** `policy.json` says what each device may reach: rules with `peers`, `dst`, `proto`, `ports`, `action` (`allow` or `drop`), `priority` and `state`, and a `default`. The highest priority wins. New rules apply to new flows; `terminate: true` also cuts current ones. An invalid file never replaces the active policy.
+**Rules.** `policy.json` says what each device may open, when and how fast. Edit it in the **Rules** tab of the panel, with `vpn4hound-server rules`, or by hand:
+
+```sh
+vpn4hound-server rules add no-video --action reject --peers tv --domains video.example,play.example
+vpn4hound-server rules add no-ads --action drop --domain-regex '(^|\.)(ads?|track(er|ing)?)[0-9]*\.'
+vpn4hound-server rules add bedtime --action reject --peers phone --from 22:00 --to 07:00 --days sun,mon,tue,wed,thu
+vpn4hound-server rules add slow --action limit --peers tv --down 1000000
+vpn4hound-server rules test phone --name www.video.example
+vpn4hound-server rules blocked                 # the latest connections that were refused
+```
+
+The rule with the highest `priority` decides; ties go by `id`. Without a rule, `default` (what devices open) and `default_in` (what others open to them) say `allow` or `drop`.
+
+| Field | Meaning |
+|---|---|
+| `action` | `allow`; `drop` (in silence); `reject` (the program is told at once); `limit` (slower); `watch` (only an alert). The last two do not decide: the rules after them still count |
+| `peers` | devices or `@group` (from `groups`) |
+| `direction` | `out` (default), or `in`: connections that others open to the device |
+| `domains` | names with everything under them |
+| `domain_regex` | a regular expression for the name, without case. It finds any part of it: use `^` and `$` |
+| `url_regex`, `methods` | host and path (`site.example/private/`), and the HTTP method |
+| `payload_regex` | the first 2 kB that the device sends. It never allows |
+| `dst`, `proto`, `ports` | networks, `tcp`/`udp`/`icmp`/`icmpv6`, and `[low, high]` pairs |
+| `schedule`, `until` | `{"days": ["mon"], "from": "21:00", "to": "07:00"}` in the time of the server, and a last moment in seconds since 1970 |
+| `limit` | `download_bytes_per_second`, `upload_bytes_per_second`, `packets_per_second`, `new_flows_per_second`, `burst` (seconds) and `shared` (one allowance for all the devices) |
+| `alert` | `low`, `medium` or `high`: an alert when it matches, once for each connection |
+| `terminate` | also ends connections that are open. Otherwise new rules are for new connections. On by default with a `schedule` |
+| `state` | `active`, `disabled` or `deleted` |
+
+- **Names** come from the DNS question, the TLS hello, the HTTP request and the first packets of QUIC, so rules by name need no inspection. The address of an HTTPS page is only known for the sites that the inspection decrypts: there `url_regex` and `methods` apply to every request, and one that is refused ends its connection.
+- **`strict: true`** closes the ways around the rules by name: DNS over TLS, known DNS over HTTPS servers and private relays, encrypted names (ECH), and connections to the Internet that say no name. Some apps that connect without a name stop working; a rule that allows their address in `dst` is an exception.
+- Regular expressions run in linear time. Their length and repetitions are limited, so that none can slow the server down.
+- The panel refuses rules that would close it to the device that saves them.
+- The latest 200 refused connections stay in memory. While **Rules → Latest blocks** is open, the server writes them to a private file that it deletes a minute later.
+- **What they cannot do.** A program made to deceive filters can send a false name, or packets that only the server sees, and go to an address of its choice. Against that, use `default: drop` with a list of what is allowed by address. The network of this computer is not filtered: rules are for what passes through the VPN.
 
 **DNS.** A resolver inside the VPN, on by default and configured in `dns.json`: names for each device (`phone.vpn4hound.internal`), own records, rules by domain and several upstreams. Names are not logged; the **DNS** view reads them from the packet capture. Profiles use it unless they or `client_dns` choose another.
 

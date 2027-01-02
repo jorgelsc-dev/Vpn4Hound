@@ -8,16 +8,21 @@ use wsbuilder::http2::{could_be_preface, decode_settings, parse_frame_header, st
 
 use crate::mitm::exchange::{header, redacted, Exchange, Headers};
 use crate::mitm::inflate::deflate;
+use crate::policy::names::could_be_request;
 
 pub const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_FRAME: usize = 1024 * 1024;
 const MAX_STREAMS: usize = 256;
-const METHODS: [&str; 9] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE"];
+pub const METHODS: [&str; 9] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE"];
 
 /// Why a decoder stopped.
 type Stop = &'static str;
 pub type Emit = Box<dyn FnMut(Exchange) + Send>;
+/// Says whether a request, by its method and address, may go on.
+pub type Ask = Box<dyn FnMut(&str, &str) -> bool + Send>;
+const REFUSED: Stop = "refused by a rule";
+const CHANGED: Stop = "the connection changed to another protocol";
 
 /// What the decoders share: where results go and how the connection is described.
 struct Context {
@@ -25,6 +30,20 @@ struct Context {
     host: String,
     tls: bool,
     limit: usize,
+    ask: Option<Ask>,
+    /// With rules about requests, what cannot be read does not pass.
+    must_read: bool,
+}
+
+impl Context {
+    /// Reports a request that the rules refuse.
+    fn judge(&mut self, method: &str, url: &str, exchange: &Exchange) -> Result<(), Stop> {
+        if self.ask.as_mut().is_none_or(|ask| ask(method, url)) {
+            return Ok(());
+        }
+        (self.emit)(exchange.clone().finish("Refused by a rule: it never reached the site."));
+        Err(REFUSED)
+    }
 }
 
 fn text(raw: &[u8]) -> String {
@@ -220,6 +239,9 @@ impl Http1 {
             match *state {
                 State::Head => {
                     let Some(end) = find(buffer, b"\r\n\r\n") else {
+                        if from_client && context.must_read && (find(buffer, b"\n\n").is_some() || find(buffer, b"\n\r\n").is_some()) {
+                            return Err("invalid HTTP request"); // some servers take it
+                        }
                         return if buffer.len() > MAX_HEAD { Err("HTTP headers above the inspection limit") } else { Ok(()) };
                     };
                     let head: Vec<u8> = buffer.drain(..end + 4).collect();
@@ -290,7 +312,7 @@ impl Http1 {
         }
     }
 
-    fn request(&mut self, context: &Context, line: &str, headers: &Headers) -> Result<State, Stop> {
+    fn request(&mut self, context: &mut Context, line: &str, headers: &Headers) -> Result<State, Stop> {
         let mut parts = line.split(' ');
         let (Some(method), Some(target), Some("HTTP/1.0" | "HTTP/1.1"), None) = (parts.next(), parts.next(), parts.next(), parts.next())
         else {
@@ -304,6 +326,7 @@ impl Http1 {
         let mode = if context.tls { "HTTPS decrypted" } else { "HTTP plaintext" };
         let mut exchange = Exchange::new(method, &url, mode, context.limit);
         exchange.request_headers = redacted(headers);
+        context.judge(method, &url, &exchange)?;
         self.open.push_back(exchange);
         self.sending = true;
         Ok(framing(headers)?.unwrap_or(State::Length(0)))
@@ -323,7 +346,7 @@ impl Http1 {
             let exchange = self.open.pop_front().expect("checked above");
             (context.emit)(exchange.finish(""));
             if !header(headers, "upgrade").eq_ignore_ascii_case("websocket") {
-                return Err("the connection changed to another protocol");
+                return Err(CHANGED);
             }
             self.socket = Some(WebSocket::new(url, header(headers, "sec-websocket-extensions"))?);
         }
@@ -454,7 +477,11 @@ impl Http2 {
             let scheme = or(":scheme", if context.tls { "https" } else { "http" });
             let url = format!("{scheme}://{}{}", or(":authority", &context.host), header(headers, ":path"));
             let mode = if context.tls { "HTTP/2 HTTPS decrypted" } else { "HTTP/2 plaintext" };
-            self.streams.insert(stream, Exchange::new(header(headers, ":method"), &url, mode, context.limit));
+            let mut exchange = Exchange::new(header(headers, ":method"), &url, mode, context.limit);
+            exchange.request_headers = redacted(headers);
+            context.judge(header(headers, ":method"), &url, &exchange)?;
+            exchange.request_headers.clear();
+            self.streams.insert(stream, exchange);
         }
         let Some(exchange) = self.streams.get_mut(&stream) else { return Ok(()) };
         if from_client {
@@ -498,12 +525,20 @@ pub struct Observer {
     decoding: Decoding,
     /// Why the decoder gave up, if it did.
     pub error: Option<Stop>,
+    /// The connection must end here.
+    pub is_refused: bool,
 }
 
 impl Observer {
     pub fn new(emit: Emit, host: &str, tls: bool, is_http2: bool, limit: usize) -> Observer {
         let decoding = if is_http2 { Decoding::Http2(Box::new(Http2::new())) } else { Decoding::Unknown(Vec::new()) };
-        Observer { context: Context { emit, host: host.into(), tls, limit }, decoding, error: None }
+        Observer { context: Context { emit, host: host.into(), tls, limit, ask: None, must_read: false }, decoding, error: None, is_refused: false }
+    }
+
+    /// Asks about every request. With `must_read`, one that cannot be read is refused.
+    pub fn judged(mut self, ask: Ask, must_read: bool) -> Observer {
+        (self.context.ask, self.context.must_read) = (Some(ask), must_read);
+        self
     }
 
     pub fn feed(&mut self, from_client: bool, data: &[u8]) {
@@ -522,6 +557,11 @@ impl Observer {
             } else if could_be_method || start.len() < PREFACE.len() && could_be_preface(start) {
                 return;
             } else {
+                let (is_request, could_be) = if self.context.must_read { could_be_request(start) } else { (false, false) };
+                if could_be && start.len() < MAX_HEAD {
+                    return;
+                }
+                self.is_refused = is_request;
                 self.decoding = Decoding::Off;
             }
         }
@@ -532,6 +572,8 @@ impl Observer {
             _ => return,
         };
         if let Err(reason) = result {
+            let has_changed = reason == CHANGED || matches!(&self.decoding, Decoding::Http1(decoder) if decoder.socket.is_some());
+            self.is_refused = reason == REFUSED || self.context.must_read && !has_changed;
             self.close();
             self.error = Some(reason);
         }
@@ -607,6 +649,34 @@ pub mod tests {
         assert_eq!(observe(&[(true, b"SSH-2.0-x\r\n"), (false, b"y")], 3, false), (vec![], None));
         let long = [b"GET / HTTP/1.1\r\nA: ".to_vec(), vec![b'a'; MAX_HEAD]].concat();
         assert!(observe(&[(true, &long)], 4096, false).1.is_some());
+    }
+
+    #[test]
+    fn rules_see_every_request_or_end_the_connection() {
+        let refused = |parts: &[(bool, &[u8])], size: usize, http2: bool, must_read: bool| {
+            let ask = Box::new(|method: &str, url: &str| method != "POST" && !url.contains("secret"));
+            let mut observer = Observer::new(Box::new(|_| {}), "x.example", true, http2, 0).judged(ask, must_read);
+            parts.iter().flat_map(|(from_client, data)| data.chunks(size).map(move |piece| (*from_client, piece))).any(|(from_client, piece)| {
+                observer.feed(from_client, piece);
+                observer.is_refused
+            })
+        };
+        let get: &[u8] = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+        let block = Encoder::default().encode(&[(":method", "GET"), (":path", "/secret"), (":authority", "x")].map(|(name, value)| (name.to_string(), value.to_string())));
+        let http2 = [PREFACE, &[0, 0, block.len() as u8, 1, 5, 0, 0, 0, 1], &block].concat();
+        for size in [1, 9, 1000] {
+            assert!(!refused(&[(true, get), (false, b"HTTP/1.1 204 No\r\n\r\n"), (true, get)], size, false, true));
+            assert!(refused(&[(true, get), (true, b"POST / HTTP/1.1\r\n\r\n")], size, false, false), "the second one");
+            assert!(refused(&[(true, &http2)], size, true, false));
+            for odd in [&b"GET / HTTP/1.1\nHost: x\n\n"[..], b"FETCH / HTTP/1.1\r\n\r\n", b"\r\nGET / HTTP/1.1\r\n\r\n", b"GET  / HTTP/1.1\r\n\r\n"] {
+                assert!(refused(&[(true, odd)], size, false, true) && !refused(&[(true, odd)], size, false, false), "{}", text_of(odd));
+            }
+            assert!(!refused(&[(true, b"SSH-2.0-x y\r\n")], size, false, true) && !refused(&[(true, b"\x10\x20MQTT")], size, false, true));
+        }
+    }
+
+    fn text_of(raw: &[u8]) -> String {
+        String::from_utf8_lossy(raw).into_owned()
     }
 
     #[test]
