@@ -3,6 +3,7 @@
 
 pub mod dissect;
 pub mod query;
+pub mod views;
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};

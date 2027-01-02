@@ -25,8 +25,9 @@ use crate::tunnel::dns::Zone;
 use crate::tunnel::server::live_status;
 use crate::web::access::{audit, is_audited, needed, read_audit, Permission, Session};
 use crate::web::services::{self, Service};
+use crate::web::cache::Plan;
 use crate::web::gate::Choice;
-use crate::web::{settings, update, Panel};
+use crate::web::{settings, update, views, Panel};
 use crate::{changes, db, diagnostics, evidence, mitm, sniffer, snapshots, Res};
 
 /// Only a key log is this large.
@@ -279,6 +280,7 @@ impl Panel {
                 let stream = store::stream(&mitm_db(), id(row)?).ok_or_else(|| missing("Not found, or already removed."))?;
                 json(keylog::decrypt(&stream, &keylog::load())?)
             }
+            ["api", "views", view] => json(self.view(view, &request.query)?.ok_or_else(|| missing("Not found."))?),
             ["api", "manage", ref rest @ ..] => self.show(request, rest),
             _ => Err(missing("Not found.")),
         }
@@ -545,6 +547,38 @@ impl Panel {
                 accept(data, &[])?;
                 send_to_server("flush_dns", Json::object())
             }
+            ["dns", "cache"] => {
+                accept(data, &[])?;
+                send_to_server("show_dns_cache", Json::object())
+            }
+            ["dns", "forget"] => {
+                accept(data, &["name"])?;
+                let name = crate::tunnel::dns::normalize(text(data, "name"))?;
+                send_to_server("forget_dns", obj! { "name" => name })
+            }
+            ["dns", "rule"] => {
+                accept(data, &["suffix", "action", "device"])?;
+                done(views::set_dns_rule(data)?)
+            }
+            ["dns", "record"] => {
+                accept(data, &["name", "type", "value", "ttl", "remove"])?;
+                done(views::set_dns_record(data)?)
+            }
+            ["http-cache"] => {
+                let plan = Plan::compile(data)?;
+                settings::save_http_cache(&plan)?;
+                self.configure(|_| ())?;
+                done("Saved. The browser proxy uses these caches from now on.")
+            }
+            ["http-cache", "forget"] => {
+                accept(data, &["url", "rule", "all"])?;
+                if flag(data, "all") {
+                    self.proxy.cache.clear();
+                    return done("The HTTP cache is empty.");
+                }
+                let count = self.proxy.cache.forget(text(data, "url"), text(data, "rule"));
+                done(format!("{count} cached {} forgotten.", if count == 1 { "page" } else { "pages" }))
+            }
             ["dns", "blocklists", "update"] => {
                 accept(data, &["id"])?;
                 let only = Some(text(data, "id").to_string()).filter(|id| !id.is_empty());
@@ -711,7 +745,9 @@ fn simulate(document: &Json) -> Res<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::home;
+    use crate::files::{home, mitm_db, write_json};
+    use crate::mitm::exchange::Exchange;
+    use crate::mitm::store::{Kind, Store};
     use crate::testkit::Sandbox;
     use crate::web::access::Access;
     use crate::web::{services::Services, Overrides};
@@ -867,6 +903,65 @@ mod tests {
         let state = bench.get("/api/manage/state").1;
         assert_eq!(state.get("access").and_then(|access| access.get("vpn")).and_then(|vpn| vpn.get("choice")), Some(&Json::parse(r#"["eth9"]"#).unwrap()));
         assert_ne!(bench.post("/api/manage/server", r#"{"interfaces": "some"}"#).0, 200);
+    }
+
+    #[test]
+    fn views_by_protocol_and_their_changes() {
+        let bench = bench();
+        assert_eq!(bench.post("/api/manage/init", "{}").0, 200);
+        crate::capture::tests::fill(crate::files::unix_now());
+        let (status, traffic) = bench.get("/api/views/traffic?seconds=300");
+        assert!(status == 200 && flag(&traffic, "available") && items(&traffic, "devices").len() > 1, "{traffic:?}");
+        for view in ["dns", "http", "tls", "messages?protocol=ssh,tls"] {
+            assert_eq!(bench.get(&format!("/api/views/{view}")).0, 200, "{view}");
+        }
+        assert!(bench.get("/api/views/tls").1.dump().contains("not inspected") && bench.get("/api/views/http").1.dump().contains("plain.example"));
+        assert_eq!((bench.get("/api/views/nope").0, bench.get("/api/views/dns?seconds=1").0), (404, 400));
+
+        // What was inspected belongs to the device that sent it.
+        let store = Store::open(&mitm_db(), 100, 1 << 30).unwrap();
+        for client in ["10.77.0.2", "10.77.0.3"] {
+            let mut seen = Exchange::new("GET", "https://shop.example/", "HTTPS decrypted", 100);
+            seen.facts.set("client", client).set("status", 200);
+            store.add(Kind::Requests, &seen.finish(""));
+        }
+        let count = |query: &str| items(&bench.get(&format!("/api/views/http{query}")).1, "requests").len();
+        assert_eq!((count(""), count("?device=10.77.0.3"), count("?device=10.77.0.9"), count("?search=shop")), (2, 1, 0, 2));
+
+        // Caches of the browser proxy.
+        let rules = r#"{"quota_mb": 32, "rules": [{"name": "news", "host": "news.example", "action": "keep", "ttl": 120}]}"#;
+        assert_eq!(bench.post("/api/manage/http-cache", rules).0, 200);
+        assert_eq!(bench.post("/api/manage/http-cache", r#"{"rules": [{"name": "x"}]}"#).0, 400);
+        bench.panel.proxy.cache.put("http://news.example/a", 200, &vec![], &vec![], b"page");
+        let cache = bench.get("/api/views/http").1.get("cache").cloned().unwrap();
+        assert_eq!((text(&items(&cache, "entries")[0], "rule"), int(cache.get("plan").unwrap(), "quota_mb", 0)), ("news", 32));
+        assert!(text(&bench.post("/api/manage/http-cache/forget", r#"{"rule": "news"}"#).1, "message").starts_with("1 "));
+        assert_eq!(bench.post("/api/manage/http-cache/forget", r#"{"all": true}"#).0, 200);
+
+        // Rules and records of the DNS.
+        assert_eq!(bench.post("/api/manage/dns/cache", "{}").0, 409, "no server runs");
+        assert_eq!(bench.get("/api/views/dns-cache").1.get("available"), Some(&Json::Bool(false)));
+        write_json(&home().join("dns.json"), &Json::parse(r#"{"rules": [{"suffix": "corp.example", "action": "upstream", "upstream": "10.0.0.1"}]}"#).unwrap()).unwrap();
+        for action in ["deny", "allow"] {
+            assert_eq!(bench.post("/api/manage/dns/rule", &format!(r#"{{"suffix": "Ads.example.", "action": "{action}"}}"#)).0, 200);
+        }
+        assert_eq!(bench.post("/api/manage/dns/record", r#"{"name": "nas.home", "type": "a", "value": "10.0.0.5"}"#).0, 200);
+        let document = || bench.get("/api/manage/dns").1.get("document").cloned().unwrap();
+        assert_eq!((items(&document(), "rules").len(), text(&items(&document(), "rules")[1], "action")), (2, "allow"));
+        assert_eq!(text(&items(&document(), "records")[0], "value"), "10.0.0.5");
+        assert_eq!(bench.post("/api/manage/dns/rule", r#"{"suffix": "corp.example", "action": "remove"}"#).0, 400, "a rule with an upstream is edited by hand");
+        assert_eq!(bench.post("/api/manage/dns/rule", r#"{"suffix": "ads.example", "action": "remove"}"#).0, 200);
+        assert_eq!(bench.post("/api/manage/dns/record", r#"{"name": "nas.home", "type": "A", "value": "10.0.0.5", "remove": true}"#).0, 200);
+        assert_eq!((items(&document(), "rules").len(), items(&document(), "records").len()), (1, 0));
+        for bad in [r#"{"name": "x", "type": "A", "value": "nope"}"#, r#"{"name": "", "type": "A", "value": "1.1.1.1"}"#] {
+            assert_eq!(bench.post("/api/manage/dns/record", bad).0, 400, "{bad}");
+        }
+        for (method, path, allowed) in [
+            ("GET", "/api/views/dns", Permission::Evidence), ("POST", "/api/manage/dns/cache", Permission::Evidence), ("POST", "/api/manage/dns/forget", Permission::Services),
+            ("POST", "/api/manage/http-cache/forget", Permission::Services), ("POST", "/api/manage/http-cache", Permission::Config), ("POST", "/api/manage/dns/rule", Permission::Config),
+        ] {
+            assert_eq!(needed(method, path), allowed, "{path}");
+        }
     }
 
     #[test]
