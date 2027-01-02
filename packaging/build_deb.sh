@@ -20,7 +20,7 @@ case "$component" in
  desktop launcher): it asks for sudo and prints the panel URL." ;;
   cli)    pkg=vpn4hound-cli
           extra=""
-          recommends="sudo, systemd-resolved"
+          recommends="sudo, systemd-resolved, libnss3-tools"
           summary="Vpn4Hound full-tunnel VPN client"
           details=" Linux client for the Vpn4Hound server: post-quantum (X25519 + ML-KEM-768)
  handshake, full IPv4 tunnel with temporary policy routing, optional SOCKS mode." ;;

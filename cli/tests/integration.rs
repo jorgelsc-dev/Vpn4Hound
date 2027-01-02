@@ -209,7 +209,7 @@ impl Lab {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let stderr = self.folder.join("stderr.log");
         let mut command = Command::new(env!("CARGO_BIN_EXE_vpn4hound-cli"));
-        command.arg(&path).arg(if socks { "--socks" } else { "--serve=40000,5353/udp" });
+        command.arg("--verbose").arg(&path).arg(if socks { "--socks" } else { "--serve=40000,5353/udp" });
         // PATH holds only the resolvectl stub: the client must not need iproute2 or any other tool.
         command.env("PATH", self.folder.join("bin")).env_remove("SUDO_UID");
         command.env("VPN4HOUND_TEST_DEAD", dead.to_string()).env("VPN4HOUND_TEST_JOURNAL", self.journal());
@@ -279,7 +279,9 @@ fn full_tunnel_handshake_traffic_and_cleanup() {
     }
     assert!(!ip("-br link show").contains("vpn4h1") && !lab.journal().exists());
     assert!(lab.resolvectl().contains("revert vpn4h1"));
-    assert_eq!((reserved().as_str(), fs::read_dir(lab.folder.join("state")).unwrap().count()), ("\n", 1));
+    let log = fs::read_to_string(lab.folder.join("state/client.log")).unwrap();
+    assert!(log.contains("Z VPN connected\n") && log.contains(r#"VPN4HOUND_CLIENT_STATE {"schema": 1, "status": "stopped""#), "{log}");
+    assert_eq!((reserved().as_str(), fs::read_dir(lab.folder.join("state")).unwrap().count()), ("\n", 2)); // and the time of the handshake
 }
 
 #[test]

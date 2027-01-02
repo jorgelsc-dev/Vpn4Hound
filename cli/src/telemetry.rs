@@ -1,21 +1,32 @@
 //! Telemetry off the data plane: bounded queues, one writer thread each, counted drops, redaction.
 //!
+//! Everything goes to a file that rotates by size ([`LOG`]). The console only gets what its user must know (errors,
+//! and that the VPN is on), unless `--verbose` asks for all of it.
+//!
 //! The packet path only increments integers and enqueues without blocking. A slow or dead consumer
 //! (stdout pipe, terminal, log reader) can never stall forwarding: overflow drops the newest event,
 //! which is counted per kind and reported in the next health line.
 
 use std::fmt::Display;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::{fchown, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use wsbuilder::timeutil::iso_utc;
 use wsbuilder::Json;
 
 /// Version of the VPN4HOUND_CLIENT_STATE / VPN4HOUND_CLIENT_HEALTH lines.
 const SCHEMA: i64 = 1;
 const QUEUE: usize = 1024;
+/// Where a run writes its log. Older ones end in `.1` … `.4`.
+pub const LOG: &str = "/var/log/vpn4hound-cli/client.log";
+const MAX_LOG: u64 = 1024 * 1024;
+const OLDER_LOGS: usize = 4;
 const SECRETS: [&str; 9] = ["key", "token", "secret", "password", "passwd", "cookie", "authorization", "cmdline", "body"];
 
 /// Copy of `value` with secret-looking fields replaced, at any depth.
@@ -36,8 +47,65 @@ pub fn redact(value: &Json) -> Json {
     }
 }
 
+/// A log file that starts again when it is full, keeping some older ones.
+struct Rotating {
+    path: PathBuf,
+    file: File,
+    size: u64,
+}
+
+impl Rotating {
+    /// The user who asked for the VPN with sudo may read it; nobody else but root.
+    fn open(path: &Path) -> io::Result<Rotating> {
+        fs::create_dir_all(path.parent().unwrap_or(Path::new("/")))?;
+        let file = OpenOptions::new().append(true).create(true).mode(0o640).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        if let Some(group) = std::env::var("SUDO_GID").ok().and_then(|id| id.parse().ok()) {
+            let _ = fchown(&file, None, Some(group));
+        }
+        Ok(Rotating { path: path.into(), size: file.metadata()?.len(), file })
+    }
+
+    fn write(&mut self, line: &str) -> io::Result<()> {
+        if self.size >= MAX_LOG {
+            self.rotate()?;
+        }
+        let line = format!("{line}\n");
+        self.file.write_all(line.as_bytes())?;
+        self.size += line.len() as u64;
+        Ok(())
+    }
+
+    fn rotate(&mut self) -> io::Result<()> {
+        let older = |index: usize| PathBuf::from(format!("{}.{index}", self.path.display()));
+        for index in (1..OLDER_LOGS).rev() {
+            let _ = fs::rename(older(index), older(index + 1));
+        }
+        match fs::rename(&self.path, older(1)).and_then(|()| Rotating::open(&self.path)) {
+            Ok(next) => *self = next,
+            // SOCKS mode gave up root and cannot create files there: it only keeps the current one.
+            Err(_) => {
+                self.file.set_len(0)?;
+                self.size = 0;
+            }
+        }
+        Ok(())
+    }
+}
+
+static FILE: Mutex<Option<Rotating>> = Mutex::new(None);
+
+/// Writes a line with its time. Only the writer threads call it.
+fn record(line: &str) -> io::Result<()> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    match FILE.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        Some(file) => file.write(&format!("{} {line}", iso_utc(now))),
+        None => Ok(()),
+    }
+}
+
 enum Item {
-    Line(String),
+    /// A line, and whether the console shows it too.
+    Line(String, bool),
     Close,
 }
 
@@ -61,12 +129,12 @@ struct Writer {
 }
 
 impl Writer {
-    fn start(mut write: impl FnMut(&str) -> io::Result<()> + Send + 'static, errors: Arc<AtomicU64>) -> Writer {
+    fn start(mut write: impl FnMut(&str, bool) -> io::Result<()> + Send + 'static, errors: Arc<AtomicU64>) -> Writer {
         let (sender, items) = sync_channel(QUEUE);
         let (finished, done) = channel();
         std::thread::spawn(move || {
-            while let Ok(Item::Line(line)) = items.recv() {
-                if write(&line).is_err() {
+            while let Ok(Item::Line(line, is_shown)) = items.recv() {
+                if write(&line, is_shown).is_err() {
                     errors.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -83,7 +151,7 @@ impl Writer {
     }
 }
 
-/// STATE and HEALTH lines on standard output.
+/// STATE and HEALTH lines: in the log, and on standard output with `--verbose`.
 pub struct Telemetry {
     writer: Writer,
     dropped_state: AtomicU64,
@@ -92,18 +160,22 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
-    pub fn stdout() -> Telemetry {
+    pub fn start() -> Telemetry {
         Telemetry::new(|line| {
+            record(line)?;
+            if !VERBOSE.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             let mut out = io::stdout().lock();
             writeln!(out, "{line}")?;
             out.flush()
         })
     }
 
-    pub fn new(write: impl FnMut(&str) -> io::Result<()> + Send + 'static) -> Telemetry {
+    pub fn new(mut write: impl FnMut(&str) -> io::Result<()> + Send + 'static) -> Telemetry {
         let write_errors = Arc::new(AtomicU64::new(0));
         Telemetry {
-            writer: Writer::start(write, write_errors.clone()),
+            writer: Writer::start(move |line, _| write(line), write_errors.clone()),
             dropped_state: AtomicU64::new(0),
             dropped_health: AtomicU64::new(0),
             write_errors,
@@ -117,7 +189,7 @@ impl Telemetry {
                 versioned.set(&name, value);
             }
         }
-        Item::Line(format!("VPN4HOUND_CLIENT_{kind} {}", versioned.py_dumps(true)))
+        Item::Line(format!("VPN4HOUND_CLIENT_{kind} {}", versioned.py_dumps(true)), false)
     }
 
     /// Rare and important: waits up to 0.5 s for room in the queue.
@@ -165,22 +237,38 @@ impl Drop for LogGuard {
     }
 }
 
-/// Routes log lines through a bounded queue to a writer thread for standard error.
-pub fn install_logging(verbose: bool) -> LogGuard {
+/// Opens the log at `path` and routes the lines through a bounded queue to a writer thread.
+pub fn install_logging(path: &Path, verbose: bool) -> LogGuard {
     VERBOSE.store(verbose, Ordering::Relaxed);
-    let writer = Writer::start(|line| writeln!(io::stderr(), "{line}"), Arc::new(AtomicU64::new(0)));
+    match Rotating::open(path) {
+        Ok(file) => *FILE.lock().unwrap_or_else(PoisonError::into_inner) = Some(file),
+        Err(error) => eprintln!("There will be no log of this run: {}: {error}", path.display()),
+    }
+    let write = |line: &str, is_shown: bool| {
+        let recorded = record(line);
+        if is_shown { writeln!(io::stderr(), "{line}") } else { recorded }
+    };
+    let writer = Writer::start(write, Arc::new(AtomicU64::new(0)));
     let _ = LOGGER.set(writer.sender.clone());
     LogGuard(writer)
 }
 
-/// A user-visible line on standard error.
+/// A line of the log.
 pub fn log(message: impl Display) {
-    let line = message.to_string();
+    send(message.to_string(), VERBOSE.load(Ordering::Relaxed));
+}
+
+/// A line that the user must see: in the log and on standard error.
+pub fn say(message: impl Display) {
+    send(message.to_string(), true);
+}
+
+fn send(line: String, is_shown: bool) {
     #[cfg(test)]
     tests::CAPTURED.with_borrow_mut(|lines| lines.push(line.clone()));
     match LOGGER.get() {
         Some(sender) => {
-            if sender.try_send(Item::Line(line)).is_err() {
+            if sender.try_send(Item::Line(line, is_shown)).is_err() {
                 DROPPED_LOGS.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -188,7 +276,7 @@ pub fn log(message: impl Display) {
     }
 }
 
-/// Shown only with `--verbose`.
+/// Only with `--verbose`.
 pub fn debug(message: impl Display) {
     if VERBOSE.load(Ordering::Relaxed) {
         log(message);
@@ -239,6 +327,26 @@ pub(crate) mod tests {
         let expected = r#"VPN4HOUND_CLIENT_STATE {"schema": 1, "status": "connected", "nested": {"Private_Key": "[redacted]"}}"#;
         assert_eq!(lines[0], expected);
         assert!(lines[1].starts_with(r#"VPN4HOUND_CLIENT_HEALTH {"schema": 1, "telemetryDropped": {}"#), "{}", lines[1]);
+    }
+
+    #[test]
+    fn the_log_starts_again_when_it_is_full() {
+        let folder = std::env::temp_dir().join(format!("v4h-log-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let path = folder.join("client.log");
+        let mut log = Rotating::open(&path).unwrap();
+        let line = "x".repeat(MAX_LOG as usize / 2);
+        for _ in 0..21 {
+            log.write(&line).unwrap();
+        }
+        let mut names: Vec<_> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["client.log", "client.log.1", "client.log.2", "client.log.3", "client.log.4"]);
+        assert!(fs::read_dir(&folder).unwrap().all(|entry| entry.unwrap().metadata().unwrap().len() <= 2 * MAX_LOG));
+        drop(log);
+        Rotating::open(&path).unwrap().write("more").unwrap();
+        assert!(fs::read_to_string(&path).unwrap().ends_with("xx\nmore\n"), "a new run goes on with it");
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]

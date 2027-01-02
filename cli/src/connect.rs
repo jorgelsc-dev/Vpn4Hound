@@ -21,7 +21,7 @@ use wsbuilder::{obj, Json};
 use crate::client::{Client, Link};
 use crate::config::Profile;
 use crate::names::{nameservers, PUBLIC};
-use crate::telemetry::{debug, log, Telemetry};
+use crate::telemetry::{self, debug, log, say, Telemetry};
 use crate::transport::{self, Finder, Stamps, Transport};
 
 const TABLE: u32 = 51820;
@@ -49,6 +49,11 @@ fn test_override(name: &str) -> Option<String> {
 /// Seconds without data from the server before reconnecting.
 pub fn dead_after() -> f64 {
     test_override("VPN4HOUND_TEST_DEAD").and_then(|value| value.parse().ok()).unwrap_or(180.0)
+}
+
+/// Where this run writes its log.
+pub fn log_path() -> PathBuf {
+    test_override("VPN4HOUND_TEST_STATE").map_or_else(|| telemetry::LOG.into(), |folder| Path::new(&folder).join("client.log"))
 }
 
 /// The times of the handshakes of this device.
@@ -475,7 +480,7 @@ fn new_resolv_conf(profile: &Profile, original: &str) -> Option<String> {
 fn configure_resolv_conf(profile: &Profile, undo: &mut Undo) -> Result<(), String> {
     let original = fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     let Some(text) = new_resolv_conf(profile, &original) else {
-        log("The DNS resolver of this computer stays in use. If it asks a server of the local network, names will not resolve: set the DNS of the profile.");
+        say("The DNS resolver of this computer stays in use. If it asks a server of the local network, names will not resolve: set the DNS of the profile.");
         return Ok(());
     };
     let file = undo.path.with_file_name("resolv.conf");
@@ -487,7 +492,7 @@ fn configure_resolv_conf(profile: &Profile, undo: &mut Undo) -> Result<(), Strin
     let result = save().map_err(|e| e.to_string()).and_then(|()| undo.apply(Change::ResolvConf { file: file.to_string_lossy().into_owned() }));
     match result {
         Ok(()) => log(format_args!("DNS of the VPN: {}. /etc/resolv.conf is covered until the VPN ends.", joined(&vpn_resolvers(profile)))),
-        Err(error) => log(format_args!("The DNS of this computer could not be changed ({error}). If its server is in the local network, names will not resolve.")),
+        Err(error) => say(format_args!("The DNS of this computer could not be changed ({error}). If its server is in the local network, names will not resolve.")),
     }
     Ok(())
 }
@@ -526,15 +531,16 @@ fn announce_panel(profile: &Profile) {
         use std::os::unix::fs::PermissionsExt;
         fs::write(PANEL_CA, &panel.ca).and_then(|()| fs::set_permissions(PANEL_CA, fs::Permissions::from_mode(0o644)))
     };
-    let trusted = Path::new(crate::trust::SYSTEM_FILE).exists();
-    let hint = if trusted { String::new() } else { format!(" Trust its CA once with: vpn4hound-cli --trust-panel <peer> (copy in {PANEL_CA})") };
     let host = &panel.name;
     if !knows_panel(profile) {
-        log(format_args!("https://{host}/ will not open: this profile does not use the DNS of the server. Get it again with: vpn4hound-server view NAME"));
+        say(format_args!("https://{host}/ will not open: this profile does not use the DNS of the server. Get it again with: vpn4hound-server view NAME"));
     }
     match saved {
-        Ok(()) => log(format_args!("Panel of the server, while it runs: https://{host}/ (TLS 1.3 and HTTP/3, post-quantum key exchange).{hint}")),
-        Err(error) => log(format_args!("Panel of the server, while it runs: https://{host}/. Its CA could not be saved ({error}).")),
+        Ok(()) => log(format_args!("Panel of the server, while it runs: https://{host}/ (TLS 1.3, post-quantum key exchange). Its CA: {PANEL_CA}")),
+        Err(error) => say(format_args!("The CA of the panel could not be saved ({error}).")),
+    }
+    if !Path::new(crate::trust::SYSTEM_FILE).exists() {
+        say("This computer does not trust the CA of the panel, so browsers will warn. Once, in another terminal: vpn4hound-cli ca, with what vpn4hound-server ca shows.");
     }
 }
 
@@ -574,7 +580,7 @@ impl Link for System<'_> {
         let Some(found) = found else { return self.transport.follow() };
         let (old, new) = (self.transport.server.ip(), found.server.ip());
         if let Err(error) = self.undo.as_mut().map_or(Ok(()), |undo| undo.move_server(old, new)) {
-            log(format_args!("The server may be at {new} now, but it cannot be reached: {error}"));
+            say(format_args!("The server may be at {new} now, but it cannot be reached: {error}"));
             return false;
         }
         log(format_args!("Trying the server at {new}"));
@@ -692,13 +698,13 @@ pub fn connect(profile: &Profile, protocol: u8, lan: bool, serve: &[Service]) ->
     for change in network_changes(profile, transport.server.ip(), lan, serve, first_ephemeral_port()) {
         let is_for_replies = matches!(&change, Change::Rule(rule) if rule.sport.is_some());
         match undo.apply(change) {
-            Err(error) if is_for_replies => log(format_args!("{error}. Connections to this computer, such as SSH, will not work while the VPN is on.")),
+            Err(error) if is_for_replies => say(format_args!("{error}. Connections to this computer, such as SSH, will not work while the VPN is on.")),
             other => other?,
         }
     }
     configure_dns(profile, &mut undo)?;
     announce_panel(profile);
-    let events = Telemetry::stdout();
+    let events = Telemetry::start();
     let extra = obj! { "fullTunnel" => true };
     let link = System { undo: Some(undo), transport, finder, stamps, tun, events: &events, extra, started: Instant::now() };
     let mut client = Client::new(profile.clone(), protocol, dead_after(), link);

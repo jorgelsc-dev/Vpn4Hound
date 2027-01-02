@@ -212,12 +212,17 @@ impl Panel {
         }
         if request.tls {
             response.headers.set("Alt-Svc", crate::web::tunnel::Tunnel::alt_svc());
-            response.headers.set("Strict-Transport-Security", "max-age=31536000");
+            // A browser that remembers HSTS does not let its user past the warning of a CA that it does not have (yet).
+            // It would protect nothing here: the name only exists inside the VPN. 0 clears what older versions set.
+            response.headers.set("Strict-Transport-Security", "max-age=0");
         }
     }
 
-    fn with_cookie(&self, response: Response, id: &str) -> Response {
-        let options = CookieOptions { path: Some("/".into()), http_only: true, same_site: Some(SameSite::Strict), ..CookieOptions::default() };
+    /// The cookie of a session; an empty one ends it. Given over TLS it never travels without it.
+    fn with_cookie(&self, request: &Request, response: Response, id: &str) -> Response {
+        let options = CookieOptions {
+            path: Some("/".into()), http_only: true, secure: request.tls, same_site: Some(SameSite::Strict), max_age: id.is_empty().then_some(0), ..CookieOptions::default()
+        };
         response.cookie(&self.access.cookie, id, &options)
     }
 
@@ -246,7 +251,7 @@ impl Panel {
                 let Some(token) = credential(request) else { return Ok(Response::new(200)) }; // the page is added at the end
                 match self.access.redeem(token, "") {
                     // The token leaves the address bar and becomes a cookie.
-                    Some(id) => Ok(self.with_cookie(Response::new(303).header("Location", "/"), &id)),
+                    Some(id) => Ok(self.with_cookie(request, Response::new(303).header("Location", "/"), &id)),
                     None if self.authenticate(request).is_some() => Ok(Response::new(303).header("Location", "/")),
                     None => Err(self.reject()),
                 }
@@ -379,15 +384,14 @@ impl Panel {
             ["api", "auth", "redeem"] => {
                 accept(&data, &["token", "otp"])?;
                 let id = self.access.redeem(text(&data, "token"), text(&data, "otp")).ok_or_else(|| self.reject())?;
-                Ok(self.with_cookie(Response::json(&obj! { "ok" => true }), &id))
+                Ok(self.with_cookie(request, Response::json(&obj! { "ok" => true }), &id))
             }
             ["api", "auth", "logout"] => {
                 accept(&data, &[])?;
                 if !self.access.end(request) {
                     return Err("Scripts sign in with the token on each request: there is no session to end.".into());
                 }
-                let gone = CookieOptions { path: Some("/".into()), max_age: Some(0), http_only: true, same_site: Some(SameSite::Strict), ..CookieOptions::default() };
-                Ok(Response::json(&obj! { "ok" => true, "message" => "Signed out. A used code does not work again." }).cookie(&self.access.cookie, "", &gone))
+                Ok(self.with_cookie(request, Response::json(&obj! { "ok" => true, "message" => "Signed out. A used code does not work again." }), ""))
             }
             ["api", "clear"] => {
                 confirm(&data, &[], "clear")?;
@@ -810,7 +814,7 @@ mod tests {
         };
         let (status, body, response) = bench.send(over_tls("10.77.0.2", "vpn.internal", "GET", "/api/manage/state"));
         assert_eq!(status, 200, "{}", body.dump());
-        assert!(response.headers.get("Alt-Svc").is_some_and(|value| value.contains("h3")) && response.headers.get("Strict-Transport-Security").is_some());
+        assert!(response.headers.get("Alt-Svc").is_some_and(|value| value.contains("h3")) && response.headers.get("Strict-Transport-Security").is_some_and(|value| value.contains("max-age=0")));
         assert_eq!(bench.send(over_tls("10.77.0.3", "vpn.internal", "GET", "/api/manage/state")).0, 401, "a peer without a role signs in");
         assert_eq!(bench.send(over_tls("192.168.1.5", "vpn.internal", "GET", "/api/manage/state")).0, 403, "only the VPN");
         assert_eq!(bench.send(over_tls("10.77.0.2", "evil.example", "GET", "/api/manage/state")).0, 403, "DNS rebinding");
@@ -821,6 +825,10 @@ mod tests {
         assert_eq!(bench.send(blind).0, 403, "a POST needs the Origin of the panel");
         let own = with_body(over_tls("10.77.0.2", "vpn.internal", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://vpn.internal");
         assert_eq!(bench.send(own).0, 403, "an analyst may not change settings");
+        let cookie = |request: Request| bench.send(request).2.headers.get("Set-Cookie").unwrap().to_string();
+        let target = format!("/?token={}", bench.panel.access.token);
+        assert!(cookie(over_tls("10.77.0.3", "vpn.internal", "GET", &target)).contains("Secure"));
+        assert!(!cookie(Request::new("GET", &target).with_header("Host", &OWN[7..])).contains("Secure"), "the loopback has no TLS");
     }
 
     #[test]

@@ -322,7 +322,6 @@ fn scenario(client: Option<&'static str>) {
     });
     let page = wait("the panel answers in the tunnel", || quic(name, "/", "").ok());
     assert_eq!(page.0, 401, "{}", page.1);
-    assert!(lab.as_client(|| connect("10.77.0.1:443", SOON)).is_err(), "only HTTP/3");
     let plain = |host: &str| lab.as_client(|| request(connect("10.77.0.1:80", SOON)?, &format!("GET /?code=abc HTTP/1.1\r\nHost: {host}\r\n\r\n"))).unwrap();
     for host in [name, own] {
         let answer = plain(host);
@@ -333,16 +332,13 @@ fn scenario(client: Option<&'static str>) {
     // The panel sees the network of the computer, not that of the VPN.
     let (status, report) = quic(name, "/api/manage/diagnostics", &panel.token).unwrap();
     assert!(status == 200 && !report.contains("default route now uses"), "{status} {report}");
-    // The operator may open TCP too, for browsers without HTTP/3, and the HTTPS record (65) follows.
+    // TCP too, for browsers that do not use HTTP/3 with a private CA. The operator may close it, and the HTTPS record (65) follows.
     let announces_http2 = || lab.ask(own, name, 65).unwrap().windows(3).any(|part| part == b"\x02h2");
-    assert!(!announces_http2());
-    panel.post("/api/manage/web", r#"{"tunnel_http2": true}"#);
     let page = wait("TCP answers", || lab.get_https(own, name, panel_ca()).ok());
-    assert!(page.starts_with("HTTP/1.1 401"), "{page}");
-    wait("the DNS announces HTTP/2", || announces_http2().then_some(()));
-    panel.post("/api/manage/web", r#"{"tunnel_http2": false}"#);
+    assert!(page.starts_with("HTTP/1.1 401") && announces_http2(), "{page}");
+    panel.post("/api/manage/web", r#"{"tunnel_http3_only": true}"#);
     wait("the DNS announces only HTTP/3", || (!announces_http2()).then_some(()));
-    wait("TCP is closed again", || lab.as_client(|| connect("10.77.0.1:443", SOON)).is_err().then_some(()));
+    wait("TCP is closed", || lab.as_client(|| connect("10.77.0.1:443", SOON)).is_err().then_some(()));
     wait("HTTP/3 stays", || quic(name, "/", "").ok());
 
     // With it.

@@ -389,7 +389,7 @@ impl Server {
             catalog: None,
             dns_file: Watched::new(dns::path()),
             web_file: Watched::new(crate::web::settings::path()),
-            announces_http2: false,
+            announces_http2: true, // the default of web.json
             dns_error: String::new(),
             dns_enforced: None,
             guard: Guard::new(),
@@ -591,7 +591,7 @@ impl Server {
     fn load_dns(&mut self) {
         let mut changed = self.dns_file.changed();
         if self.web_file.changed() {
-            let http2 = flag(&crate::web::settings::load(), "tunnel_http2");
+            let http2 = !flag(&crate::web::settings::load(), "tunnel_http3_only");
             // Other settings are not worth losing the cached answers.
             changed |= std::mem::replace(&mut self.announces_http2, http2) != http2;
         }

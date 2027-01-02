@@ -24,7 +24,7 @@ use crate::tunnel::config::{self, Init, OldPeers};
 use crate::tunnel::server::{live_status, serve, status_path};
 use crate::analyst::{self, Task};
 use crate::web::{codes, unit};
-use crate::{assistant, changes, diagnostics, evidence, mitm, snapshots, web, Res};
+use crate::{assistant, changes, diagnostics, evidence, mitm, panel_tls, snapshots, web, Res};
 
 struct Command {
     name: &'static str,
@@ -48,6 +48,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "suggest-endpoint", usage: "[--json]", help: "local address and UDP port of this server", run: suggest_endpoint },
     Command { name: "add-peer", usage: "NAME [ADDRESS:PORT]", help: "create the profile of a device, for the address of this server that it will call; the local one by default (also add)", run: add_peer },
     Command { name: "show-peer", usage: "NAME", help: "profile of a device, with its private key (also view, export-peer)", run: show_peer },
+    Command { name: "ca", usage: "[panel|inspection]", help: "public CA to copy to a device, where vpn4hound-cli ca trusts it; the one of the panel by default", run: copy_ca },
     Command { name: "show-ca", usage: "", help: "public CA of the inspection", run: |_| show_ca(&ca::dir()) },
     Command { name: "show-client", usage: "NAME", help: "public CA and profile of a device", run: show_client },
     Command { name: "remove-peer", usage: "NAME", help: "delete a device (also del)", run: remove_peer },
@@ -395,6 +396,19 @@ fn remove_peer(given: &Given) -> Res<()> {
 
 fn show_ca(folder: &Path) -> Res<()> {
     print!("{}", ca::public_pem(folder)?);
+    Ok(())
+}
+
+/// The certificate on standard output, alone, and what to do with it for the person who reads.
+fn copy_ca(given: &Given) -> Res<()> {
+    let pem = match given.value(0) {
+        "" | "panel" => panel_tls::ca_pem()?,
+        "inspection" => ca::public_pem(&ca::dir())?,
+        _ => return Err("Use ca, ca panel or ca inspection.".into()),
+    };
+    let one_line: String = pem.lines().filter(|line| !line.starts_with('-')).collect();
+    print!("{pem}");
+    eprintln!("\nSHA-256 {}\nTo trust it on a device, run there (not as root; it asks for sudo):\n\nvpn4hound-cli ca {one_line}", panel_tls::fingerprint(&pem)?);
     Ok(())
 }
 
@@ -855,7 +869,7 @@ mod tests {
         assert!(command("status").is_err() && command("list-peers").is_err() && command("nothing").is_err());
         for line in [
             "init --listen 0.0.0.0:5000", "add-peer phone vpn.example:5000", "list-peers", "list-peers --json", "suggest-endpoint", "isolate on", "isolate off", "show-peer phone",
-            "export-peer phone", "rotate-peer phone --grace 60", "revoke-peer phone --reason lost", "mitm add Example.com", "mitm list", "mitm log",
+            "export-peer phone", "rotate-peer phone --grace 60", "revoke-peer phone --reason lost", "mitm add Example.com", "mitm list", "mitm log", "ca", "ca panel",
             "snapshots take", "snapshots list", "changes list", "changes history", "evidence list", "diagnostics", "diagnostics --json", "logs --limit 5",
             "remove-peer phone", "add laptop 192.0.2.1:5000", "list", "view laptop", "revoke-peer laptop", "list", "del laptop",
         ] {
