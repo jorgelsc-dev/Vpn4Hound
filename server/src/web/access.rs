@@ -87,7 +87,7 @@ pub fn needed(method: &str, path: &str) -> Permission {
     match parts[..] {
         ["api", "auth", "logout"] => Permission::Telemetry, // anyone may end their own session
         ["api", "manage", "sessions", ..] => Permission::Sessions,
-        ["api", "manage", "policy", "simulate"] | ["api", "manage", "analyst", "ask"] | ["api", "manage", "dns", "cache"] => Permission::Evidence, // only reads
+        ["api", "manage", "policy", "simulate" | "test" | "regex" | "blocked"] | ["api", "manage", "analyst", "ask"] | ["api", "manage", "dns", "cache"] => Permission::Evidence, // only reads
         ["api", "manage", "analyst", "load" | "unload"] => Permission::Services,
         ["api", "manage", "services", ..] | ["api", "fetch"] | ["api", "manage", "evidence"] => Permission::Services,
         // Answers to an incident: the operator may release, quarantine or flush without changing the rules.
@@ -432,7 +432,7 @@ mod tests {
             ("POST", "/api/manage/services/vpn/stop", Services), ("POST", "/api/fetch", Services), ("POST", "/api/manage/evidence", Services),
             ("POST", "/api/manage/evidence/delete", Destructive), ("POST", "/api/manage/update", Destructive), ("POST", "/api/manage/init", Destructive),
             ("POST", "/api/manage/peers/phone/remove", Destructive), ("POST", "/api/manage/peers/phone/edit", Config), ("POST", "/api/manage/server", Config),
-            ("POST", "/api/manage/policy/simulate", Evidence), ("POST", "/api/auth/logout", Telemetry), ("POST", "/api/clear", Destructive), ("POST", "/anything", Config), ("DELETE", "/api/packets", Config),
+            ("POST", "/api/manage/policy/simulate", Evidence), ("POST", "/api/manage/policy/blocked", Evidence), ("POST", "/api/manage/policy", Config), ("POST", "/api/auth/logout", Telemetry), ("POST", "/api/clear", Destructive), ("POST", "/anything", Config), ("DELETE", "/api/packets", Config),
         ] {
             assert_eq!(needed(method, path), expected, "{method} {path}");
         }

@@ -210,6 +210,17 @@ pub fn latest(path: &Path) -> Json {
     }
 }
 
+/// The conversations in the latest 50,000 packets, each with the name that it said.
+pub fn conversations(path: &Path) -> Vec<Json> {
+    // `proto` names what is inside when it is known, such as tls.
+    const QUERY: &str = "SELECT src_ip, dst_ip, dst_port, transport AS proto, MAX(domain) AS domain, MAX(http_method) AS http_method
+        FROM (SELECT *, CASE WHEN tcp_flags IS NOT NULL OR proto IN ('tls', 'http') THEN 'tcp' WHEN dst_port IS NOT NULL THEN 'udp' ELSE proto END AS transport
+              FROM packets ORDER BY id DESC LIMIT 50000)
+        GROUP BY src_ip, dst_ip, src_port, dst_port, transport LIMIT 20000";
+    let found = path.is_file().then(|| db::read(path, Duration::from_secs(5)).and_then(|mut db| db.execute(QUERY, &[])));
+    found.and_then(Result::ok).map_or_else(Vec::new, |found| found.rows.iter().map(|row| row.to_json()).collect())
+}
+
 /// Everything known about one packet.
 pub fn detail(path: &Path, id: i64) -> Option<Json> {
     let mut db = db::read(path, Duration::from_secs(2)).ok()?;
@@ -310,6 +321,8 @@ mod tests {
                     "protocol=a b", "page=1&page=2", "since=2026-01-02T00:00:00Z&until=2026-01-01T00:00:00Z"] {
             assert!(search(&packet_db(), &wsbuilder_query(bad)).is_err(), "{bad}");
         }
+        let found = conversations(&packet_db());
+        assert!(found.iter().any(|row| text(row, "proto") == "tcp" && text(row, "domain").contains("example")), "TLS and HTTP go over TCP: {found:?}");
         let page = search(&packet_db(), &wsbuilder_query("limit=2&page=2&sort=id&order=asc")).unwrap();
         assert_eq!(items(&page, "rows").iter().map(|row| int(row, "id", 0)).collect::<Vec<_>>(), [3, 4]);
     }

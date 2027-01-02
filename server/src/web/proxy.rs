@@ -386,7 +386,10 @@ impl BrowserProxy {
             let _ = client.write_all(&answer);
         }
         if let Ok(browser) = client.try_clone() {
-            let _ = relay(Stream::Plain(browser), Stream::Plain(server), session.inspector.idle, |from_client, data| observer.feed(from_client, data));
+            let _ = relay(Stream::Plain(browser), Stream::Plain(server), session.inspector.idle, |from_client, data| {
+            observer.feed(from_client, data);
+            true
+        });
         }
         observer.close();
         Ok(())

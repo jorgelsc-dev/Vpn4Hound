@@ -23,7 +23,7 @@ use crate::evidence::Recorder;
 use crate::files::{flag, home, int, items, num, operator_uid, read_json, read_object, run_dir, text, unix_now, write_json, write_private_for};
 use crate::packet::{self, ICMP, ICMP6, TCP, UDP};
 use crate::policy::{Enforcer, Policy};
-use crate::security::{self, commands, Guard};
+use crate::security::{self, commands, Guard, Kind};
 use crate::sniffer::honeypot::{self, Honeypot};
 use crate::sniffer::{self, signatures};
 use crate::tunnel::{catalog, config};
@@ -50,6 +50,11 @@ pub fn dns_cache_path() -> PathBuf {
     run_dir().join("dns-cache.json")
 }
 /// How long they stay there, in seconds.
+/// Latest connections that the policy refused, when the panel asks for them.
+pub fn blocked_path() -> PathBuf {
+    run_dir().join("blocked.json")
+}
+
 const DNS_CACHE_SHOWN: f64 = 60.0;
 /// Answers shown at most.
 const DNS_CACHE_ROWS: usize = 1000;
@@ -421,6 +426,7 @@ impl Server {
         signatures::set_devices(self.devices.clone());
         self.gate.set(Choice::read(server.get("interfaces")));
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
+        self.policy.set_servers(servers.clone(), dns::panel_name());
         self.guard.set_addresses(own_addresses().into_iter().collect(), servers);
         let now = unix_now();
         let (mut peers, mut keys, mut previous) = (Vec::new(), HashMap::new(), Vec::new());
@@ -853,20 +859,26 @@ impl Server {
                 refused = Some("dns-enforced".into());
             }
         }
-        let (allowed, reason) = if let Some(reason) = refused {
-            (false, reason)
+        let (allowed, reason, answers) = if let Some(reason) = refused {
+            (false, reason, None)
         } else if self.isolation.forbids(&info, ports) {
-            (false, "isolated".to_string())
+            (false, "isolated".to_string(), None)
         } else {
-            let decision = self.policy.decide(&peer.name, &data);
-            if !decision.0 {
+            let verdict = self.policy.outbound(&peer.name, &data, now);
+            if !verdict.allowed {
                 self.counters.policy_dropped += 1;
-                self.guard.policy_dropped(&peer.name, now);
+                if !verdict.is_quiet {
+                    self.guard.policy_dropped(&peer.name, now);
+                }
             }
-            decision
+            for found in verdict.found {
+                self.guard.found(&peer.name, Kind::Rule, Some(found.severity), found.details, now);
+            }
+            (verdict.allowed, verdict.reason.to_string(), Some((verdict.to_device, verdict.to_far)))
         };
         peer.decision = obj! { "allowed" => allowed, "reason" => reason, "version" => self.policy.policy.version.as_str() };
         if !allowed {
+            self.answer(at, answers.unwrap_or_default());
             return;
         }
         peer.received += data.len() as u64;
@@ -875,6 +887,16 @@ impl Server {
             self.counters.tun_write_dropped += 1;
         }
         self.record(data);
+    }
+
+    /// What a refused connection gets, so that its programs do not wait: for the device and for the far side.
+    fn answer(&mut self, at: usize, (device, far): (Option<Vec<u8>>, Option<Vec<u8>>)) {
+        if let Some(packet) = device {
+            self.send(at, &packet, MSG_DATA);
+        }
+        if let Some(packet) = far {
+            let _ = self.links.tun.write(&packet);
+        }
     }
 
     /// A packet for a device.
@@ -888,6 +910,16 @@ impl Server {
         };
         if !self.guard.inbound(&self.peers[at].name, data, &info, packet::ports(data, &info), Instant::now()) {
             self.counters.security_dropped += 1;
+            return;
+        }
+        let now = Instant::now();
+        let verdict = self.policy.inbound(&self.peers[at].name, data, now);
+        for found in verdict.found {
+            self.guard.found(&self.peers[at].name, Kind::Rule, Some(found.severity), found.details, now);
+        }
+        if !verdict.allowed {
+            self.counters.policy_dropped += 1;
+            self.answer(at, (verdict.to_device, verdict.to_far));
             return;
         }
         self.send(at, data, MSG_DATA);
@@ -1004,6 +1036,7 @@ impl Server {
         self.load_security();
         self.load_dns();
         self.load_sniffer();
+        self.policy.tick(unix_now());
         self.run_commands();
         let now = Instant::now();
         if let Some(dns) = &self.dns {
@@ -1028,18 +1061,33 @@ impl Server {
         write_private_for(&dns_cache_path(), shown.dump().as_bytes(), operator_uid()).map_err(|e| format!("Cannot write the DNS cache: {e}"))
     }
 
+    fn show_blocked(&self) -> Res<()> {
+        write_private_for(&blocked_path(), self.policy.blocked().dump().as_bytes(), operator_uid()).map_err(|e| format!("Cannot write the latest blocks: {e}"))
+    }
+
     /// Requests of the panel and the command line.
     fn run_commands(&mut self) {
         // The names that devices asked for do not stay in a file when nobody looks at them.
-        if num(&read_object(&dns_cache_path()), "at") < unix_now() - DNS_CACHE_SHOWN {
-            let _ = std::fs::remove_file(dns_cache_path());
+        for path in [dns_cache_path(), blocked_path()] {
+            if num(&read_object(&path), "at") < unix_now() - DNS_CACHE_SHOWN {
+                let _ = std::fs::remove_file(path);
+            }
         }
         for command in commands::take() {
             let action = text(&command, "action");
-            if action == "show_dns_cache" {
+            if matches!(action, "show_dns_cache" | "show_blocked") {
                 // Only reads, and the panel repeats it: it leaves no event.
-                if let Err(error) = self.show_dns_cache() {
+                if let Err(error) = if action == "show_blocked" { self.show_blocked() } else { self.show_dns_cache() } {
                     eprintln!("Request {action} not applied: {error}");
+                }
+                continue;
+            }
+            if action == "rule_matches" {
+                for found in items(&command, "rows").iter().take(100) {
+                    let peer = text(found, "peer");
+                    if let Some(found) = self.policy.note(found) {
+                        self.guard.found(peer, Kind::Rule, Some(found.severity), found.details, Instant::now());
+                    }
                 }
                 continue;
             }

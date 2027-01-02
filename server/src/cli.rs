@@ -15,13 +15,14 @@ use wsbuilder::ec::ed25519_verify;
 use wsbuilder::Json;
 
 use crate::events::{emit, recent, Level};
-use crate::files::{flag, home, int, items, mitm_db, num, packet_db, read_json, read_limited, run_dir, text, unix_now, MAX_JSON};
+use crate::files::{flag, home, int, items, mitm_db, num, packet_db, read_json, read_limited, read_object, run_dir, text, unix_now, MAX_JSON};
 use crate::mitm::ca;
 use crate::mitm::store::{self, Kind};
+use crate::policy::edit;
 use crate::security::{self, commands};
 use crate::tunnel::blocklists;
 use crate::tunnel::config::{self, Init, OldPeers};
-use crate::tunnel::server::{live_status, serve, status_path};
+use crate::tunnel::server::{blocked_path, live_status, serve, status_path};
 use crate::analyst::{self, Task};
 use crate::web::{codes, unit};
 use crate::{assistant, changes, diagnostics, evidence, mitm, panel_tls, snapshots, web, Res};
@@ -61,6 +62,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "changes", usage: "list|history|prepare|activate [FILE|ID] [--file JSON] [--reason TEXT]", help: "policy and DNS changes that undo themselves if something breaks", run: run_changes },
     Command { name: "evidence", usage: "list|verify|replay|delete [ID]", help: "sealed packet captures", run: run_evidence },
     Command { name: "security", usage: "show|alerts|release|quarantine|throttle|unban [VALUE] [--seconds N] [--reason TEXT] [--limit N] [--json]", help: "rate limits, anomaly alerts and quarantines of the devices (security.json)", run: run_security },
+    Command { name: "rules", usage: "list|add|remove|enable|disable|test|blocked|default|strict [VALUE] [MODE] [--action allow|drop|reject|limit|watch] [--peers A,B] [--domains A,B] [--domain-regex R] [--url-regex R] [--methods A,B] [--payload-regex R] [--dst CIDR,CIDR] [--proto A,B] [--ports N,N-N] [--direction in|out] [--days mon,tue] [--from HH:MM] [--to HH:MM] [--minutes N] [--down BYTES] [--up BYTES] [--packets N] [--flows N] [--alert low|medium|high] [--priority N] [--reason TEXT] [--address IP] [--name SITE] [--url URL] [--terminate] [--json]", help: "what each device may open: by site, address, port, hour or regular expression, with speed limits (policy.json). test DEVICE says what would happen", run: run_rules },
     Command { name: "analyst", usage: "status|model|models|download|search|ask|triage|explain [TEXT] [--name FILE] [--sha256 HEX] [--use] [--minutes N] [--fast] [--json]", help: "a local GGUF model that turns questions into traffic searches, triages alerts and explains them (analyst.json)", run: run_analyst },
     Command { name: "dns", usage: "status|flush|blocklists|update [ID] [--json]", help: "DNS of the server: cache and block lists", run: run_dns },
     Command { name: "status", usage: "", help: "devices and their traffic", run: |_| status() },
@@ -743,6 +745,189 @@ fn run_security(given: &Given) -> Res<()> {
         }
         "unban" => needs("address").and_then(|_| ask_server("unban", wsbuilder::obj! { "ip" => value })),
         _ => Err("Use security show, alerts, release NAME, quarantine NAME, throttle NAME or unban IP.".into()),
+    }
+}
+
+/// The rule that the options of `rules add` describe.
+fn rule_of(given: &Given) -> Res<Json> {
+    let id = Some(given.value(1)).filter(|id| !id.is_empty()).ok_or("Name the rule: rules add no-games --action reject --domains games.example")?;
+    let list = |name: &str| given.option(name).map(|text| text.split(',').map(str::trim).filter(|part| !part.is_empty()).map(String::from).collect::<Vec<_>>());
+    let mut rule = wsbuilder::obj! { "id" => id, "action" => given.option("--action").ok_or("Say what it does with --action allow, drop, reject, limit or watch.")? };
+    for (option, field) in [("--peers", "peers"), ("--domains", "domains"), ("--methods", "methods"), ("--dst", "dst"), ("--proto", "proto")] {
+        if let Some(values) = list(option) {
+            rule.set(field, values.into_iter().map(Json::from).collect::<Vec<_>>());
+        }
+    }
+    let texts = [("--domain-regex", "domain_regex"), ("--url-regex", "url_regex"), ("--payload-regex", "payload_regex"), ("--direction", "direction"), ("--alert", "alert"), ("--reason", "reason")];
+    for (option, field) in texts {
+        if let Some(value) = given.option(option) {
+            rule.set(field, value);
+        }
+    }
+    if let Some(ports) = list("--ports") {
+        let range = |text: &String| {
+            let (low, high) = text.split_once('-').unwrap_or((text, text));
+            Some(Json::Array(vec![Json::Int(low.parse().ok()?), Json::Int(high.parse().ok()?)]))
+        };
+        rule.set("ports", ports.iter().map(range).collect::<Option<Vec<_>>>().ok_or("--ports are numbers or ranges: 80,443,8000-8100")?);
+    }
+    if let Some(priority) = given.number::<i64>("--priority")? {
+        rule.set("priority", priority);
+    }
+    if let Some(minutes) = given.number::<u32>("--minutes")? {
+        rule.set("until", unix_now() + f64::from(minutes) * 60.0);
+    }
+    if given.has("--terminate") {
+        rule.set("terminate", true);
+    }
+    if ["--days", "--from", "--to"].iter().any(|name| given.has(name)) {
+        let mut schedule = Json::object();
+        if let Some(days) = list("--days") {
+            schedule.set("days", days.into_iter().map(Json::from).collect::<Vec<_>>());
+        }
+        for (option, field) in [("--from", "from"), ("--to", "to")] {
+            if let Some(time) = given.option(option) {
+                schedule.set(field, time);
+            }
+        }
+        rule.set("schedule", schedule);
+    }
+    let mut limit = Json::object();
+    for (option, field) in [("--down", "download_bytes_per_second"), ("--up", "upload_bytes_per_second"), ("--packets", "packets_per_second"), ("--flows", "new_flows_per_second")] {
+        if let Some(rate) = given.number::<f64>(option)? {
+            limit.set(field, rate);
+        }
+    }
+    if limit != Json::object() {
+        rule.set("limit", limit);
+    }
+    Ok(rule)
+}
+
+/// What a rule looks at, in a line.
+fn describe_rule(rule: &Json) -> String {
+    let skip = ["id", "action", "state", "author", "reason", "priority"];
+    let Json::Object(fields) = rule else { return String::new() };
+    let shown = fields.iter().filter(|(name, _)| !skip.contains(&name.as_str())).map(|(name, value)| match value {
+        Json::Array(values) if values.iter().all(|value| value.as_str().is_some()) => format!("{name}={}", values.iter().filter_map(Json::as_str).collect::<Vec<_>>().join(",")),
+        Json::Str(value) => format!("{name}={value}"),
+        value => format!("{name}={}", value.dump()),
+    });
+    let shown = shown.collect::<Vec<_>>().join(" ");
+    if shown.is_empty() { "everything".into() } else { shown }
+}
+
+fn run_rules(given: &Given) -> Res<()> {
+    let (action, id) = (given.value(0), given.value(1));
+    let saved = |version: String| {
+        println!("Saved (version {version}).{}", if live_status().is_some() { " The server applies it within 3 s." } else { " It applies when the VPN server starts." });
+    };
+    match action {
+        "list" => {
+            let document = edit::document();
+            let active = live_status().and_then(|status| status.get("policy").cloned()).unwrap_or(Json::Null);
+            if given.has("--json") {
+                return print_json(&wsbuilder::obj! { "document" => document, "active" => active });
+            }
+            let or = |name: &str| Some(text(&document, name)).filter(|value| !value.is_empty()).unwrap_or("allow").to_string();
+            println!("Without a rule: {} (incoming: {}). Strict: {}.", or("default"), or("default_in"), if flag(&document, "strict") { "on" } else { "off" });
+            let mut rules: Vec<&Json> = items(&document, "rules").iter().filter(|rule| text(rule, "state") != "deleted").collect();
+            rules.sort_by(|a, b| int(b, "priority", 0).cmp(&int(a, "priority", 0)).then_with(|| text(a, "id").cmp(text(b, "id"))));
+            for rule in rules {
+                let hits = active.get("decisions").map_or(0, |decisions| int(decisions, text(rule, "id"), 0));
+                let state = if text(rule, "state") == "disabled" { "off" } else { "on" };
+                println!("{:>5} {:<20} {:<3} {:<7} {hits:>8} packets  {}", int(rule, "priority", 0), text(rule, "id"), state, text(rule, "action"), describe_rule(rule));
+            }
+            if let Some(error) = active.get("error").and_then(Json::as_str) {
+                println!("policy.json was refused, the previous rules stay active: {error}");
+            }
+            Ok(())
+        }
+        "add" => {
+            let rule = rule_of(given)?;
+            edit::change(|document| edit::add(document, rule)).map(saved)
+        }
+        "remove" | "enable" | "disable" => {
+            let state = match action {
+                "remove" => "deleted",
+                "enable" => "active",
+                _ => "disabled",
+            };
+            edit::change(|document| edit::set_state(document, id, state)).map(saved)
+        }
+        "default" => {
+            let field = match given.value(2) {
+                "" | "out" => "default",
+                "in" => "default_in",
+                _ => return Err("Use rules default allow|drop [in].".into()),
+            };
+            edit::change(|document| {
+                document.set(field, id);
+                Ok(())
+            })
+            .map(saved)
+        }
+        "strict" if matches!(id, "on" | "off") => edit::change(|document| {
+            document.set("strict", id == "on");
+            Ok(())
+        })
+        .map(saved),
+        "test" => {
+            let mut query = wsbuilder::obj! { "peer" => id };
+            for (option, field) in [("--address", "address"), ("--name", "name"), ("--url", "url"), ("--methods", "method"), ("--proto", "protocol"), ("--direction", "direction")] {
+                if let Some(value) = given.option(option) {
+                    query.set(field, value);
+                }
+            }
+            if let Some(port) = given.number::<i64>("--ports")? {
+                query.set("port", port);
+            }
+            let answer = edit::explain(&edit::document(), &query)?;
+            if given.has("--json") {
+                return print_json(&answer);
+            }
+            println!("{}: {}", if flag(&answer, "allowed") { "ALLOWED" } else { "BLOCKED" }, match text(&answer, "rule") {
+                "default" => "no rule applies".into(),
+                rule => format!("by {rule}"),
+            });
+            for (field, what) in [("limits", "slowed down by"), ("watches", "watched by")] {
+                let rules: Vec<&str> = items(&answer, field).iter().filter_map(Json::as_str).collect();
+                if !rules.is_empty() {
+                    println!("  {what} {}", rules.join(", "));
+                }
+            }
+            Ok(())
+        }
+        "blocked" => {
+            let before = unix_now();
+            if live_status().is_none() {
+                return Err("The VPN server is not running.".into());
+            }
+            commands::send("show_blocked", Json::object())?;
+            let end = std::time::Instant::now() + Duration::from_secs(8);
+            let shown = loop {
+                let shown = read_object(&blocked_path());
+                if num(&shown, "at") >= before {
+                    break shown;
+                }
+                if std::time::Instant::now() > end {
+                    return Err("The server did not answer.".into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            };
+            if given.has("--json") {
+                return print_json(&shown);
+            }
+            if items(&shown, "rows").is_empty() {
+                println!("Nothing was blocked since the server started.");
+            }
+            for row in items(&shown, "rows") {
+                let port = row.get("port").and_then(Json::as_i64).map_or(String::new(), |port| format!(" port {port}"));
+                println!("{} {:<16} {:<20} {:<5} {}{port} {} x{}", clock(num(row, "time")), text(row, "peer"), text(row, "rule"), text(row, "protocol"), text(row, "address"), text(row, "name"), int(row, "count", 1));
+            }
+            Ok(())
+        }
+        _ => Err("Use rules list, add ID, remove ID, enable ID, disable ID, test DEVICE, blocked, default allow|drop [in] or strict on|off.".into()),
     }
 }
 

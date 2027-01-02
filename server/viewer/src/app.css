@@ -109,3 +109,6 @@ html,body{margin:0;background:#0a0f16;color:#e7eef6;font-family:Inter,ui-sans-se
 .v4h-columnbar{fill-opacity:.9}.v4h-viewhead~.v4h-issue,.v4h-cards+.v4h-issue{margin-bottom:14px!important}
 @media(max-width:600px){.v4h-card-box>.v4h-panel-head{flex-wrap:wrap}}
 .v4h-gridwrap+.v4h-inline{margin-top:16px}.v4h-fields.v4h-row2{align-items:start}
+.v4h-templates{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}.v4h-template{display:flex;flex-direction:column;gap:4px;text-align:left;padding:10px 12px;border:1px solid #223142;border-radius:10px;background:#0d1622;color:inherit;font:inherit;cursor:pointer}.v4h-template:hover,.v4h-template:focus-visible{border-color:#6cb2ff}
+.v4h-rules .v4h-fields,.v4h-ruleform .v4h-fields{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:start}.v4h-ruleform h4{margin:18px 0 10px;font-size:13px}.v4h-ruleform .v4h-pattern{margin-top:12px}.v4h-ruleform .v4h-pattern+.v4h-fields{margin-top:12px}.v4h-pattern input{font-family:ui-monospace,monospace}
+.v4h-rowactions{display:inline-flex;align-items:center;white-space:nowrap}.v4h-break{overflow-wrap:anywhere}

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted } from 'vue';
-import { mdiChartAreaspline, mdiDnsOutline, mdiGraphOutline, mdiLockOutline, mdiLogout, mdiShapeOutline, mdiTable, mdiWeb } from '@mdi/js';
+import { mdiChartAreaspline, mdiDnsOutline, mdiGraphOutline, mdiLockOutline, mdiLogout, mdiShapeOutline, mdiShieldLockOutline, mdiTable, mdiWeb } from '@mdi/js';
 import { api, live, notify, running, startPolling, stopPolling, toast, view } from './store.js';
 import MapView from './MapView.vue';
 import TrafficView from './TrafficView.vue';
@@ -9,10 +9,11 @@ import DnsView from './DnsView.vue';
 import HttpView from './HttpView.vue';
 import TlsView from './TlsView.vue';
 import ProtocolsView from './ProtocolsView.vue';
+import RulesView from './RulesView.vue';
 import TrafficHealth from './TrafficHealth.vue';
 import UpdateControl from './UpdateControl.vue';
 
-const PROTOCOLS = {live: LiveView, dns: DnsView, http: HttpView, tls: TlsView, protocols: ProtocolsView};
+const PROTOCOLS = {live: LiveView, dns: DnsView, http: HttpView, tls: TlsView, protocols: ProtocolsView, rules: RulesView};
 const logo = '/icon.svg'; // served by the server, not bundled
 const vpn = computed(() => live.state?.services?.vpn), mitm = computed(() => running('mitm'));
 const online = computed(() => (vpn.value?.peers || []).filter(peer => peer.online).length);
@@ -37,6 +38,7 @@ onUnmounted(stopPolling);
         <v-tab value="http" :prepend-icon="mdiWeb">HTTP</v-tab>
         <v-tab value="tls" :prepend-icon="mdiLockOutline">TLS</v-tab>
         <v-tab value="protocols" :prepend-icon="mdiShapeOutline">Protocols</v-tab>
+        <v-tab value="rules" :prepend-icon="mdiShieldLockOutline">Rules</v-tab>
       </v-tabs>
       <v-spacer />
       <div class="v4h-pills">

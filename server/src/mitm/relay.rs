@@ -68,8 +68,9 @@ pub fn is_timeout(error: &io::Error) -> bool {
 }
 
 /// Relays until both ends are done, one fails, or nothing moves for `idle` (a `TimedOut` error). `seen` gets the
-/// bytes, with true for those of the client, before they are sent on.
-pub fn relay(client: Stream, server: Stream, idle: Duration, seen: impl FnMut(bool, &[u8]) + Send) -> io::Result<()> {
+/// bytes, with true for those of the client, before they are sent on; when it says false they are not, and it ends with
+/// a `PermissionDenied` error.
+pub fn relay(client: Stream, server: Stream, idle: Duration, seen: impl FnMut(bool, &[u8]) -> bool + Send) -> io::Result<()> {
     let started = Instant::now();
     let last = AtomicU64::new(0); // milliseconds since `started`
     let ended = AtomicBool::new(false);
@@ -101,7 +102,9 @@ pub fn relay(client: Stream, server: Stream, idle: Duration, seen: impl FnMut(bo
                 Err(error) => break error,
             };
             last.store(now(), Ordering::Relaxed);
-            seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner())(from_client, &buffer[..size]);
+            if !seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner())(from_client, &buffer[..size]) {
+                break ErrorKind::PermissionDenied.into();
+            }
             if let Err(error) = to.write_all(&buffer[..size]) {
                 break error;
             }
@@ -152,7 +155,10 @@ pub mod tests {
                 server.write_all(&big).unwrap();
                 server.shutdown(Shutdown::Write).unwrap();
             });
-            let count = |from_client: bool, data: &[u8]| *(if from_client { &mut seen.0 } else { &mut seen.1 }) += data.len();
+            let count = |from_client: bool, data: &[u8]| {
+                *(if from_client { &mut seen.0 } else { &mut seen.1 }) += data.len();
+                true
+            };
             relay(Stream::Plain(near), Stream::Plain(far), Duration::from_secs(10), count).unwrap();
         });
         assert_eq!(seen, (8, 3_000_000));
@@ -161,7 +167,7 @@ pub mod tests {
     #[test]
     fn a_silent_connection_times_out() {
         let ((_client, near), (far, _server)) = (pair(), pair());
-        let error = relay(Stream::Plain(near), Stream::Plain(far), Duration::from_millis(200), |_, _| {}).unwrap_err();
+        let error = relay(Stream::Plain(near), Stream::Plain(far), Duration::from_millis(200), |_, _| true).unwrap_err();
         assert!(is_timeout(&error));
     }
 }

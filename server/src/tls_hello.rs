@@ -52,14 +52,9 @@ pub fn read(data: &[u8]) -> Peek {
         if !looks_right || message.first().is_some_and(|kind| *kind != 1) {
             return Peek::Other;
         }
-        if message.len() >= 4 {
-            let size = 4 + (usize::from(message[1]) << 16 | usize::from(message[2]) << 8 | usize::from(message[3]));
-            if size > MAX_HELLO {
-                return Peek::Other;
-            }
-            if message.len() >= size {
-                return parse(&message[4..size]).map_or(Peek::Other, |hello| Peek::Complete(Box::new(hello)));
-            }
+        match read_message(&message) {
+            Peek::Partial => {}
+            found => return found,
         }
         let Some(length) = u16_at(rest, 3).map(usize::from) else { return Peek::Partial };
         let end = rest.len().min(5 + length);
@@ -68,6 +63,19 @@ pub fn read(data: &[u8]) -> Peek {
             return if message.first().is_some_and(|kind| *kind != 1) { Peek::Other } else { Peek::Partial };
         }
         rest = &rest[end..];
+    }
+}
+
+/// Reads a ClientHello without its records, as QUIC carries it.
+pub fn read_message(message: &[u8]) -> Peek {
+    if message.first().is_some_and(|kind| *kind != 1) {
+        return Peek::Other;
+    }
+    let Some(size) = message.get(1..4).map(|size| 4 + size.iter().fold(0, |sum, byte| sum << 8 | usize::from(*byte))) else { return Peek::Partial };
+    match message.get(4..size) {
+        _ if size > MAX_HELLO => Peek::Other,
+        Some(body) => parse(body).map_or(Peek::Other, |hello| Peek::Complete(Box::new(hello))),
+        None => Peek::Partial,
     }
 }
 

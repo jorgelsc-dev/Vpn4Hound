@@ -1,6 +1,7 @@
 //! Requests of the panel: who may make them, and what they do.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use wsbuilder::app::App;
@@ -351,7 +352,7 @@ impl Panel {
             ["analyst", "jobs"] => json(obj! { "jobs" => self.analyst.jobs() }),
             ["analyst", "jobs", id] => self.analyst.job(id).map_or_else(|| Err(missing("No such question; the panel keeps the last 32.")), json),
             ["policy"] => {
-                let document = changes::document("policy.json", obj! { "default" => "allow", "rules" => Json::array() });
+                let document = policy::edit::document();
                 json(obj! { "version" => Policy::compile(&document)?.version, "document" => document, "active" => active("policy") })
             }
             ["datastore"] => json(self.datastore()),
@@ -370,6 +371,21 @@ impl Panel {
 
     fn reject(&self) -> Failure {
         Failure(if self.access.is_throttled() { 429 } else { 401 }, "Invalid credentials.".into())
+    }
+
+    /// Nobody cuts off the connection they are using; this computer always gets in.
+    fn keeps_panel(&self, request: &Request, policy: &Policy) -> Res<()> {
+        let client = request.client.ip();
+        let peers = config::list_peers().unwrap_or_default();
+        let is_client = |peer: &&Json| ["ip", "ip6"].iter().any(|field| text(peer, field).parse() == Ok(client));
+        let Some(peer) = peers.iter().find(is_client) else { return Ok(()) };
+        let server = config::load()?;
+        let servers: Vec<IpAddr> = ["server_ip", "server_ip6"].iter().filter_map(|name| text(&server, name).parse().ok()).collect();
+        let (peer, panel) = (text(peer, "name"), crate::tunnel::dns::panel_name());
+        if policy::edit::keeps_panel(policy, peer, &servers, &panel) {
+            return Ok(());
+        }
+        Err(format!("These rules would close this panel to {peer}, the device you are using. Add a rule that allows {panel} with more priority, or make the change from the server."))
     }
 
     fn post(self: &Arc<Self>, request: &Request) -> Answer {
@@ -483,9 +499,23 @@ impl Panel {
             ["policy"] => {
                 accept(data, &["document"])?;
                 let document = data.get("document").unwrap_or(&Json::Null);
-                let version = Policy::compile(document)?.version;
+                let new = Policy::compile(document)?;
+                self.keeps_panel(request, &new)?;
                 changes::replace("policy.json", document)?;
-                json(obj! { "ok" => true, "version" => version, "message" => "Saved. The server applies it to new connections within 3 s." })
+                json(obj! { "ok" => true, "version" => new.version, "message" => "Saved. The server applies it to new connections within 3 s." })
+            }
+            ["policy", "test"] => {
+                accept(data, &["document", "query"])?;
+                let document = data.get("document").cloned().unwrap_or_else(policy::edit::document);
+                json(policy::edit::explain(&document, data.get("query").unwrap_or(&Json::Null))?)
+            }
+            ["policy", "regex"] => {
+                accept(data, &["pattern", "samples"])?;
+                json(policy::edit::try_regex(text(data, "pattern"), items(data, "samples")))
+            }
+            ["policy", "blocked"] => {
+                accept(data, &[])?;
+                send_to_server("show_blocked", Json::object())
             }
             ["policy", "simulate"] => {
                 accept(data, &["document"])?;
@@ -622,6 +652,9 @@ impl Panel {
             }
             ["changes", "activate"] => {
                 confirm(data, &["id"], "activate")?;
+                if let Some(document) = changes::staged_policy(text(data, "id")) {
+                    self.keeps_panel(request, &Policy::compile(&document)?)?;
+                }
                 json(changes::activate(text(data, "id"), &session.id, i64::from(self.address.port()))?)
             }
             ["snapshots", "restore"] => {
@@ -742,11 +775,11 @@ fn send_to_server(action: &str, fields: Json) -> Answer {
     done("Sent. The server applies it within 3 s.")
 }
 
-/// What a policy would have done with the latest packets.
+/// What a policy would have done with the latest connections.
 fn simulate(document: &Json) -> Res<Json> {
     let peers = config::list_peers()?;
     let names: HashMap<String, String> = peers.iter().map(|peer| (text(peer, "ip").into(), text(peer, "name").into())).collect();
-    policy::simulate(document, items(&query::latest(&packet_db()), "rows"), &names)
+    policy::simulate(document, &query::conversations(&packet_db()), &names)
 }
 
 #[cfg(test)]
@@ -1127,6 +1160,15 @@ mod tests {
         let document = r#"{"document": {"default": "drop", "rules": []}}"#;
         assert_eq!((bench.post("/api/manage/policy/simulate", document).0, bench.post("/api/manage/policy", document).0), (200, 200));
         assert_eq!(text(bench.get("/api/manage/policy").1.get("document").unwrap(), "default"), "drop");
+        let (_, answer) = bench.post("/api/manage/policy/test", r#"{"query": {"peer": "phone", "name": "a.example"}}"#);
+        assert_eq!((flag(&answer, "allowed"), text(&answer, "rule")), (false, "default"));
+        assert!(flag(&bench.post("/api/manage/policy/regex", r#"{"pattern": "^a", "samples": ["ab"]}"#).1, "valid"));
+        assert_eq!(bench.post("/api/manage/policy/blocked", "{}").0, 409, "no server runs");
+        let mut from_phone = Request::new("POST", "/");
+        from_phone.client = "10.77.0.2:4000".parse().unwrap();
+        let rules = |text: &str| Policy::compile(&Json::parse(text).unwrap()).unwrap();
+        assert!(bench.panel.keeps_panel(&from_phone, &rules(r#"{"default": "drop"}"#)).unwrap_err().contains("phone"));
+        assert!(bench.panel.keeps_panel(&from_phone, &rules("{}")).is_ok() && bench.panel.keeps_panel(&Request::new("POST", "/"), &rules(r#"{"default": "drop"}"#)).is_ok());
         assert_eq!(bench.post("/api/manage/dns", r#"{"document": {"enabled": true, "upstreams": ["1.1.1.1"]}}"#).0, 200);
         let staged = bench.post("/api/manage/changes", r#"{"file": "policy.json", "document": {"default": "allow", "rules": []}, "reason": "test"}"#);
         assert!(staged.0 == 200 && staged.1.get("simulation").is_some());

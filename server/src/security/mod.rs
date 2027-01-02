@@ -32,7 +32,7 @@ use crate::files::{home, items, only_fields, text};
 use crate::packet::{ICMP, ICMP6, TCP, UDP};
 use crate::Res;
 
-pub use guard::{recent_alerts, Guard};
+pub use guard::{recent_alerts, Bucket, Guard};
 
 pub fn path() -> PathBuf {
     home().join("security.json")
@@ -77,13 +77,15 @@ pub enum Kind {
     Signature,
     /// The device connected to a decoy of the honeypot.
     Honeypot,
+    /// A rule of the policy that asks for an alert.
+    Rule,
 }
 
 impl Kind {
     #[cfg(test)]
-    const ALL: [Kind; 13] = [
+    const ALL: [Kind; 14] = [
         Kind::PortScan, Kind::Flood, Kind::Volume, Kind::DnsTunnel, Kind::DnsFailures, Kind::Beaconing, Kind::HandshakeFailures,
-        Kind::PolicyDrops, Kind::Blocklist, Kind::DnsBypass, Kind::RateLimit, Kind::Signature, Kind::Honeypot,
+        Kind::PolicyDrops, Kind::Blocklist, Kind::DnsBypass, Kind::RateLimit, Kind::Signature, Kind::Honeypot, Kind::Rule,
     ];
 
     pub fn name(self) -> &'static str {
@@ -94,7 +96,7 @@ impl Kind {
 type Setting = (&'static str, f64, f64, f64);
 
 /// Name, default severity and settings (name, default, least, most) of each detector.
-const DETECTORS: [(&str, Severity, &[Setting]); 13] = [
+const DETECTORS: [(&str, Severity, &[Setting]); 14] = [
     ("port_scan", Severity::High, &[("ports", 50.0, 5.0, 65535.0), ("hosts", 30.0, 5.0, 100_000.0), ("window", 60.0, 5.0, 3600.0)]),
     ("flood", Severity::High, &[("new_flows", 2000.0, 10.0, 10_000_000.0), ("window", 10.0, 1.0, 600.0)]),
     ("volume", Severity::Medium, &[("upload_mb", 2000.0, 1.0, 1_000_000.0), ("spike", 0.0, 0.0, 1000.0), ("window", 60.0, 10.0, 3600.0)]),
@@ -116,6 +118,7 @@ const DETECTORS: [(&str, Severity, &[Setting]); 13] = [
     ("rate_limit", Severity::Low, &[]),
     ("signature", Severity::High, &[]),
     ("honeypot", Severity::High, &[]),
+    ("rule", Severity::Medium, &[]),
 ];
 
 /// A detector as configured: `None` when it is off.

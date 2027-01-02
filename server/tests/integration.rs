@@ -406,6 +406,50 @@ fn scenario(client: Option<&'static str>) {
     panel.post("/api/manage/services/mitm/start", "{}");
     wait("the redirection is back", || rules().contains("REDIRECT").then_some(()));
 
+    // Rules by name, address of a page, rate and direction, on real connections.
+    let set_rules = |document: &str| {
+        let saved = panel.post("/api/manage/policy", &format!(r#"{{"document": {document}}}"#));
+        wait("the rules are active", || {
+            let active = panel.get("/api/manage/policy");
+            (text(active.get("active").unwrap(), "version") == text(&saved, "version")).then_some(())
+        });
+        std::thread::sleep(Duration::from_secs(3)); // the inspection reads them by itself
+    };
+    assert!(quic(name, "/", "").is_ok());
+    set_rules(r#"{"rules": [{"id": "names", "action": "reject", "domain_regex": "^(site\\.test|vpn\\.internal)$", "alert": "high"}]}"#);
+    let started = Instant::now();
+    assert!(lab.get_https(SITE, "site.test", ours()).is_err() && started.elapsed() < Duration::from_secs(2), "the program is told at once");
+    assert!(lab.get_https(BYPASSED, "bypass.test", internet.trust()).is_ok() && lab.get_http().is_ok());
+    assert_eq!(lab.ask(own, "site.test", 1).unwrap()[3] & 15, 3, "NXDOMAIN");
+    assert!(quic(name, "/", "").is_err(), "HTTP/3");
+    wait("the alert is there", || items(&panel.get("/api/manage/alerts"), "alerts").iter().any(|alert| text(alert, "kind") == "rule" && text(alert, "severity") == "high").then_some(()));
+    assert!(lab.server("rules blocked").contains("site.test"));
+    assert!(lab.server("rules test phone --name site.test").contains("BLOCKED: by names"));
+
+    // The address of an HTTPS page, which only the inspection knows.
+    set_rules(r#"{"rules": [{"id": "secret", "action": "drop", "url_regex": "^site\\.test/secret$"}, {"id": "page", "action": "drop", "url_regex": "^plain\\.test/page$", "methods": ["GET"]}]}"#);
+    wait("the inspection refuses the page", || lab.get_https(SITE, "site.test", ours()).is_err().then_some(()));
+    assert!(lab.get_http().is_err());
+    assert!(lab.get_https(BYPASSED, "bypass.test", internet.trust()).is_ok(), "nobody reads this one");
+    wait("the server knows it", || lab.server("rules blocked").contains("site.test/secret").then_some(()));
+    assert!(lab.server("mitm log").contains("site.test/secret"));
+
+    set_rules(r#"{"default_in": "drop", "strict": true, "rules": [{"id": "slow", "action": "limit", "dst": ["198.18.0.2/32"], "ports": [[8000, 8000]], "limit": {"new_flows_per_second": 0.1, "burst": 20}}]}"#);
+    assert!(lab.get_http().is_ok() && lab.get_http().is_ok(), "two connections fit");
+    assert!(lab.get_http().is_err(), "the third has to wait");
+    assert_eq!((lab.resolve(own, "example.com").unwrap(), lab.resolve("198.18.0.2", "example.com").unwrap()), (vec![93, 184, 216, 34], vec![93, 184, 216, 34]));
+    assert!(lab.get_https(SITE, "site.test", ours()).is_ok() && quic(name, "/", "").is_ok());
+    if client.is_some() {
+        let service = lab.as_client(|| TcpListener::bind("10.77.0.2:7000").map_err(|e| e.to_string())).unwrap();
+        spawn(move || service.incoming().flatten().for_each(answer));
+        let call = || inside(&namespace, || request(connect("10.77.0.2:7000", SOON)?, "hello"));
+        assert!(call().is_err(), "nobody opens connections to the device");
+        set_rules(r#"{"default_in": "drop", "rules": [{"id": "in", "action": "allow", "direction": "in", "proto": ["tcp"], "ports": [[7000, 7000]]}]}"#);
+        assert!(call().unwrap().ends_with("reached"));
+    }
+    set_rules(r#"{"default": "allow", "rules": []}"#);
+    wait("everything is open again", || lab.get_http().ok());
+
     // A policy cuts what it says and nothing else.
     let drop = r#"{"document": {"default": "allow", "rules": [{"id": "no-8000", "action": "drop", "proto": ["tcp"], "ports": [[8000, 8000]], "terminate": true}]}}"#;
     panel.post("/api/manage/policy", drop);
