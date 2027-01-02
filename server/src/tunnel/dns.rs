@@ -46,7 +46,7 @@ pub fn path() -> PathBuf {
     home().join("dns.json")
 }
 
-/// The name of the panel in the tunnel (`panel` in `dns.json`), `panel.home.arpa` unless the operator chose another.
+/// The name of the panel in the tunnel (`panel` in `dns.json`), `panel.vpn4hound.internal` unless the operator chose another.
 pub fn panel_name() -> String {
     let zone = Zone::load().ok();
     zone.as_ref().and_then(Zone::panel_name).unwrap_or(crate::panel_tls::DEFAULT_NAME).to_string()
@@ -427,7 +427,7 @@ impl Zone {
             panel,
             zones,
             catalog: document.get("catalog") == Some(&Json::Bool(true)),
-            enabled: document.get("enabled") == Some(&Json::Bool(true)),
+            enabled: document.get("enabled") != Some(&Json::Bool(false)),
             enforce: document.get("enforce") == Some(&Json::Bool(true)),
             blocklists: blocklists::compile(document)?,
             cache: cache_policy(document)?,
@@ -480,7 +480,7 @@ impl Zone {
         in_zone(name, &self.suffix) || self.zones.iter().any(|zone| in_zone(name, zone))
     }
 
-    /// The zone of `dns.json`; a missing file is a disabled one.
+    /// The zone of `dns.json`. Without the file the DNS is on: only it knows the name of the panel.
     pub fn load() -> Res<Zone> {
         Zone::compile(&if path().exists() { read_json(&path())? } else { Json::object() })
     }
@@ -705,6 +705,7 @@ impl Resolver {
         }
         // The name of a device that is asked for; `device` stays the one that asks.
         let asked = name.strip_suffix(&zone.suffix).and_then(|label| label.strip_suffix('.'));
+        let asked = asked.filter(|_| zone.panel.as_ref() != Some(name)); // a device called like the panel never takes its name
         let is_device = asked.is_some_and(|label| shared.devices.iter().any(|device| device.name.eq_ignore_ascii_case(label)));
         // What the network announces over mDNS never replaces a name of the operator, the panel or a device.
         let is_owned = is_device || zone.records.iter().any(|record| record.name == *name);
@@ -996,9 +997,10 @@ mod tests {
         let document = format!(r#"{{"upstreams": ["{}"], "timeout": 0.2, "catalog": true}}"#, silent.address);
         let zone = Zone::compile(&Json::parse(&document).unwrap()).unwrap().with_server(&["10.77.0.1".parse().unwrap()]);
         let dns = Resolver::new(zone);
-        let panel = answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 1));
+        dns.set_devices(vec![Device { name: "panel".into(), addresses: vec!["10.77.0.9".parse().unwrap()] }]);
+        let panel = answers(&ask_as(&dns, "10.77.0.2", "panel.vpn4hound.internal", 1));
         assert_eq!(panel, [(1, vec![10, 77, 0, 1])]);
-        let https = answers(&ask_as(&dns, "10.77.0.2", "Panel.Home.Arpa", HTTPS));
+        let https = answers(&ask_as(&dns, "10.77.0.2", "Panel.Vpn4Hound.Internal", HTTPS));
         assert!(https.len() == 1 && https[0].1.windows(2).any(|pair| pair == b"h3"), "HTTP/3 is announced");
         let unknown = ask_as(&dns, "10.77.0.2", "nothing.home.arpa", 1);
         assert_eq!((unknown[3] & 0xf, silent.seen.load(Ordering::SeqCst)), (NXDOMAIN, 0), "home.arpa never leaves the server");
@@ -1012,7 +1014,7 @@ mod tests {
             addresses: vec!["192.168.1.66".parse().unwrap(), "fd00::66".parse().unwrap()], txt: vec![],
         };
         dns.set_catalog(vec![printer, impostor]);
-        let panel = (answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 1)), answers(&ask_as(&dns, "10.77.0.2", "panel.home.arpa", 28)));
+        let panel = (answers(&ask_as(&dns, "10.77.0.2", "panel.vpn4hound.internal", 1)), answers(&ask_as(&dns, "10.77.0.2", "panel.vpn4hound.internal", 28)));
         assert_eq!(panel, (vec![(1, vec![10, 77, 0, 1])], vec![]), "the network cannot take the name of the panel");
         let types = answers(&ask_as(&dns, "10.77.0.2", "_services._dns-sd._udp.home.arpa", 12));
         assert_eq!(read_name(&types[0].1, 0).unwrap().0, "_ipp._tcp.home.arpa");

@@ -17,7 +17,7 @@ const SHIPPED: [&str; 3] = ["/etc/systemd/system", "/usr/lib/systemd/system", "/
 /// The unit, for an executable at `program`.
 pub fn text(program: &Path) -> String {
     format!(
-        "# Vpn4Hound Web Manager: the control panel, on every interface (choose them in the panel).\n\
+        "# Vpn4Hound Web Manager: the control panel, on this computer and, by its name, inside the VPN.\n\
          # Sign in with the one-time link of: vpn4hound-server code\n\
          [Unit]\n\
          Description=Vpn4Hound Web Manager\n\

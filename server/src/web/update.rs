@@ -152,8 +152,8 @@ pub fn receive() -> Json {
 /// Replaces this process with the installed version. Returns only on failure.
 pub fn hand_over(panel: &Panel, services: &[Service]) -> String {
     let services = Json::Array(services.iter().map(|service| service.name().into()).collect());
-    let (host, port) = (panel.address.ip().to_string(), i64::from(panel.address.port()));
-    let state = obj! { "token" => panel.access.token.as_str(), "host" => host, "port" => port, "sessions" => panel.access.export(), "services" => services };
+    let port = i64::from(panel.address.port());
+    let state = obj! { "token" => panel.access.token.as_str(), "port" => port, "sessions" => panel.access.export(), "services" => services };
     // SAFETY: a plain call with a valid name; without MFD_CLOEXEC the new version inherits it.
     let fd = unsafe { libc::memfd_create(c"handoff".as_ptr(), 0) };
     if fd < 0 {

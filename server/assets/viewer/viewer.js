@@ -28717,7 +28717,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					t[1] ||= G("dt", null, "Address", -1),
 					G("dd", tR, M(n.value.url) + " · " + M(a(n.value.addresses)), 1),
 					t[2] ||= G("dt", null, "Protocols", -1),
-					G("dd", null, M(a(n.value.protocols)) + " · UDP and TCP " + M(n.value.port), 1),
+					G("dd", null, M(a(n.value.protocols)) + " · UDP and TCP " + M(n.value.port) + "; TCP 80 leads there", 1),
 					t[3] ||= G("dt", null, "Key exchange", -1),
 					G("dd", nR, M(a(n.value.keyExchange)), 1),
 					t[4] ||= G("dt", null, "Certificate", -1),
@@ -28747,7 +28747,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 					G("dd", fR, M(a(r.value.zones)), 1),
 					t[10] ||= G("dt", null, "Records", -1),
 					G("dd", null, M(r.value.records) + " · " + M(r.value.rules) + " block and allow rules", 1)
-				])) : (H(), U("p", lR, "The DNS of the server is off: devices will not find " + M(n.value?.name || "panel.home.arpa") + ". Turn it on in dns.json.", 1)),
+				])) : (H(), U("p", lR, "The DNS of the server is off or the server is stopped: devices will not find " + M(n.value?.name || "panel.vpn4hound.internal") + ". It is on unless dns.json has \"enabled\": false.", 1)),
 				G("div", pR, [t[11] ||= G("h3", null, "Private network catalog", -1), K(s, {
 					size: "x-small",
 					variant: "tonal"
@@ -28757,7 +28757,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				})]),
 				i.value?.enabled ? i.value.services.length ? (H(), U("dl", gR, [(H(!0), U(V, null, ma(i.value.services, (e) => (H(), U(V, { key: e.instance + e.type }, [G("dt", null, M(e.instance), 1), G("dd", _R, M(e.type) + " · " + M(e.host) + ":" + M(e.port) + " · " + M(a(e.addresses)), 1)], 64))), 128))])) : (H(), U("p", hR, "Nothing found yet; the network is browsed every 2 minutes.")) : (H(), U("p", mR, "Set \"catalog\": true in dns.json to publish what mDNS finds on the network of the server (printers, storage, TVs) as DNS-SD under " + M(i.value?.domain || "home.arpa") + ".", 1)),
 				G("p", vR, [
-					q("Devices connected with the CLI resolve " + M(n.value?.name || "panel.home.arpa") + " through the server and trust its CA after ", 1),
+					q("Devices connected with the CLI resolve " + M(n.value?.name || "panel.vpn4hound.internal") + " through the server and trust its CA after ", 1),
 					t[12] ||= G("span", { class: "v4h-mono" }, "vpn4hound-cli --trust-panel", -1),
 					t[13] ||= q(". Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.", -1)
 				])
@@ -28921,7 +28921,7 @@ var IF = { class: "v4h-panel" }, LF = { class: "v4h-panel-head" }, RF = { class:
 				title: "Interfaces of this panel",
 				path: "/api/manage/web",
 				field: "interfaces",
-				note: "The interface you use now cannot be removed from here. From another device, sign in with the one-time link of vpn4hound-server code. Plain HTTP: allow only networks you trust."
+				note: "Other devices open the panel by its name inside the VPN. Only a panel started with --host 0.0.0.0 also answers these networks, over plain HTTP."
 			},
 			proxy: {
 				title: "Interfaces of the browser proxy",

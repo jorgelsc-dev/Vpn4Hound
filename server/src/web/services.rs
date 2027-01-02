@@ -242,6 +242,18 @@ impl Services {
         wait_end(service, || self.is_running(service)).map(|_| true)
     }
 
+    /// Starts the server with the panel: other devices open the panel only through it. Not when there is none yet, or
+    /// when systemd starts it by itself.
+    pub fn start_vpn(&self) {
+        let by_systemd = || network::run(&["systemctl", "is-enabled", "--quiet", Service::Vpn.unit()]).is_ok();
+        if config::load().is_err() || self.is_vpn_active() || by_systemd() {
+            return;
+        }
+        if let Err(error) = self.act(Service::Vpn, "start") {
+            eprintln!("The VPN did not start, so only this computer can open the panel: {error}");
+        }
+    }
+
     /// Starts what ran before an update. MITM waits for the network of the server.
     pub fn resume(&self, services: &[Service]) {
         for service in Service::ALL.into_iter().filter(|service| services.contains(service)) {

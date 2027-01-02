@@ -503,16 +503,9 @@ fn configure_dns(profile: &Profile, undo: &mut Undo) -> Result<(), String> {
 /// Where the copy of the authority of the panel is kept while the VPN runs.
 pub const PANEL_CA: &str = "/run/vpn4hound-cli/panel-ca.pem";
 
-/// The name of the panel, or the address of the server when no DNS of the profile knows that name: only the private
-/// DNS does, which is off by default. Servers take the first address of their network, and the certificate has it.
-fn panel_host(profile: &Profile, name: &str) -> String {
-    if profile.dns.iter().any(|dns| profile.address.contains(*dns) || profile.address6.is_some_and(|net| net.contains(*dns))) {
-        return name.into();
-    }
-    match profile.address.network() {
-        IpAddr::V4(network) => std::net::Ipv4Addr::from(u32::from(network) + 1).to_string(),
-        IpAddr::V6(_) => name.into(),
-    }
+/// Whether the profile asks the private DNS of the server, the only one that knows the name of the panel.
+fn knows_panel(profile: &Profile) -> bool {
+    profile.dns.iter().any(|dns| profile.address.contains(*dns) || profile.address6.is_some_and(|net| net.contains(*dns)))
 }
 
 /// Says where the panel of the server answers, and keeps its authority where tools can use it (`curl --cacert`).
@@ -524,7 +517,10 @@ fn announce_panel(profile: &Profile) {
     };
     let trusted = Path::new(crate::trust::SYSTEM_FILE).exists();
     let hint = if trusted { String::new() } else { format!(" Trust its CA once with: vpn4hound-cli --trust-panel <peer> (copy in {PANEL_CA})") };
-    let host = panel_host(profile, &panel.name);
+    let host = &panel.name;
+    if !knows_panel(profile) {
+        log(format_args!("https://{host}/ will not open: this profile does not use the DNS of the server. Get it again with: vpn4hound-server view NAME"));
+    }
     match saved {
         Ok(()) => log(format_args!("Panel of the server, while it runs: https://{host}/ (TLS 1.3 and HTTP/3, post-quantum key exchange).{hint}")),
         Err(error) => log(format_args!("Panel of the server, while it runs: https://{host}/. Its CA could not be saved ({error}).")),
@@ -719,13 +715,13 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_announced_where_it_answers() {
+    fn only_the_dns_of_the_server_knows_the_panel() {
         let mut profile = profile();
         profile.address = Cidr::parse("10.77.0.9/24").unwrap();
         profile.dns = vec!["1.1.1.1".parse().unwrap()];
-        assert_eq!(panel_host(&profile, "panel.home.arpa"), "10.77.0.1");
+        assert!(!knows_panel(&profile));
         profile.dns = vec!["10.77.0.1".parse().unwrap()];
-        assert_eq!(panel_host(&profile, "panel.home.arpa"), "panel.home.arpa");
+        assert!(knows_panel(&profile));
     }
 
     fn scratch(name: &str) -> PathBuf {

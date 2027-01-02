@@ -1,6 +1,6 @@
 //! The private authority of the panel and the certificate the panel shows inside the tunnel.
 //!
-//! The authority only signs the panel: the peers trust it to open `https://panel.home.arpa`, so it is kept apart from
+//! The authority only signs the panel: the peers trust it to open `https://panel.vpn4hound.internal`, so it is kept apart from
 //! the inspection CA, which signs any site. The leaf certificate lives in memory and is signed again before it expires.
 
 use std::fs::File;
@@ -20,7 +20,8 @@ use crate::events::{emit, Level};
 use crate::files::{home, lock_dir, read_limited, unix_now, write_private};
 use crate::Res;
 
-pub const DEFAULT_NAME: &str = "panel.home.arpa";
+/// In the suffix of the devices: `.internal` is reserved for private networks.
+pub const DEFAULT_NAME: &str = "panel.vpn4hound.internal";
 const CA_DAYS: f64 = 3650.0;
 const LEAF_DAYS: f64 = 90.0;
 /// A leaf with less than this left is signed again.
