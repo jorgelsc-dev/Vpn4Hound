@@ -45,6 +45,15 @@ pub fn status_path() -> PathBuf {
     run_dir().join("status.json")
 }
 
+/// The cached DNS answers, written when the panel asks to see them and removed soon after.
+pub fn dns_cache_path() -> PathBuf {
+    run_dir().join("dns-cache.json")
+}
+/// How long they stay there, in seconds.
+const DNS_CACHE_SHOWN: f64 = 60.0;
+/// Answers shown at most.
+const DNS_CACHE_ROWS: usize = 1000;
+
 /// The status of a server that is running now.
 pub fn live_status() -> Option<Json> {
     let status = read_object(&status_path());
@@ -284,8 +293,9 @@ pub struct Server {
     /// The thread that keeps the DNS-SD catalog of the private network, and how to end it.
     catalog: Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
     dns_file: Watched,
-    /// The settings of the panel: its record says whether it accepts HTTP/2.
+    /// The settings of the panel, and whether its record says that it accepts HTTP/2.
     web_file: Watched,
+    announces_http2: bool,
     dns_error: String,
     /// When `dns.json` says that devices may ask no other resolver: the addresses of the server, and its upstreams.
     /// A device on this same computer carries the questions of the server to its upstreams, so it may reach them.
@@ -379,6 +389,7 @@ impl Server {
             catalog: None,
             dns_file: Watched::new(dns::path()),
             web_file: Watched::new(crate::web::settings::path()),
+            announces_http2: false,
             dns_error: String::new(),
             dns_enforced: None,
             guard: Guard::new(),
@@ -578,8 +589,13 @@ impl Server {
     }
 
     fn load_dns(&mut self) {
-        let (dns, web) = (self.dns_file.changed(), self.web_file.changed());
-        if !dns && !web {
+        let mut changed = self.dns_file.changed();
+        if self.web_file.changed() {
+            let http2 = flag(&crate::web::settings::load(), "tunnel_http2");
+            // Other settings are not worth losing the cached answers.
+            changed |= std::mem::replace(&mut self.announces_http2, http2) != http2;
+        }
+        if !changed {
             return;
         }
         let result = Zone::load().and_then(|zone| self.apply_dns(zone));
@@ -624,7 +640,7 @@ impl Server {
             return Ok(());
         }
         let servers: Vec<IpAddr> = self.identity[1..].iter().filter_map(|ip| ip.parse().ok()).collect();
-        let zone = zone.with_server(&servers, flag(&crate::web::settings::load(), "tunnel_http2"));
+        let zone = zone.with_server(&servers, self.announces_http2);
         self.dns_enforced = zone.enforce.then(|| (servers, zone.upstream_addresses()));
         let sources = zone.blocklists.clone();
         if let Some(dns) = &self.dns {
@@ -1006,13 +1022,34 @@ impl Server {
         }
     }
 
+    fn show_dns_cache(&self) -> Res<()> {
+        let mut shown = self.dns.as_ref().ok_or("The DNS of the server is off.")?.resolver.cached(DNS_CACHE_ROWS);
+        shown.set("at", unix_now());
+        write_private_for(&dns_cache_path(), shown.dump().as_bytes(), operator_uid()).map_err(|e| format!("Cannot write the DNS cache: {e}"))
+    }
+
     /// Requests of the panel and the command line.
     fn run_commands(&mut self) {
+        // The names that devices asked for do not stay in a file when nobody looks at them.
+        if num(&read_object(&dns_cache_path()), "at") < unix_now() - DNS_CACHE_SHOWN {
+            let _ = std::fs::remove_file(dns_cache_path());
+        }
         for command in commands::take() {
             let action = text(&command, "action");
+            if action == "show_dns_cache" {
+                // Only reads, and the panel repeats it: it leaves no event.
+                if let Err(error) = self.show_dns_cache() {
+                    eprintln!("Request {action} not applied: {error}");
+                }
+                continue;
+            }
             let result = match action {
                 "flush_dns" => match &self.dns {
                     Some(dns) => Ok(format!("DNS cache flushed: {} answers forgotten.", dns.resolver.flush())),
+                    None => Err("The DNS of the server is off.".to_string()),
+                },
+                "forget_dns" => match &self.dns {
+                    Some(dns) => dns.resolver.forget(text(&command, "name")).map(|count| format!("{count} cached DNS answers forgotten.")),
                     None => Err("The DNS of the server is off.".to_string()),
                 },
                 "reload_blocklists" => match &self.dns {
@@ -1401,6 +1438,21 @@ mod tests {
         commands::send("release", obj! { "peer" => "one" }).unwrap();
         bench.server.run_commands();
         assert!(client.send(&mut bench, &web).is_some());
+
+        // The names of the cache are shown when somebody asks, and do not stay.
+        commands::send("show_dns_cache", Json::object()).unwrap();
+        bench.server.run_commands();
+        assert!(!dns_cache_path().exists(), "the DNS is off");
+        bench.server.dns = Some(Service::start(Arc::new(Resolver::new(Zone::compile(&Json::object()).unwrap())), vec![]).unwrap());
+        commands::send("show_dns_cache", Json::object()).unwrap();
+        bench.server.run_commands();
+        assert_eq!((int(&read_object(&dns_cache_path()), "total", -1), crate::testkit::mode(&dns_cache_path())), (0, 0o600));
+        bench.server.run_commands();
+        assert!(dns_cache_path().exists());
+        write_json(&dns_cache_path(), &obj! { "at" => unix_now() - 61.0 }).unwrap();
+        bench.server.run_commands();
+        assert!(!dns_cache_path().exists());
+        bench.server.dns = None;
 
         bench.server.dns_enforced = Some((vec!["10.77.0.1".parse().unwrap()], vec!["1.1.1.1".parse().unwrap()]));
         assert!(client.send(&mut bench, &build("10.77.0.2", "8.8.8.8", UDP, 4000, 53)).is_none());

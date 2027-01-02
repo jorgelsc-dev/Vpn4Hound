@@ -7,6 +7,7 @@ use wsbuilder::{obj, Json};
 
 use crate::capture::DEFAULT_QUOTA_MB;
 use crate::files::{home, int, lock_dir, only_fields, read_object, text, write_json};
+use crate::web::cache::Plan;
 use crate::web::gate::Choice;
 use crate::web::proxy::socks_address;
 use crate::Res;
@@ -88,6 +89,18 @@ pub fn edit(changes: &Json) -> Res<()> {
     write_json(&path(), &saved)
 }
 
+/// Size and rules of the HTTP cache of the browser proxy; the defaults if the file was edited by hand and is wrong.
+pub fn http_cache() -> Plan {
+    read_object(&path()).get("http_cache").and_then(|document| Plan::compile(document).ok()).unwrap_or_default()
+}
+
+pub fn save_http_cache(plan: &Plan) -> Res<()> {
+    let _lock = lock_dir(&home())?;
+    let mut saved = read_object(&path());
+    saved.set("http_cache", plan.to_json());
+    write_json(&path(), &saved)
+}
+
 /// The interfaces that may reach the panel.
 pub fn interfaces(web: &Json) -> Choice {
     Choice::read(web.get("interfaces"))
@@ -122,9 +135,12 @@ mod tests {
 
         assert_eq!(interfaces(&load()), Choice::All, "every interface until one is chosen");
         assert!(edit(&obj! { "interfaces" => "some" }).is_err());
+        let plan = Plan { quota_mb: 9, rules: vec![] };
+        save_http_cache(&plan).unwrap();
         edit(&Json::parse(r#"{"interfaces": ["eth0", "lo"]}"#).unwrap()).unwrap();
         assert_eq!(interfaces(&load()), Choice::Only(vec!["eth0".into()]), "the loopback is always allowed, never listed");
         edit(&obj! { "interfaces" => "all" }).unwrap();
+        assert_eq!(http_cache(), plan, "the other settings leave it alone");
         assert_eq!(interfaces(&load()), Choice::All);
         assert_eq!(proxy_interfaces(&load()), Choice::All);
         edit(&Json::parse(r#"{"proxy_interfaces": []}"#).unwrap()).unwrap();

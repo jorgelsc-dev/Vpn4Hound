@@ -169,15 +169,21 @@ impl Lab {
     }
 
     fn resolve(&self, server: &str, name: &str) -> Res<Vec<u8>> {
+        self.ask(server, name, 1).map(|answer| answer[answer.len() - 4..].to_vec())
+    }
+
+    /// The whole answer about the records of `kind`.
+    fn ask(&self, server: &str, name: &str, kind: u8) -> Res<Vec<u8>> {
         let name: Vec<u8> = name.split('.').flat_map(|label| [&[label.len() as u8], label.as_bytes()].concat()).collect();
-        let query = [&b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0"[..], &name, b"\0\0\x01\0\x01"].concat();
+        let query = [&b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0"[..], &name, &[0, 0, kind, 0, 1]].concat();
         self.as_client(|| {
             let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             socket.send_to(&query, (server, 53)).map_err(|e| e.to_string())?;
             let mut answer = vec![0; 512];
             let size = socket.recv(&mut answer).map_err(|e| e.to_string())?;
-            Ok(answer[size - 4..size].to_vec())
+            answer.truncate(size);
+            Ok(answer)
         })
     }
 }
@@ -327,11 +333,15 @@ fn scenario(client: Option<&'static str>) {
     // The panel sees the network of the computer, not that of the VPN.
     let (status, report) = quic(name, "/api/manage/diagnostics", &panel.token).unwrap();
     assert!(status == 200 && !report.contains("default route now uses"), "{status} {report}");
-    // The operator may open TCP too, for browsers without HTTP/3.
+    // The operator may open TCP too, for browsers without HTTP/3, and the HTTPS record (65) follows.
+    let announces_http2 = || lab.ask(own, name, 65).unwrap().windows(3).any(|part| part == b"\x02h2");
+    assert!(!announces_http2());
     panel.post("/api/manage/web", r#"{"tunnel_http2": true}"#);
     let page = wait("TCP answers", || lab.get_https(own, name, panel_ca()).ok());
     assert!(page.starts_with("HTTP/1.1 401"), "{page}");
+    wait("the DNS announces HTTP/2", || announces_http2().then_some(()));
     panel.post("/api/manage/web", r#"{"tunnel_http2": false}"#);
+    wait("the DNS announces only HTTP/3", || (!announces_http2()).then_some(()));
     wait("TCP is closed again", || lab.as_client(|| connect("10.77.0.1:443", SOON)).is_err().then_some(()));
     wait("HTTP/3 stays", || quic(name, "/", "").ok());
 

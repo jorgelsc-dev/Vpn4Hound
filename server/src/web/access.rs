@@ -77,7 +77,7 @@ pub fn needed(method: &str, path: &str) -> Permission {
     if method == "GET" {
         return match parts[..] {
             ["api", "manage", "peers", .., "download"] => Permission::Secrets,
-            ["api", "packets" | "requests" | "mitm-requests" | "flows" | "keylog", ..] | ["api", "manage", "evidence" | "export" | "alerts", ..]
+            ["api", "packets" | "requests" | "mitm-requests" | "flows" | "keylog" | "views", ..] | ["api", "manage", "evidence" | "export" | "alerts", ..]
             | ["api", "manage", "analyst", "jobs", ..] => Permission::Evidence,
             ["api", "manage", "audit" | "snapshots"] => Permission::Audit,
             ["api", "manage", "sessions"] => Permission::Sessions,
@@ -87,11 +87,12 @@ pub fn needed(method: &str, path: &str) -> Permission {
     match parts[..] {
         ["api", "auth", "logout"] => Permission::Telemetry, // anyone may end their own session
         ["api", "manage", "sessions", ..] => Permission::Sessions,
-        ["api", "manage", "policy", "simulate"] | ["api", "manage", "analyst", "ask"] => Permission::Evidence, // only reads
+        ["api", "manage", "policy", "simulate"] | ["api", "manage", "analyst", "ask"] | ["api", "manage", "dns", "cache"] => Permission::Evidence, // only reads
         ["api", "manage", "analyst", "load" | "unload"] => Permission::Services,
         ["api", "manage", "services", ..] | ["api", "fetch"] | ["api", "manage", "evidence"] => Permission::Services,
         // Answers to an incident: the operator may release, quarantine or flush without changing the rules.
-        ["api", "manage", "security", "release" | "quarantine" | "throttle" | "unban"] | ["api", "manage", "dns", "flush"] => Permission::Services,
+        ["api", "manage", "security", "release" | "quarantine" | "throttle" | "unban"] | ["api", "manage", "dns", "flush" | "forget"]
+        | ["api", "manage", "http-cache", "forget"] => Permission::Services,
         ["api", "manage", "snapshots", ..] | ["api", "manage", "evidence", "delete"] | ["api", "manage", "update" | "init" | "ca"] | ["api", "clear"]
         | ["api", "manage", "peers", _, "remove"] | ["api", "manage", "analyst", "models", "delete"] => Permission::Destructive,
         _ => Permission::Config,

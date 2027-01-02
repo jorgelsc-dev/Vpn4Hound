@@ -27,12 +27,13 @@ export function openTraffic(source = 'all', query = '') { trafficRequest.value =
 const DEFAULT_PREFS = {
   map: {labels: true, animate: true, metrics: true, lanes: true, pin: true, scale: 1, anchor: 0.07, layers: [1, 2, 3], kinds: ['vpn', 'ip', 'inspect', 'data', 'control'], pos: {}},
   traffic: {source: 'packets', query: '', columns: ['created_at', 'kind', 'protocol', 'host', 'source', 'destination', 'length', 'status', 'summary'], density: 'compact', refreshMs: 2500, pageSize: 25, cards: ['matching', 'decrypted', 'encrypted', 'failed', 'stored'], wide: false},
+  views: {seconds: 300, device: '', by: 'device'},
 };
 const KEY = 'vpn4hound.ui.v1';
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return {map: {...DEFAULT_PREFS.map, ...saved.map}, traffic: {...DEFAULT_PREFS.traffic, ...saved.traffic}};
+    return {map: {...DEFAULT_PREFS.map, ...saved.map}, traffic: {...DEFAULT_PREFS.traffic, ...saved.traffic}, views: {...DEFAULT_PREFS.views, ...saved.views}};
   } catch { return structuredClone(DEFAULT_PREFS); }
 }
 export const prefs = reactive(load());

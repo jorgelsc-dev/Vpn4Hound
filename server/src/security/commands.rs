@@ -12,7 +12,7 @@ use crate::Res;
 
 const MAX_PENDING: usize = 64;
 const MAX_AGE: f64 = 60.0;
-pub const ACTIONS: [&str; 6] = ["release", "quarantine", "throttle", "unban", "flush_dns", "reload_blocklists"];
+pub const ACTIONS: [&str; 8] = ["release", "quarantine", "throttle", "unban", "flush_dns", "forget_dns", "show_dns_cache", "reload_blocklists"];
 
 fn dir() -> PathBuf {
     run_dir().join("commands")

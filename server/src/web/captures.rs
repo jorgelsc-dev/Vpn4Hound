@@ -48,6 +48,16 @@ impl Captures {
         found.map(|(id, exchange)| summary(exchange.facts.clone(), *id)).collect()
     }
 
+    /// Newest first, with headers and without bodies.
+    pub fn heads(&self, most: usize) -> Vec<Json> {
+        let head = |(id, exchange): &(i64, Exchange)| {
+            let mut head = exchange.meta();
+            head.set("id", *id);
+            head
+        };
+        self.rows().rows.iter().take(most).map(head).collect()
+    }
+
     pub fn find(&self, id: i64) -> Option<Json> {
         self.rows().rows.iter().find(|(known, _)| *known == id).map(detail)
     }
