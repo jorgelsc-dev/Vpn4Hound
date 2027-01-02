@@ -399,6 +399,13 @@ impl Enforcer {
         let key: Key = (peer_id.clone(), info.protocol, info.dst, ports);
         let (header, data) = segment(raw, &info).unwrap_or((&[], &[]));
         let is_opening = info.protocol == TCP && header.get(13).is_some_and(|flags| flags & 0x12 == 0x02);
+        // A server may take the contents of a start or wait for others, so there is no telling which ones it reads. Systems
+        // try again without them.
+        if is_opening && !data.is_empty() && (self.policy.reads_names || self.policy.reads_payload) {
+            let reason: Arc<str> = "start-with-contents".into();
+            self.count(&reason);
+            return Verdict { is_quiet: true, ..Verdict::new(false, reason) };
+        }
         let old = self.take(&key).filter(|_| !is_opening);
         let is_old = old.is_some();
         let mut flow = old.unwrap_or_else(Flow::new);

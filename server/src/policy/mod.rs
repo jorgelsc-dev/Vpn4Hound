@@ -968,6 +968,21 @@ mod tests {
     }
 
     #[test]
+    fn a_start_with_contents_does_not_hide_a_name() {
+        let rules = r#"{"rules": [{"id": "x", "action": "drop", "domains": ["x.example"]}]}"#;
+        let blocked = names::tests::record("x.example");
+        for early in [&blocked[..], b"junk"] {
+            let (mut enforcer, now) = (enforcer(rules), Instant::now());
+            assert!(!enforcer.outbound("phone", &segment("1.1.1.1", 9, 443, 2, 99, early), now).allowed);
+            // The system tries again without them.
+            assert_eq!(say(&mut enforcer, "1.1.1.1", 9, 443, &blocked), named(false, "x"));
+            assert!(say(&mut enforcer, "1.1.1.1", 10, 443, &names::tests::record("a.example")).0);
+        }
+        let mut enforcer = enforcer(r#"{"rules": [{"id": "ssh", "action": "drop", "ports": [[22, 22]]}]}"#);
+        assert!(enforcer.outbound("phone", &segment("1.1.1.1", 9, 443, 2, 99, b"junk"), Instant::now()).allowed, "nothing to read");
+    }
+
+    #[test]
     fn a_lost_packet_does_not_stop_an_upload() {
         let (mut enforcer, now) = (enforcer(r#"{"rules": [{"id": "x", "action": "drop", "domains": ["x.example"]}]}"#), Instant::now());
         let head = b"PUT / HTTP/1.1\r\nHost: a.example\r\nContent-Length: 200000\r\n\r\n";
