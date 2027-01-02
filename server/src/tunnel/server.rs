@@ -311,7 +311,7 @@ struct Isolation {
     resolvers: Vec<IpAddr>,
     /// Addresses of this computer and of the devices, some of which may be public.
     own: HashSet<IpAddr>,
-    /// Addresses of the server in the tunnel, where the panel listens on port 443.
+    /// Addresses of the server in the tunnel, where the panel listens on ports 80 and 443.
     panel: Vec<IpAddr>,
     /// TCP and UDP ports of the honeypot on those addresses: a probe must reach the decoy to be seen.
     decoys: (Vec<u16>, Vec<u16>),
@@ -338,7 +338,7 @@ impl Isolation {
             UDP => self.decoys.1.contains(&port),
             _ => false,
         });
-        let is_allowed = to(53) && self.resolvers.contains(&info.dst) || (to(crate::web::tunnel::PORT) || decoy) && self.panel.contains(&info.dst);
+        let is_allowed = to(53) && self.resolvers.contains(&info.dst) || (to(crate::web::tunnel::PORT) || to(crate::web::tunnel::PLAIN_PORT) || decoy) && self.panel.contains(&info.dst);
         self.is_on && !is_allowed && (!is_internet(info.dst) || self.own.contains(&info.dst))
     }
 }

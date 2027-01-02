@@ -10,11 +10,23 @@ Needs Linux with `/dev/net/tun` and network namespaces, `iproute2` and `iptables
 vpn4hound-server
 ```
 
-It asks for sudo when it needs it and prints `http://127.0.0.1:8765/?token=…`. Open that exact URL on this computer. The panel (Web Manager), the browser proxy and the VPN listener listen on every interface, and it also prints a one-time link for each of them, for other devices: the LAN addresses, `NAME.local` when Avahi runs, and `https://panel.home.arpa` inside the VPN. They share one code, which opens one administrator session and expires in 10 minutes (not printed with `VPN4HOUND_MFA_SECRET`, which it would skip). `--host 127.0.0.1` keeps the panel and the proxy on the loopback. In the panel:
+It asks for sudo when it needs it, starts the VPN if it is configured, and prints two ways in:
 
-1. **Map**, node 14: initialize the server and create a profile (peer) for each device.
-2. Node 03: start the listener.
-3. On the other device: `vpn4hound-cli phone.json`.
+- `http://127.0.0.1:8765/?token=…`, only on this computer (or over SSH, forwarding the port).
+- `https://panel.vpn4hound.internal/?code=…`, for the devices of the VPN. The code opens one administrator session, once, and expires in 10 minutes (not printed with `VPN4HOUND_MFA_SECRET`, which it would skip).
+
+The networks of this computer do not see the panel: other devices open it by its name, connected to the VPN. The first time:
+
+```sh
+vpn4hound-server init                              # or in the panel: Map, node 14
+vpn4hound-server add laptop                        # its profile: /etc/vpn4hound/peers/laptop.json
+vpn4hound-server                                   # the panel, which starts the VPN
+# on the other device, with its profile:
+vpn4hound-cli --trust-panel laptop.json            # once: the browser trusts the panel
+vpn4hound-cli laptop.json
+```
+
+Profiles made before 0.15 do not know the name of the panel: get them again with `vpn4hound-server view NAME`.
 
 The profile has the private key of its device, so move it over a safe channel. Clients outside your network need your public address or name in it, and the UDP port forwarded. If this computer has a firewall, open the port:
 
@@ -31,9 +43,9 @@ vpn4hound-server start     # start it now and print a one-time link (stop, disab
 vpn4hound-server code      # another one-time link to sign in, as administrator and without a password
 ```
 
-The service never prints the token, which would stay in the journal: sign in with the link of `start` or `code`. They print one for this computer, one for each allowed interface and the one inside the VPN; the link works once and expires in 10 minutes (`--minutes N`, up to 1440), and signing out ends its session for good. The .deb ships `vpn4hound-web.service`; a copy built by hand writes it in `/etc/systemd/system` the first time. Stopping it stops the services that the panel started.
+The service never prints the token, which would stay in the journal: sign in with the link of `start` or `code`. They print one for this computer and the one inside the VPN; the link works once and expires in 10 minutes (`--minutes N`, up to 1440), and signing out ends its session for good. The .deb ships `vpn4hound-web.service`; a copy built by hand writes it in `/etc/systemd/system` the first time. Stopping it stops the services that the panel started.
 
-**Interfaces.** Each service that listens on the network of this computer has its own choice: the panel on node 13 (`interfaces` in `web.json`), the browser proxy on node 15 (`proxy_interfaces`) and the VPN listener on node 03 (`interfaces` in `server.json`). Each lists the interfaces with their addresses, and allows every one (also those that appear later) until you choose. The change applies at once, also to a running listener (within 3 s; it drops the other datagrams without an answer and counts them as `interfaceRefused`). This computer (127.0.0.1 and its own addresses) always gets in, and nobody can remove from the panel the interface they are using. MITM and the DNS of the server listen only inside the tunnel, so they have no choice. A client belongs to the interface that answers it (main routing table), so a device of one network cannot come in through the address that this computer has on another. The browser must call the panel by an address of this computer, `localhost` or its host name; other names are refused. The panel is plain HTTP: allow only networks you trust.
+**Interfaces.** Each service that listens on the network of this computer has its own choice: the browser proxy on node 15 (`proxy_interfaces`) and the VPN listener on node 03 (`interfaces` in `server.json`). Each lists the interfaces with their addresses, and allows every one (also those that appear later) until you choose. The change applies at once, also to a running listener (within 3 s; it drops the other datagrams without an answer and counts them as `interfaceRefused`). This computer (127.0.0.1 and its own addresses) always gets in. MITM and the DNS of the server listen only inside the tunnel, so they have no choice. A client belongs to the interface that answers it (main routing table), so a device of one network cannot come in through the address that this computer has on another. The panel stays on the loopback and inside the VPN. `vpn4hound-server web --host 0.0.0.0` also opens it, over plain HTTP, to the networks chosen on node 13 (`interfaces` in `web.json`); there, the browser must call it by an address of this computer, `localhost` or its host name.
 
 To run the server at boot without the panel: `sudo systemctl enable --now vpn4hound-server`, and `vpn4hound-mitm` for the HTTPS inspection.
 
@@ -107,11 +119,11 @@ A firewall with its own drop policy for forwarded traffic, such as firewalld, ca
 
 `init --subnet6 fd00:77::/64` gives devices IPv6 addresses, and `--listen '[::]:51821'` accepts IPv6 clients. The current client still blocks IPv6 on its device.
 
-**What devices reach.** By default they reach each other, the services of this computer that listen on all its addresses (those of the loopback are not exposed; the panel and the browser proxy are, unless their choice leaves out the interface of the VPN, and the panel still asks for a sign-in) and its local networks. That is useful at home and not when the devices belong to different people. `isolate on`, or the switch on node 03, leaves them only the Internet and the DNS servers of the profiles. It goes before the policy.
+**What devices reach.** By default they reach each other, the services of this computer that listen on all its addresses (those of the loopback are not exposed; the browser proxy is, unless its choice leaves out the interface of the VPN), the panel by its name and its local networks. That is useful at home and not when the devices belong to different people. `isolate on`, or the switch on node 03, leaves them only the Internet and the DNS servers of the profiles. It goes before the policy.
 
 **Policy.** `policy.json` says what each device may reach: rules with `peers`, `dst`, `proto`, `ports`, `action` (`allow` or `drop`), `priority` and `state`, and a `default`. The highest priority wins. New rules apply to new flows; `terminate: true` also cuts current ones. An invalid file never replaces the active policy.
 
-**DNS.** `dns.json` turns on a resolver inside the VPN: names for each device (`phone.vpn4hound.internal`), own records, rules by domain and several upstreams. Names are not logged. Set the client DNS to the address of the server so that new profiles use it.
+**DNS.** A resolver inside the VPN, on by default and configured in `dns.json`: names for each device (`phone.vpn4hound.internal`), own records, rules by domain and several upstreams. Names are not logged. Profiles use it unless they or `client_dns` choose another.
 
 **DNS cache and block lists.** `cache` in `dns.json` sets its size and TTLs (`size`, `min_ttl`, `max_ttl`, `negative_ttl`); `dns flush` or the panel (node 04) empties it. `blocklists` names lists of domains to answer with NXDOMAIN: `{"id": "malware", "url": "https://…", "category": "malware"}` or `{"id": "own", "file": "/path"}`, optionally only for some `devices`. Hosts files, plain domain lists and `||domain^` lines are read, and a listed domain blocks its subdomains. `dns update` (or **Download** in the panel) fetches them over HTTPS; the server loads them in the background. An `allow` rule is an exception. Malware and phishing lists raise a security alert when a device asks for a listed name. `"enforce": true` drops DNS (53) and DNS over TLS (853) to any other resolver, so the lists cannot be skipped; DNS over HTTPS cannot be told apart from other HTTPS. A device on this same computer may still reach the upstreams of `dns.json`, because it carries the questions of the server itself.
 
@@ -131,9 +143,9 @@ Nothing of this touches the network of the computer, its firewall or the panel: 
 
 Findings are alerts of the device (kinds `signature` and `honeypot`) with what it sent, and they follow the cooldown and responses of `security.json`; `"detection": {"signature": {"enabled": false}}` there silences a kind.
 
-**Panel in the tunnel.** While the server runs, the panel also answers inside the VPN at `https://panel.home.arpa` (and the address of the server), over TLS 1.3 on TCP 443 and HTTP/3 on UDP 443, with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `vpn4hound-cli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be the name or an address of the server, and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
+**Panel in the tunnel.** While the server runs, the panel answers inside the VPN at `https://panel.vpn4hound.internal`, over TLS 1.3 on TCP 443 and HTTP/3 on UDP 443 (TCP 80 only redirects there), with a key exchange of X25519 + ML-KEM-768 only (`tunnel_key_exchange`: `pq`, or `hybrid` to also accept other hybrid groups). Its certificate comes from a private CA of its own (`/etc/vpn4hound/panel-tls`, 10 years; the certificate lasts 90 days and renews itself), never the MITM CA. The DNS of the server answers the name with A, AAAA and an HTTPS record (h3), and new profiles carry the name and the CA; `vpn4hound-cli --trust-panel` adds it to the system and to the browsers of the user. Only addresses of the VPN reach it there, Host must be its name (not the address of the server), and Origin is checked as on the computer. `peer-panel NAME admin|operator|analyst|auditor` lets a device sign in by its tunnel address alone (devices cannot forge it); `off`, the default, still asks for a code. `tunnel_panel: false` in the panel settings turns it off.
 
-**Private DNS zones and catalog.** `dns.json` also takes `panel` (the name, `""` turns it off), `zones` (local zones, `home.arpa` by default, never sent upstream) and `catalog`: with `true`, the server browses the network of the computer with mDNS every 2 minutes (printers, scanners, storage, TVs, speakers, SSH and web services) and publishes what it finds as DNS-SD under the first zone, so devices of the VPN can find them by unicast DNS (`_ipp._tcp.home.arpa`).
+**Private DNS zones and catalog.** The DNS of the server is on unless `dns.json` has `"enabled": false`, and profiles use it unless `client_dns` or the profile chooses another; without it the name of the panel does not resolve. `dns.json` also takes `panel` (the name, `""` turns it off), `zones` (local zones, `home.arpa` by default, never sent upstream) and `catalog`: with `true`, the server browses the network of the computer with mDNS every 2 minutes (printers, scanners, storage, TVs, speakers, SSH and web services) and publishes what it finds as DNS-SD under the first zone, so devices of the VPN can find them by unicast DNS (`_ipp._tcp.home.arpa`).
 
 **Analyst: a local model for the traffic.** `analyst.json` names a GGUF file (`model`, an absolute path; `fast` for the int8 mode, `max_context`, `max_tokens`, `temperature`, `autoload`). wsbuilder runs it on this computer: the weights are memory-mapped and the chat template comes from the file (Qwen, Llama 3, Gemma, Phi-3, Mistral and DeepSeek). Small instruct models of 1 to 4 B parameters work well.
 

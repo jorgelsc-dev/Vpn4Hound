@@ -1,4 +1,4 @@
-//! `vpn4hound-cli --trust-panel PEER`: trusts the private authority of the panel, so `https://panel.home.arpa` opens
+//! `vpn4hound-cli --trust-panel PEER`: trusts the private authority of the panel, so `https://panel.vpn4hound.internal` opens
 //! without a warning while the VPN is on.
 //!
 //! The system store (`/usr/local/share/ca-certificates`, read by curl and most programs) needs root; browsers on Linux
@@ -15,8 +15,8 @@ pub const NICKNAME: &str = "Vpn4Hound Panel CA";
 /// File of the authority in the system store.
 pub const SYSTEM_FILE: &str = "/usr/local/share/ca-certificates/vpn4hound-panel.crt";
 
-/// Firefox profile roots: the deb build, the snap and the flatpak.
-const FIREFOX_ROOTS: &[&str] = &[".mozilla/firefox", "snap/firefox/common/.mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox"];
+/// Firefox profile roots: the deb build (new installations use `~/.config`), the snap and the flatpak.
+const FIREFOX_ROOTS: &[&str] = &[".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox"];
 
 /// Chromium-family NSS databases besides the shared `~/.pki/nssdb`.
 const CHROMIUM_DBS: &[&str] = &["snap/chromium/current/.pki/nssdb", ".var/app/org.chromium.Chromium/.pki/nssdb", ".var/app/com.google.Chrome/.pki/nssdb"];
@@ -154,13 +154,14 @@ mod tests {
         db(&home.join(".mozilla/firefox/b.default-release"));
         db(&home.join(".mozilla/firefox/a.second"));
         std::fs::create_dir_all(home.join(".mozilla/firefox/no-db")).unwrap();
+        db(&home.join(".config/mozilla/firefox/c.default-esr"));
         db(&home.join("snap/firefox/common/.mozilla/firefox/x.default"));
         db(&home.join("snap/chromium/current/.pki/nssdb"));
         db(&shared_db(&home));
         let found: Vec<String> = existing_databases(&home).iter().map(|path| path.strip_prefix(&home).unwrap().display().to_string()).collect();
         assert_eq!(
             found,
-            [".mozilla/firefox/a.second", ".mozilla/firefox/b.default-release", "snap/firefox/common/.mozilla/firefox/x.default", "snap/chromium/current/.pki/nssdb"]
+            [".mozilla/firefox/a.second", ".mozilla/firefox/b.default-release", ".config/mozilla/firefox/c.default-esr", "snap/firefox/common/.mozilla/firefox/x.default", "snap/chromium/current/.pki/nssdb"]
         );
         assert!(existing_databases(&scratch("empty")).is_empty());
         let _ = std::fs::remove_dir_all(&home);

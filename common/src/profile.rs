@@ -36,7 +36,7 @@ pub struct Profile {
 /// Where the panel of the server answers in the tunnel, and the authority that signs its certificate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
-    /// `panel.home.arpa` unless the operator chose another name.
+    /// `panel.vpn4hound.internal` unless the operator chose another name.
     pub name: String,
     /// Search domain of the private network, for its catalog of services (`home.arpa`).
     pub domain: String,

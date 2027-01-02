@@ -35,7 +35,7 @@ struct Command {
 }
 
 const COMMANDS: &[Command] = &[
-    Command { name: "web", usage: "[--host IP] [--port N] [--proxy-port N] [--socks IP:PORT] [--all-domains] [--service] [--packets-db PATH]", help: "control panel (Web Manager) on every interface, or --host 127.0.0.1; the proxy stays on the loopback. --service: started by systemd, prints no token", run: run_panel },
+    Command { name: "web", usage: "[--host IP] [--port N] [--proxy-port N] [--socks IP:PORT] [--all-domains] [--service] [--packets-db PATH]", help: "control panel (Web Manager): on this computer and, by its name, inside the VPN, which it starts. --host 0.0.0.0 also opens it to the networks of this computer. --service: started by systemd, prints no token", run: run_panel },
     Command { name: "enable", usage: "", help: "start the Web Manager with the computer (systemd)", run: |_| unit::control("enable") },
     Command { name: "disable", usage: "", help: "do not start the Web Manager with the computer", run: |_| unit::control("disable") },
     Command { name: "start", usage: "", help: "start the Web Manager as a service now", run: |_| unit::control("start") },
@@ -52,7 +52,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "show-client", usage: "NAME", help: "public CA and profile of a device", run: show_client },
     Command { name: "remove-peer", usage: "NAME", help: "delete a device (also del)", run: remove_peer },
     Command { name: "revoke-peer", usage: "NAME [--reason TEXT]", help: "refuse a device but keep its record", run: revoke_peer },
-    Command { name: "peer-panel", usage: "NAME off|admin|operator|analyst|auditor", help: "let a device open https://panel.home.arpa in the VPN without signing in, with that role", run: peer_panel },
+    Command { name: "peer-panel", usage: "NAME off|admin|operator|analyst|auditor", help: "let a device open https://panel.vpn4hound.internal in the VPN without signing in, with that role", run: peer_panel },
     Command { name: "rotate-peer", usage: "NAME [--grace SECONDS]", help: "new key for a device; the old one works for a while (300 s)", run: rotate_peer },
     Command { name: "isolate", usage: "on|off", help: "devices reach only the Internet: not each other, this computer or its networks", run: isolate },
     Command { name: "mitm", usage: "add|remove|list|ca|ca-info|ca-rotate|log|run [VALUE] [--all-domains]", help: "HTTPS inspection of chosen domains; ca-rotate takes prepare, activate or retire", run: run_mitm },

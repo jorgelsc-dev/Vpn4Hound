@@ -67,7 +67,7 @@ pub struct Panel {
     pub updater: Updater,
     /// The local model that helps to read the traffic.
     pub analyst: Analyst,
-    /// The same panel at https://panel.home.arpa inside the VPN.
+    /// The same panel at https://panel.vpn4hound.internal inside the VPN.
     pub tunnel: Arc<Tunnel>,
     proxy: Arc<BrowserProxy>,
     ca_pem: String,
@@ -214,8 +214,9 @@ impl Panel {
 pub fn run(options: &Options) -> Res<()> {
     let handoff = update::receive();
     let saved = settings::load();
-    let host = panel_host(handoff.get("host").and_then(Json::as_str).or(options.host.as_deref()).unwrap_or("0.0.0.0"))?;
-    let proxy_host = host;
+    // Other devices open the panel by its name inside the VPN; the networks of this computer do not see it.
+    let host = panel_host(options.host.as_deref().unwrap_or("127.0.0.1"))?;
+    let proxy_host = panel_host(options.host.as_deref().unwrap_or("0.0.0.0"))?;
     let port = |name: &str, given: Option<u16>| given.unwrap_or(int(&saved, name, 0) as u16);
     let panel_port = u16::try_from(int(&handoff, "port", 0)).ok().filter(|port| *port > 0).unwrap_or_else(|| port("port", options.port));
     let overrides = Overrides { socks: options.socks.as_deref().map(socks_address).transpose()?, all_domains: options.all_domains };
@@ -265,6 +266,9 @@ pub fn run(options: &Options) -> Res<()> {
     if !resumed.is_empty() {
         let panel = panel.clone();
         std::thread::spawn(move || panel.services.resume(&resumed));
+    } else if handoff.is_null() {
+        let panel = panel.clone();
+        std::thread::spawn(move || panel.services.start_vpn());
     }
 
     let successor = || panel.successor.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -285,25 +289,41 @@ pub fn run(options: &Options) -> Res<()> {
     }
 }
 
-/// Where the panel listens: every interface (`0.0.0.0`, the default) or only a loopback address.
+/// Where the panel listens, besides the VPN: only a loopback address (the default) or every interface (`0.0.0.0`).
 fn panel_host(text: &str) -> Res<Ipv4Addr> {
     match text.parse::<Ipv4Addr>() {
         Ok(address) if address.is_unspecified() || address.is_loopback() => Ok(address),
-        _ => Err("The panel listens on 0.0.0.0 (every interface; choose them in the panel) or on a loopback address such as 127.0.0.1.".into()),
+        _ => Err("The panel listens on a loopback address such as 127.0.0.1, or on 0.0.0.0 (every interface; choose them in the panel).".into()),
     }
 }
 
-/// The addresses where a browser of another device signs in with a one-time code, one per line.
-fn code_links(everywhere: bool, choice: &Choice, port: u16, code: &str) -> String {
-    let table = Table::read();
-    let mut rows = if everywhere { links(&table, choice, port) } else { Vec::new() };
-    if let Some(name) = table.local_name().filter(|_| !rows.is_empty()) {
-        rows.push((format!("http://{name}:{port}"), "same networks, by name".into()));
-    }
+/// The addresses where other devices open the panel, one per line, with the one-time code if there is one: its name
+/// inside the VPN and, only with `--host 0.0.0.0`, the networks of this computer.
+fn panel_links(everywhere: bool, choice: &Choice, port: u16, code: Option<&str>) -> String {
+    let mut rows = Vec::new();
     if config::load().is_ok() && settings::load().get("tunnel_panel") != Some(&Json::Bool(false)) {
-        rows.push((format!("https://{}", dns::panel_name()), "inside the VPN, while it runs".into()));
+        rows.push((format!("https://{}", dns::panel_name()), "inside the VPN".to_string()));
     }
-    rows.iter().map(|(link, place)| format!("  {link}/?code={code}   ({place})\n")).collect()
+    if everywhere {
+        let table = Table::read();
+        let networks = links(&table, choice, port);
+        let name = table.local_name().filter(|_| !networks.is_empty());
+        rows.extend(networks);
+        rows.extend(name.map(|name| (format!("http://{name}:{port}"), "same networks, by name".into())));
+    }
+    let query = code.map(|code| format!("?code={code}")).unwrap_or_default();
+    rows.iter().map(|(link, place)| format!("  {link}/{query}   ({place})\n")).collect()
+}
+
+/// How a device gets to the panel, which only answers inside the VPN.
+fn how_to_enter() -> &'static str {
+    if config::load().is_ok() {
+        "A device enters with its profile: vpn4hound-server add NAME makes it (view NAME shows it again). On the device, \
+         vpn4hound-cli --trust-panel NAME.json once, and vpn4hound-cli NAME.json to connect."
+    } else {
+        "There is no VPN yet, so only this computer can open the panel. Create it in the panel (Map, node 14) or with: \
+         vpn4hound-server init, vpn4hound-server add NAME, and start this again."
+    }
 }
 
 /// Makes a one-time code for the panel that runs, and prints its links.
@@ -314,43 +334,37 @@ pub fn print_code(minutes: u64) -> Res<()> {
     let everywhere = text(&panel, "host").parse::<Ipv4Addr>().is_ok_and(|host| host.is_unspecified());
     let host = if everywhere { "127.0.0.1" } else { text(&panel, "host") };
     println!("One-time link: administrator, no password. Open one of these addresses: the code works once and expires in {minutes} min.\n");
-    println!("  http://{host}:{port}/?code={code}   (this computer)\n{}", code_links(everywhere, &settings::interfaces(&settings::load()), port, &code));
-    println!("Signing out ends the session. {NEXT_STEPS}\nOver plain HTTP: share it only on networks you trust.");
+    print!("{}", panel_links(everywhere, &settings::interfaces(&settings::load()), port, Some(&code)));
+    println!("  http://{host}:{port}/?code={code}   (only on this computer)\n\n{}\nSigning out ends the session.", how_to_enter());
     Ok(())
 }
-
-const NEXT_STEPS: &str = "Inside, on the Map: node 14 creates the server and the profiles of the devices, and node 13 invites other people with a role.";
 
 /// What the panel prints when it starts. A service never prints the token or a code, which would stay in the journal.
 fn greeting(panel: &Panel, proxy: SocketAddrV4, is_service: bool, code: Option<&str>) -> String {
     let port = panel.address.port();
-    let local = if panel.address.ip().is_unspecified() { SocketAddrV4::new(Ipv4Addr::LOCALHOST, port) } else { panel.address };
+    let everywhere = panel.address.ip().is_unspecified();
+    let local = if everywhere { SocketAddrV4::new(Ipv4Addr::LOCALHOST, port) } else { panel.address };
     let mut text = if is_service {
-        format!("Vpn4Hound Web Manager: http://{local}/\nSign in with the one-time link that this command prints: vpn4hound-server code\n")
+        format!("Vpn4Hound Web Manager: http://{local}/ (only on this computer)\n")
     } else {
         format!(
             "vpn4hound-server: http://{local}/?token={}\n\
-             On this computer, open that exact URL: it carries the access token of this run. Over SSH, forward the same local port number.\n",
+             That URL only works on this computer, and carries the access token of this run. Over SSH, forward the same local port number.\n",
             panel.access.token
         )
     };
-    let everywhere = panel.address.ip().is_unspecified();
-    let signed = code.map(|code| code_links(everywhere, &panel.gate.choice(), port, code)).unwrap_or_default();
-    if !signed.is_empty() {
-        text += &format!(
-            "\nFrom another device, open one of these addresses. The code works once, as administrator and without a password, and expires in {} min:\n\n\
-             {signed}\nAnother code: vpn4hound-server code. Over plain HTTP: use it only on networks you trust.\n{NEXT_STEPS}\n\n",
-            codes::DEFAULT_MINUTES
-        );
-    } else if everywhere {
-        let others = links(&Table::read(), &panel.gate.choice(), port);
-        if others.is_empty() {
-            text += "No other interface may reach the panel now; choose them in the panel (Web panel node).\n";
-        } else {
-            let list: Vec<String> = others.iter().map(|(link, interface)| format!("{link}/ ({interface})")).collect();
-            text += &format!("Also on: {}. From another device, sign in with: vpn4hound-server code\n", list.join(", "));
-        }
+    let addresses = panel_links(everywhere, &panel.gate.choice(), port, code);
+    if !addresses.is_empty() {
+        text += &format!("\nPanel for other devices:\n\n{addresses}\n");
+        text += &match code {
+            Some(_) => format!(
+                "The code works once, as administrator and without a password, and expires in {} min. Another one: vpn4hound-server code\n",
+                codes::DEFAULT_MINUTES
+            ),
+            None => "Sign in with the one-time link that this command prints: vpn4hound-server code\n".into(),
+        };
     }
+    text += &format!("{}\n\n", how_to_enter());
     let proxy_local = panel.proxy.local();
     let mut proxies = vec![proxy_local.to_string()];
     if proxy.ip().is_unspecified() {
@@ -372,8 +386,10 @@ mod tests {
     #[test]
     fn the_links_of_a_code_follow_what_can_be_reached() {
         let _sandbox = Sandbox::new();
-        assert_eq!(code_links(false, &Choice::All, 8765, "abc"), "", "only this computer, and no VPN yet");
+        assert_eq!(panel_links(false, &Choice::All, 8765, Some("abc")), "", "only this computer, and no VPN yet");
+        assert!(how_to_enter().contains("init"));
         config::init_server(&config::Init::default()).unwrap();
-        assert_eq!(code_links(false, &Choice::All, 8765, "abc"), "  https://panel.home.arpa/?code=abc   (inside the VPN, while it runs)\n");
+        assert_eq!(panel_links(false, &Choice::All, 8765, Some("abc")), "  https://panel.vpn4hound.internal/?code=abc   (inside the VPN)\n");
+        assert_eq!(panel_links(false, &Choice::All, 8765, None), "  https://panel.vpn4hound.internal/   (inside the VPN)\n");
     }
 }

@@ -298,6 +298,21 @@ fn scenario(client: Option<&'static str>) {
     assert_eq!((own, lab.resolve("10.77.0.1", "example.com").unwrap()), (vec![10, 77, 0, 2], vec![93, 184, 216, 34]));
     assert!(lab.get_https(SITE, "site.test", internet.trust()).unwrap().ends_with("reached"));
 
+    // The panel: by its name inside the VPN, and nowhere else but the loopback.
+    let name = "panel.vpn4hound.internal";
+    let own = "10.77.0.1";
+    assert_eq!(lab.resolve(own, name).unwrap(), vec![10, 77, 0, 1]);
+    let panel_ca = || CertificateTrust::from_pem(&fs::read_to_string(lab.folder.join("home/panel-tls/ca.pem")).unwrap());
+    let page = wait("the panel answers in the tunnel", || lab.get_https(own, name, panel_ca()).ok());
+    assert!(page.starts_with("HTTP/1.1 401"), "{page}");
+    let plain = |host: &str| lab.as_client(|| request(connect("10.77.0.1:80", SOON)?, &format!("GET /?code=abc HTTP/1.1\r\nHost: {host}\r\n\r\n"))).unwrap();
+    for host in [name, own] {
+        let answer = plain(host);
+        assert!(answer.starts_with("HTTP/1.1 308") && answer.contains(&format!("https://{name}/?code=abc\r\n")), "{answer}");
+    }
+    assert!(lab.get_https(own, own, panel_ca()).unwrap().starts_with("HTTP/1.1 403"), "not by its address");
+    assert!(connect("192.0.2.1:8765", SOON).is_err(), "not from the network of the server");
+
     // With it.
     panel.post("/api/manage/services/mitm/start", "{}");
     let rules = || sh(&format!("ip netns exec {namespace} iptables-save -t nat"));

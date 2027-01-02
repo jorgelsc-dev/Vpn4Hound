@@ -1,4 +1,4 @@
-# Vpn4Hound Web Manager: the control panel, on every interface (choose them in the panel).
+# Vpn4Hound Web Manager: the control panel, on this computer and, by its name, inside the VPN.
 # Sign in with the one-time link of: vpn4hound-server code
 [Unit]
 Description=Vpn4Hound Web Manager

@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn the_panel_in_the_tunnel_answers_only_peers_and_signs_in_the_chosen_ones() {
         let bench = bench();
-        let identity = crate::panel_tls::Identity { name: "panel.home.arpa".into(), addresses: vec!["10.77.0.1".parse().unwrap()] };
+        let identity = crate::panel_tls::Identity { name: "panel.vpn4hound.internal".into(), addresses: vec!["10.77.0.1".parse().unwrap()] };
         bench.panel.tunnel.pretend(identity, "10.77.0.0/24", &[("10.77.0.2", "laptop", crate::web::access::Role::Analyst)]);
         let over_tls = |client: &str, host: &str, method: &str, target: &str| {
             let mut request = Request::new(method, target).with_header("Host", host);
@@ -769,18 +769,18 @@ mod tests {
             request.client = format!("{client}:40000").parse().unwrap();
             request
         };
-        let (status, body, response) = bench.send(over_tls("10.77.0.2", "panel.home.arpa", "GET", "/api/manage/state"));
+        let (status, body, response) = bench.send(over_tls("10.77.0.2", "panel.vpn4hound.internal", "GET", "/api/manage/state"));
         assert_eq!(status, 200, "{}", body.dump());
         assert!(response.headers.get("Alt-Svc").is_some_and(|value| value.contains("h3")) && response.headers.get("Strict-Transport-Security").is_some());
-        assert_eq!(bench.send(over_tls("10.77.0.3", "panel.home.arpa", "GET", "/api/manage/state")).0, 401, "a peer without a role signs in");
-        assert_eq!(bench.send(over_tls("192.168.1.5", "panel.home.arpa", "GET", "/api/manage/state")).0, 403, "only the VPN");
+        assert_eq!(bench.send(over_tls("10.77.0.3", "panel.vpn4hound.internal", "GET", "/api/manage/state")).0, 401, "a peer without a role signs in");
+        assert_eq!(bench.send(over_tls("192.168.1.5", "panel.vpn4hound.internal", "GET", "/api/manage/state")).0, 403, "only the VPN");
         assert_eq!(bench.send(over_tls("10.77.0.2", "evil.example", "GET", "/api/manage/state")).0, 403, "DNS rebinding");
-        assert_eq!(bench.send(over_tls("10.77.0.2", "10.77.0.1:443", "GET", "/api/manage/state")).0, 200);
-        let foreign = with_body(over_tls("10.77.0.2", "panel.home.arpa", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://evil.example");
+        assert_eq!(bench.send(over_tls("10.77.0.2", "10.77.0.1:443", "GET", "/api/manage/state")).0, 403, "only by its name");
+        let foreign = with_body(over_tls("10.77.0.2", "panel.vpn4hound.internal", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://evil.example");
         assert_eq!(bench.send(foreign).0, 403, "other sites cannot act with the address of the peer");
-        let blind = with_body(over_tls("10.77.0.2", "panel.home.arpa", "POST", "/api/manage/web"), "{}");
+        let blind = with_body(over_tls("10.77.0.2", "panel.vpn4hound.internal", "POST", "/api/manage/web"), "{}");
         assert_eq!(bench.send(blind).0, 403, "a POST needs the Origin of the panel");
-        let own = with_body(over_tls("10.77.0.2", "panel.home.arpa", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://panel.home.arpa");
+        let own = with_body(over_tls("10.77.0.2", "panel.vpn4hound.internal", "POST", "/api/manage/web"), "{}").with_header("Origin", "https://panel.vpn4hound.internal");
         assert_eq!(bench.send(own).0, 403, "an analyst may not change settings");
     }
 

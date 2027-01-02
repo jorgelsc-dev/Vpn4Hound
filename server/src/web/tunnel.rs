@@ -1,5 +1,5 @@
-//! The panel inside the tunnel: `https://panel.home.arpa` on the address of the server in the VPN, port 443, over
-//! TLS 1.3 (TCP) and HTTP/3 (QUIC, UDP), with a post-quantum key exchange.
+//! The panel inside the tunnel: `https://panel.vpn4hound.internal` on the address of the server in the VPN, port 443,
+//! over TLS 1.3 (TCP) and HTTP/3 (QUIC, UDP), with a post-quantum key exchange. Port 80 only sends browsers there.
 //!
 //! The sockets are opened in the network of the running server, so they exist only while it runs and only peers reach
 //! them; the requests go to the same application as the panel of this computer. A peer whose entry in `server.json`
@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use wsbuilder::app::App;
+use wsbuilder::http::{Request, Response};
 use wsbuilder::http3_server::{Http3Options, Http3Server};
 use wsbuilder::server::{Server, ServerConfig, StopHandle};
 use wsbuilder::tls::TlsProvider;
@@ -30,6 +31,8 @@ use crate::web::settings;
 use crate::Res;
 
 pub const PORT: u16 = 443;
+/// Plain HTTP, which only answers with the address of the panel.
+pub const PLAIN_PORT: u16 = 80;
 const ROUND: Duration = Duration::from_secs(3);
 /// How long a browser may remember that the panel also speaks HTTP/3.
 const ALT_SVC_AGE: u64 = 86400;
@@ -155,6 +158,19 @@ fn read_peers() -> Peers {
     peers
 }
 
+/// Sends a browser that came without TLS to the same page of the panel.
+fn redirection(name: &str) -> Arc<App> {
+    let name = name.to_string();
+    let mut app = App::new();
+    app.fallback(move |request: &Request| {
+        let query = Some(&request.query_string).filter(|query| !query.is_empty() && query.bytes().all(|byte| byte.is_ascii_graphic()));
+        let query = query.map(|query| format!("?{query}")).unwrap_or_default();
+        // The path arrives decoded, and the panel has one page.
+        Response::redirect(&format!("https://{name}/{}", if request.path == "/" { &query } else { "" }), 308).header("Cache-Control", "no-store")
+    });
+    app.finalize()
+}
+
 fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
     let provider = Arc::new(Provider::new(wanted.identity.clone(), panel_tls::policy(&wanted.exchange)?)?);
     let tls: Arc<dyn TlsProvider> = provider.clone();
@@ -183,6 +199,18 @@ fn start(app: &Arc<App>, wanted: &Wanted) -> Res<Running> {
         running.tcp.push((handle, join, listener));
         let join = quic.start().map_err(|e| format!("Cannot start HTTP/3: {e}"))?;
         running.quic.push((quic, join));
+
+        // Without it the panel still works at https://, so a decoy of the honeypot may keep the port.
+        let (app, address) = (redirection(&wanted.identity.name), SocketAddr::new(*ip, PLAIN_PORT));
+        let limits = ServerConfig { max_keepalive_requests: 1, enable_http2: false, ..ServerConfig::default() };
+        match network::inside(&wanted.namespace, move || Server::bind(app, address, limits).map_err(|e| e.to_string())) {
+            Ok(plain) => {
+                let listener = listener_on(address);
+                let (handle, _, join) = plain.spawn();
+                running.tcp.push((handle, join, listener));
+            }
+            Err(error) => eprintln!("http://{address} does not lead to the panel: {error}"),
+        }
     }
     Ok(running)
 }
@@ -252,9 +280,7 @@ impl Tunnel {
         }
         let Some(identity) = peers.identity.as_ref() else { return Err("The panel is not listening in the tunnel.".into()) };
         let bare = host.strip_suffix(&format!(":{PORT}")).unwrap_or(host);
-        let bare = bare.trim_start_matches('[').trim_end_matches(']');
-        let named = bare.eq_ignore_ascii_case(&identity.name) || identity.addresses.iter().any(|ip| ip.to_string() == bare);
-        named.then_some(()).ok_or_else(|| format!("Open the panel at https://{}/.", identity.name))
+        bare.eq_ignore_ascii_case(&identity.name).then_some(()).ok_or_else(|| format!("Open the panel at https://{}/.", identity.name))
     }
 
     /// The session of a peer that may use the panel without signing in.
@@ -301,7 +327,6 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
-    use wsbuilder::http::{Request, Response};
     use wsbuilder::http3_client::Http3Client;
     use wsbuilder::tls::{self, NamedGroup, TlsClientConfig};
     use wsbuilder::x509::CertificateTrust;
@@ -348,7 +373,7 @@ mod tests {
         let stream = tls::connect(TcpStream::connect(address).unwrap(), panel_tls::DEFAULT_NAME, client(&ca, None, b"http/1.1")).unwrap();
         assert_eq!(stream.info().group, NamedGroup::X25519MlKem768);
         let mut stream = stream;
-        stream.write_all(b"GET / HTTP/1.1\r\nHost: panel.home.arpa\r\nConnection: close\r\n\r\n").unwrap();
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: panel.vpn4hound.internal\r\nConnection: close\r\n\r\n").unwrap();
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
         assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with("tls=true"), "{answer}");

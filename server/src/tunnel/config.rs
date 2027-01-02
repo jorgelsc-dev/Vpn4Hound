@@ -231,6 +231,12 @@ pub fn export_peer(name: &str) -> Res<String> {
             client.set("dns", dns);
         }
     }
+    if client.get("panel").is_some() {
+        // So may be the name of the panel. Profiles without one are of clients that do not know the field.
+        if let Some(panel) = panel_for_profiles() {
+            client.set("panel", panel);
+        }
+    }
     Ok(client.dump_indent(2) + "\n")
 }
 
@@ -540,9 +546,18 @@ mod tests {
     fn a_profile_learns_the_private_dns_when_it_is_downloaded() {
         let (_sandbox, ..) = server_with_peer();
         let dns = || Json::parse(&export_peer("phone").unwrap()).unwrap().get("dns").map(Json::dump);
-        assert_eq!(dns(), None);
-        write_json(&home().join("dns.json"), &obj! { "enabled" => true }).unwrap();
+        assert_eq!(dns().unwrap(), r#"["10.77.0.1"]"#, "it is on by default");
+        // A profile made when it was off.
+        let path = home().join("peers/phone.json");
+        let old = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let Json::Object(fields) = old else { panic!("a profile is an object") };
+        write_json(&path, &Json::Object(fields.into_iter().filter(|(name, _)| name != "dns").collect())).unwrap();
         assert_eq!(dns().unwrap(), r#"["10.77.0.1"]"#);
+        write_json(&home().join("dns.json"), &obj! { "enabled" => false }).unwrap();
+        assert_eq!(dns(), None);
+        write_json(&home().join("dns.json"), &obj! { "panel" => "other.internal" }).unwrap();
+        let profile = Json::parse(&export_peer("phone").unwrap()).unwrap();
+        assert_eq!(text(profile.get("panel").unwrap(), "name"), "other.internal", "so is a new name of the panel");
         edit_profile("phone", None, Some(&Json::parse(r#"["9.9.9.9"]"#).unwrap())).unwrap();
         assert_eq!(dns().unwrap(), r#"["9.9.9.9"]"#, "a choice of the operator stays");
     }

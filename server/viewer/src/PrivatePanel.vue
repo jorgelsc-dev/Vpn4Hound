@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { api, live, notify } from './store.js';
 
-// The panel inside the tunnel (https://panel.home.arpa), its private CA, and what the DNS of the server answers for it.
+// The panel inside the tunnel (https://panel.vpn4hound.internal), its private CA, and what the DNS of the server answers for it.
 const dns = ref(null);
 const tunnel = computed(() => live.state?.tunnelPanel || null);
 const active = computed(() => dns.value?.active || null);
@@ -26,7 +26,7 @@ onUnmounted(() => clearInterval(timer));
       {{ tunnel.reason || 'Starts with the listener when tunnel_panel is on in the panel settings.' }}</v-alert>
     <dl v-if="tunnel?.listening" class="v4h-kv">
       <dt>Address</dt><dd class="v4h-mono">{{ tunnel.url }} · {{ groups(tunnel.addresses) }}</dd>
-      <dt>Protocols</dt><dd>{{ groups(tunnel.protocols) }} · UDP and TCP {{ tunnel.port }}</dd>
+      <dt>Protocols</dt><dd>{{ groups(tunnel.protocols) }} · UDP and TCP {{ tunnel.port }}; TCP 80 leads there</dd>
       <dt>Key exchange</dt><dd class="v4h-mono">{{ groups(tunnel.keyExchange) }}</dd>
       <dt>Certificate</dt><dd>until {{ tunnel.certificateNotAfter || '—' }} (renewed by itself)</dd>
       <dt>Signed in by address</dt><dd>{{ signed || 'nobody: give a peer a panel role in Peers' }}</dd>
@@ -40,7 +40,7 @@ onUnmounted(() => clearInterval(timer));
     <div class="v4h-actions"><v-btn v-if="tunnel?.ca?.exists" size="small" href="/panel-ca.pem" download="vpn4hound-panel-ca.pem">Download panel CA</v-btn></div>
 
     <div class="v4h-panel-head"><h3>Private DNS</h3></div>
-    <p v-if="!active?.enabled" class="v4h-muted">The DNS of the server is off: devices will not find {{ tunnel?.name || 'panel.home.arpa' }}. Turn it on in dns.json.</p>
+    <p v-if="!active?.enabled" class="v4h-muted">The DNS of the server is off or the server is stopped: devices will not find {{ tunnel?.name || 'panel.vpn4hound.internal' }}. It is on unless dns.json has "enabled": false.</p>
     <dl v-else class="v4h-kv">
       <dt>Panel record</dt><dd class="v4h-mono">{{ active.panel || 'off ("panel": "")' }} → {{ groups(tunnel?.addresses) }} (A, AAAA, HTTPS h3)</dd>
       <dt>Local zones</dt><dd class="v4h-mono">{{ groups(active.zones) }}</dd>
@@ -54,7 +54,7 @@ onUnmounted(() => clearInterval(timer));
     <dl v-else class="v4h-kv"><template v-for="service in catalog.services" :key="service.instance + service.type">
       <dt>{{ service.instance }}</dt><dd class="v4h-mono">{{ service.type }} · {{ service.host }}:{{ service.port }} · {{ groups(service.addresses) }}</dd>
     </template></dl>
-    <p class="v4h-muted v4h-note">Devices connected with the CLI resolve {{ tunnel?.name || 'panel.home.arpa' }} through the server and trust its CA after
+    <p class="v4h-muted v4h-note">Devices connected with the CLI resolve {{ tunnel?.name || 'panel.vpn4hound.internal' }} through the server and trust its CA after
       <span class="v4h-mono">vpn4hound-cli --trust-panel</span>. Only addresses of the VPN reach the panel there; peers without a role still sign in with a code.</p>
   </section>
 </template>
